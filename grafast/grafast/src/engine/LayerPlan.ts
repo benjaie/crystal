@@ -12,11 +12,14 @@ import {
 import { isDev } from "../dev.ts";
 import { isFlaggedValue } from "../error.ts";
 import { inspect } from "../inspect.ts";
-import type { BatchExecutionValue, ExecutionValue } from "../interfaces.ts";
+import type {
+  BatchExecutionValue,
+  ExecutionValue,
+  UnaryExecutionValue,
+} from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
 import type { __ValueStep } from "../steps/index.ts";
 import { arrayOfLength, arraysMatch, setsMatch } from "../utils.ts";
-import { isDistributor } from "./distributor.ts";
 import { batchExecutionValue, newBucket } from "./executeBucket.ts";
 import type { OperationPlan } from "./OperationPlan.ts";
 
@@ -39,49 +42,6 @@ const NO_TYPENAME_FLAGS =
  * NOT polymorphic skipped; so we check the result `=== FLAG_ERROR`
  */
 const ERROR_OR_POLY_SKIPPED_FLAGS = FLAG_ERROR | FLAG_POLY_SKIPPED;
-
-// Every parent index maps to the same index in the child bucket.
-const IDENTITY_INDEX_MAP = {
-  get(index: number) {
-    return index;
-  },
-};
-
-// Nullable boundaries visit parent indexes in order and only store those
-// that survive. The keys are always numeric, so we can use a sparse array.
-// In our benchmarks it was generally faster than an object and used the
-// least memory when almost every value was null.
-class FilteredIndexMap {
-  private readonly indexes: (number | undefined)[] = [];
-
-  set(index: number, childIndex: number) {
-    this.indexes[index] = childIndex;
-  }
-
-  get(index: number) {
-    return this.indexes[index];
-  }
-}
-
-interface BucketRemap {
-  map: Map<number, number | number[]> | FilteredIndexMap;
-  size: number;
-  flagUnion: Bucket["flagUnion"];
-  polymorphicPathList: (string | null)[];
-  polymorphicType: string[] | null;
-  iterators: Bucket["iterators"];
-}
-
-function newBucketRemap(map: BucketRemap["map"]): BucketRemap {
-  return {
-    map,
-    size: 0,
-    flagUnion: NO_FLAGS,
-    polymorphicPathList: [],
-    polymorphicType: null,
-    iterators: [],
-  };
-}
 
 /*
  * Branching: e.g. polymorphic, conditional, etc - means that different
@@ -225,24 +185,7 @@ export interface LayerPlanReasonSubroutine {
  */
 export interface LayerPlanReasonCombined {
   type: "combined";
-  /** Source of truth for which parent supplies each polymorphic path. */
-  parentByPolymorphicPath: ReadonlyMap<string, LayerPlan>;
-  /**
-   * Equivalent to `[...new Set(parentByPolymorphicPath.values())]`.
-   * Kept as an array to avoid deduplicating parents on each pass.
-   */
   parentLayerPlans: ReadonlyArray<LayerPlan>;
-  /**
-   * Equivalent to `new Set(parentByPolymorphicPath.keys())`.
-   * Reuses the set already built during planning.
-   */
-  polymorphicPaths: ReadonlySet<string>;
-}
-
-export interface CombinationSource {
-  step: Step;
-  layerPlan: LayerPlan;
-  polymorphicPaths: ReadonlySet<string>;
 }
 
 export function hasParentLayerPlan(
@@ -390,11 +333,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
   /** @internal */
   public children: LayerPlan[] = [];
-
-  public distributorDependencies: null | {
-    // Map of all the dependent stepIds for a given distributor step
-    [distributorStepId: number]: number[];
-  } = null;
 
   /** @internal */
   steps: Step[] = [];
@@ -665,22 +603,18 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   public finalize(): void {
     this.finalCombinations = this.combinations.map((c) => {
       const { targetStepId, sources } = c;
-      const sourceStepIdByPolymorphicPath = new Map<string, number>();
-      for (const { stepId, polymorphicPaths } of sources) {
-        for (const polymorphicPath of polymorphicPaths) {
-          if (isDev) {
-            const previousStepId =
-              sourceStepIdByPolymorphicPath.get(polymorphicPath);
-            if (previousStepId !== undefined && previousStepId !== stepId) {
-              throw new Error(
-                `GrafastInternalError<9784effc-e493-4489-a5f3-c3c160054181>: Conflicting source steps ${previousStepId} and ${stepId} for polymorphic path ${polymorphicPath} of target step ${targetStepId} in ${this}`,
-              );
-            }
-          }
-          sourceStepIdByPolymorphicPath.set(polymorphicPath, stepId);
-        }
+      const sourceStepsByLayerPlanId = Object.create(null) as Record<
+        LayerPlan["id"],
+        Step["id"][]
+      >;
+      for (const { layerPlanId, stepId } of sources) {
+        sourceStepsByLayerPlanId[layerPlanId] ??= [];
+        sourceStepsByLayerPlanId[layerPlanId].push(stepId);
       }
-      return { targetStepId, sourceStepIdByPolymorphicPath };
+      return {
+        targetStepId,
+        sourceStepsByLayerPlanId,
+      };
     });
   }
 
@@ -690,86 +624,136 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     }
     const { copyStepIds } = this;
     const store: Bucket["store"] = new Map();
+    const polymorphicPathList: (string | null)[] =
+      this.reason.type === "mutationField"
+        ? (parentBucket.polymorphicPathList as string[])
+        : [];
+    const polymorphicType =
+      this.reason.type === "polymorphic" ? ([] as string[]) : null;
+    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> =
+      this.reason.type === "mutationField" ? parentBucket.iterators : [];
+    const map: Map<number, number | number[]> = new Map();
+    let flagUnion = parentBucket.flagUnion;
 
     const $parentSideEffect = this.parentSideEffectStep;
-    const parentSideEffectValue =
-      $parentSideEffect === null
-        ? null
-        : parentBucket.store.get($parentSideEffect.id)!;
+    let parentSideEffectValue: ExecutionValue | null;
+    if ($parentSideEffect) {
+      parentSideEffectValue = parentBucket.store.get($parentSideEffect.id)!;
+    } else {
+      parentSideEffectValue = null;
+    }
 
-    const skippedIndicies =
-      this.distributorDependencies === null ? null : ([] as number[]);
-    const skipIndex =
-      skippedIndicies === null
-        ? null
-        : skippedIndicies.push.bind(skippedIndicies);
-
-    /**
-     * `false` reuses the parent's indexes, paths, iterators and execution values.
-     * `null` skips the bucket because we already know it would be empty.
-     */
-    let remap: BucketRemap | false | null;
+    let size = 0;
     switch (this.reason.type) {
       case "nullableBoundary": {
-        if (this.rootStep === null) {
+        if (this.rootStep == null) {
           throw new Error(
             "GrafastInternalError<f8136364-46c7-4886-b2ae-51319826f97d>: nullableStepStore layer plan has no rootStepId",
           );
         }
         const itemStepId = this.rootStep.id;
-        const nullableStepStore = parentBucket.store.get(itemStepId);
-        if (nullableStepStore === undefined) {
-          throw new Error(
-            `GrafastInternalError<017dc8bf-1db1-4983-a41e-e69c6652e4c7>: could not find entry '${itemStepId}' (${parentBucket.layerPlan.operationPlan.dangerouslyGetStep(
-              itemStepId,
-            )}) in store for ${parentBucket.layerPlan}`,
-          );
-        }
 
-        const forbiddenFlags = FORBIDDEN_BY_NULLABLE_BOUNDARY_FLAGS;
-        const hasForbiddenFlags =
-          (parentBucket.flagUnion & forbiddenFlags) !== 0 &&
-          (nullableStepStore._getStateUnion() & forbiddenFlags) !== 0;
-        if (hasForbiddenFlags === true && nullableStepStore.isBatch === false) {
-          // The flags reject the unary value at every index, so skip
-          // creating the bucket.
-          remap = null;
-          break;
-        }
+        // PERF: if parent bucket has no nulls/errors in `itemStepId`
+        // then we can just copy everything wholesale rather than building
+        // new arrays and looping.
+        const hasNoNullsOrErrors = false;
 
-        // Check the same flags as the filtering loop below. Item errors
-        // must reach the output plan so it can report them at the right path.
-        // PERF: If OutputPlan checked the root step for errors in the parent
-        // bucket before descending, we could omit failed entries from the
-        // child bucket and their flags from its flagUnion. See the TODO on
-        // FORBIDDEN_BY_NULLABLE_BOUNDARY_FLAGS in constants.ts.
-        if (
-          hasForbiddenFlags === false &&
-          (parentSideEffectValue === null ||
-            (parentBucket.flagUnion & FLAG_ERROR) === 0 ||
-            (parentSideEffectValue._getStateUnion() & FLAG_ERROR) === 0)
-        ) {
-          remap = false;
+        if (this.rootStep._isUnary) {
+          const fieldValue = parentBucket.store.get(
+            itemStepId,
+          )! as UnaryExecutionValue;
+          const forbiddenFlags =
+            fieldValue._entryFlags & FORBIDDEN_BY_NULLABLE_BOUNDARY_FLAGS;
+          if (forbiddenFlags) {
+            size = 0;
+          } else {
+            store.set(itemStepId, fieldValue);
+            const batchCopy: BatchCopy = [];
+            for (const stepId of copyStepIds) {
+              const orig = parentBucket.store.get(stepId)!;
+              if (orig.isBatch) {
+                // Prepare store with an empty list for each copyPlanId
+                const ev = batchExecutionValue([]);
+                store.set(stepId, ev);
+                batchCopy.push({ orig, ev });
+              } else {
+                store.set(stepId, orig);
+              }
+            }
+            const parentBucketSize = parentBucket.size;
+            for (
+              let originalIndex = 0;
+              originalIndex < parentBucketSize;
+              originalIndex++
+            ) {
+              if (
+                parentSideEffectValue === null ||
+                !(parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR)
+              ) {
+                const newIndex = size++;
+                map.set(originalIndex, newIndex);
+                polymorphicPathList[newIndex] =
+                  parentBucket.polymorphicPathList[originalIndex];
+                iterators[newIndex] = parentBucket.iterators[originalIndex];
+                for (const { orig, ev } of batchCopy) {
+                  ev._copyResult(newIndex, orig, originalIndex);
+                }
+              }
+            }
+          }
+        } else if (hasNoNullsOrErrors) {
+          const nullableStepStore = parentBucket.store.get(itemStepId);
+          if (!nullableStepStore) {
+            throw new Error(
+              `GrafastInternalError<017dc8bf-1db1-4983-a41e-e69c6652e4c7>: could not find entry '${itemStepId}' (${parentBucket.layerPlan.operationPlan.dangerouslyGetStep(
+                itemStepId,
+              )}) in store for ${parentBucket.layerPlan}`,
+            );
+          }
+          store.set(itemStepId, nullableStepStore);
+          for (const stepId of copyStepIds) {
+            store.set(stepId, parentBucket.store.get(stepId)!);
+          }
+          for (
+            let originalIndex = 0;
+            originalIndex < parentBucket.size;
+            originalIndex++
+          ) {
+            const newIndex = size++;
+            map.set(originalIndex, newIndex);
+            polymorphicPathList[newIndex] =
+              parentBucket.polymorphicPathList[originalIndex];
+            iterators[newIndex] = parentBucket.iterators[originalIndex];
+          }
         } else {
-          const map = new FilteredIndexMap();
-          remap = newBucketRemap(map);
-          const { polymorphicPathList, iterators } = remap;
-          // finalizeLayerPlans includes the root step in copyStepIds.
+          const ev = batchExecutionValue([]);
+          store.set(itemStepId, ev);
           const batchCopy: BatchCopy = [];
 
           for (const stepId of copyStepIds) {
             const orig = parentBucket.store.get(stepId)!;
-            if (orig.isBatch === true) {
+            if (orig.isBatch) {
               // Prepare store with an empty list for each copyPlanId
               const ev = batchExecutionValue([]);
               store.set(stepId, ev);
               batchCopy.push({ orig, ev });
             } else {
-              remap.flagUnion |= orig._entryFlags;
               store.set(stepId, orig);
             }
           }
 
+          const nullableStepStore = parentBucket.store.get(itemStepId);
+          if (!nullableStepStore) {
+            throw new Error(
+              `GrafastInternalError<017dc8bf-1db1-4983-a41e-e69c6652e4c7>: could not find entry '${itemStepId}' (${parentBucket.layerPlan.operationPlan.dangerouslyGetStep(
+                itemStepId,
+              )}) in store for ${parentBucket.layerPlan}`,
+            );
+          }
+
+          // We'll typically be creating fewer nullableBoundary bucket entries
+          // than we have parent bucket entries (because we exclude nulls), so
+          // we must "multiply up" (down) the store entries.
           for (
             let originalIndex = 0;
             originalIndex < parentBucket.size;
@@ -777,25 +761,21 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
           ) {
             if (
               (parentSideEffectValue === null ||
-                (parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR) ===
-                  0) &&
-              (nullableStepStore._flagsAt(originalIndex) & forbiddenFlags) === 0
+                !(
+                  parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR
+                )) &&
+              !(nullableStepStore._flagsAt(originalIndex) & FLAG_NULL)
             ) {
-              const newIndex = remap.size++;
+              const newIndex = size++;
               map.set(originalIndex, newIndex);
+              ev._copyResult(newIndex, nullableStepStore, originalIndex);
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
               iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
-                remap.flagUnion |= ev._copyResult(
-                  newIndex,
-                  orig,
-                  originalIndex,
-                );
+                ev._copyResult(newIndex, orig, originalIndex);
               }
-            } else {
-              skipIndex?.(originalIndex);
             }
           }
         }
@@ -803,9 +783,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         break;
       }
       case "listItem": {
-        const map = new Map<number, number[]>();
-        remap = newBucketRemap(map);
-        const { polymorphicPathList, iterators } = remap;
         const listStepId = this.reason.parentStep.id;
         const listStepStore = parentBucket.store.get(listStepId);
         if (!listStepStore) {
@@ -826,11 +803,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         if (this.rootStep._isUnary) {
           throw new Error("listItem layer plan can't have a unary root step!");
         }
-        // A unary list yields the same array at every index. __ItemStep
-        // skips normal step execution, so apply its path filter here.
-        const itemPolymorphicPaths = this.rootStep._isSelectiveStep
-          ? this.rootStep.polymorphicPaths
-          : null;
         const ev = batchExecutionValue([] as any[]);
         store.set(itemStepId, ev);
         const batchCopy: BatchCopy = [];
@@ -844,7 +816,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             store.set(stepId, ev);
             batchCopy.push({ orig, ev });
           } else {
-            remap.flagUnion |= orig._entryFlags;
             store.set(stepId, orig);
           }
         }
@@ -861,16 +832,12 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
           if (
             (parentSideEffectValue === null ||
               !(parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR)) &&
-            Array.isArray(list) &&
-            (itemPolymorphicPaths === null ||
-              itemPolymorphicPaths.has(
-                parentBucket.polymorphicPathList[originalIndex]!,
-              ))
+            Array.isArray(list)
           ) {
             const newIndexes: number[] = [];
             map.set(originalIndex, newIndexes);
             for (let j = 0, l = list.length; j < l; j++) {
-              const newIndex = remap.size++;
+              const newIndex = size++;
               newIndexes.push(newIndex);
               let val = list[j];
               let flags = NO_FLAGS;
@@ -883,36 +850,34 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
                   flags = flags | FLAG_NULL;
                 }
               }
-              remap.flagUnion |= flags;
+              flagUnion |= flags;
               ev._setResult(newIndex, val, flags);
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
               iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
-                remap.flagUnion |= ev._copyResult(
-                  newIndex,
-                  orig,
-                  originalIndex,
-                );
+                ev._copyResult(newIndex, orig, originalIndex);
               }
             }
-          } else {
-            skipIndex?.(originalIndex);
           }
         }
 
         break;
       }
       case "mutationField": {
-        remap = false;
+        // This is a 1-to-1 map, so we can mostly just copy from parent bucket
+        size = parentBucket.size;
+        for (let i = 0; i < parentBucket.size; i++) {
+          map.set(i, i);
+        }
+        for (const stepId of copyStepIds) {
+          store.set(stepId, parentBucket.store.get(stepId)!);
+        }
+
         break;
       }
       case "polymorphic": {
-        const map = new Map<number, number>();
-        remap = newBucketRemap(map);
-        const { polymorphicPathList, iterators } = remap;
-        remap.polymorphicType = [];
         const parentStepId = this.reason.parentStep.id;
         const typenameEV = parentBucket.store.get(parentStepId);
         if (!typenameEV) {
@@ -940,7 +905,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             store.set(stepId, ev);
             batchCopy.push({ orig, ev });
           } else {
-            remap.flagUnion |= orig._entryFlags;
             store.set(stepId, orig);
           }
         }
@@ -952,44 +916,38 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         ) {
           const flags = typenameEV._flagsAt(originalIndex);
           if ((flags & NO_TYPENAME_FLAGS) !== 0) {
-            skipIndex?.(originalIndex);
             continue;
           }
           if (
             parentSideEffectValue !== null &&
             parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR
           ) {
-            skipIndex?.(originalIndex);
             continue;
           }
           const polymorphicPath =
             parentBucket.polymorphicPathList.at(originalIndex);
           const typeName = typenameEV.at(originalIndex);
           if (!this.reason.typeNames.includes(typeName)) {
-            skipIndex?.(originalIndex);
             // Search: InvalidConcreteTypeName
             // TODO: should we throw an error?
 
             // Skip
             continue;
           }
-          const newIndex = remap.size++;
+          const newIndex = size++;
           map.set(originalIndex, newIndex);
           polymorphicPathList[newIndex] =
             (polymorphicPath ?? "") + ">" + typeName;
-          remap.polymorphicType[newIndex] = typeName;
+          polymorphicType![newIndex] = typeName;
           iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
-            remap.flagUnion |= ev._copyResult(newIndex, orig, originalIndex);
+            ev._copyResult(newIndex, orig, originalIndex);
           }
         }
 
         break;
       }
       case "polymorphicPartition": {
-        const map = new Map<number, number>();
-        remap = newBucketRemap(map);
-        const { polymorphicPathList, iterators } = remap;
         // Similar to polymorphic
         const batchCopy: BatchCopy = [];
         for (const stepId of copyStepIds) {
@@ -1008,7 +966,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             store.set(stepId, ev);
             batchCopy.push({ orig, ev });
           } else {
-            remap.flagUnion |= orig._entryFlags;
             store.set(stepId, orig);
           }
         }
@@ -1022,21 +979,19 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             parentSideEffectValue !== null &&
             parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR
           ) {
-            skipIndex?.(originalIndex);
             continue;
           }
           const typeName = parentBucket.polymorphicType!.at(originalIndex)!;
           if (!this.reason.typeNames.includes(typeName)) {
-            skipIndex?.(originalIndex);
             continue;
           }
-          const newIndex = remap.size++;
+          const newIndex = size++;
           map.set(originalIndex, newIndex);
           polymorphicPathList[newIndex] =
             parentBucket.polymorphicPathList.at(originalIndex)!;
           iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
-            remap.flagUnion |= ev._copyResult(newIndex, orig, originalIndex);
+            ev._copyResult(newIndex, orig, originalIndex);
           }
         }
 
@@ -1070,84 +1025,25 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
       }
     }
 
-    if (remap === false || (remap !== null && remap.size > 0)) {
-      const { size, flagUnion, polymorphicPathList, iterators } =
-        remap === false ? parentBucket : remap;
-      if (remap === false) {
-        // Every entry survives in order. Reuse the completed execution values.
-        for (const stepId of copyStepIds) {
-          store.set(stepId, parentBucket.store.get(stepId)!);
-        }
-      }
-      if (this.distributorDependencies !== null) {
-        if (isDev) {
-          if (this.reason.type === "listItem") {
-            throw new Error(
-              `distributorDependencies should not be set on ${this}`,
-            );
-          }
-          assert.strictEqual(
-            skippedIndicies?.length,
-            parentBucket.size - size,
-            "Incorrectly populated skippedIndicies",
-          );
-        }
-        if (skippedIndicies !== null && skippedIndicies.length > 0) {
-          for (const [distributorStepId, consumerStepIds] of Object.entries(
-            this.distributorDependencies,
-          )) {
-            const distribEV = parentBucket.store.get(
-              Number(distributorStepId),
-            )!;
-            for (const originalIndex of skippedIndicies) {
-              const v = distribEV.at(originalIndex);
-              if (isDistributor(v)) {
-                for (const consumerStepId of consumerStepIds) {
-                  v.releaseIfUnused(consumerStepId);
-                }
-              }
-            }
-          }
-        }
-      }
-
+    if (size > 0) {
+      // Reference
       const childBucket = newBucket(parentBucket, {
         layerPlan: this,
         size,
         store,
+        // PERF: not necessarily, if we don't copy the errors, we don't have the errors.
         flagUnion,
         polymorphicPathList,
-        polymorphicType: remap === false ? null : remap.polymorphicType,
+        polymorphicType,
         iterators,
       });
       parentBucket.children[this.id] = {
         bucket: childBucket,
-        map: remap === false ? IDENTITY_INDEX_MAP : remap.map,
+        map,
       };
 
       return childBucket;
     } else {
-      if (this.distributorDependencies !== null) {
-        const parentBucketSize = parentBucket.size;
-        for (const [distributorStepId, consumerStepIds] of Object.entries(
-          this.distributorDependencies!,
-        )) {
-          const distribEV = parentBucket.store.get(Number(distributorStepId))!;
-          for (
-            let originalIndex = 0;
-            originalIndex < parentBucketSize;
-            originalIndex++
-          ) {
-            const v = distribEV.at(originalIndex);
-            if (isDistributor(v)) {
-              for (const consumerStepId of consumerStepIds) {
-                v.releaseIfUnused(consumerStepId);
-              }
-            }
-          }
-        }
-      }
-
       return null;
     }
   }
@@ -1195,23 +1091,13 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         metaByMetaKey = undefined;
       }
 
+      flagUnion |= parentBucket.flagUnion;
+      totalSize += parentBucket.size;
       const map = mapByParentLayerPlanId[plp.id]!;
-      // Items from the same list share a polymorphic path.
-      let lastPolymorphicPath: string | undefined;
-      let include = false;
       for (let i = 0, l = parentBucket.size; i < l; i++) {
-        const polymorphicPath = parentBucket.polymorphicPathList[i]!;
-        if (polymorphicPath !== lastPolymorphicPath) {
-          lastPolymorphicPath = polymorphicPath;
-          // Other fields can use this parent for different polymorphic paths.
-          include =
-            this.reason.parentByPolymorphicPath.get(polymorphicPath) === plp;
-        }
-        if (include) {
-          map.set(i, totalSize++);
-          polymorphicPathList.push(polymorphicPath);
-          iterators.push(parentBucket.iterators[i]);
-        }
+        const sourcePolyPath = parentBucket.polymorphicPathList[i];
+        map.set(i, polymorphicPathList.length);
+        polymorphicPathList.push(sourcePolyPath);
       }
       for (const copyStepId of copyStepIds) {
         if (store.has(copyStepId)) continue;
@@ -1224,7 +1110,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         } else if (ev.isBatch) {
           batchStepIdsToCopy.add(copyStepId);
         } else {
-          flagUnion |= ev._entryFlags;
           store.set(copyStepId, ev);
         }
       }
@@ -1244,24 +1129,20 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         arrayOfLength(totalSize, FLAG_NULL | FLAG_STOPPED),
       );
       store.set(stepId, newEv);
-      let newIndex = 0;
+      let offset = 0;
       for (const plp of this.reason.parentLayerPlans) {
         const parentBucket = sharedState._retainedBuckets.get(plp.id);
         if (!parentBucket) continue;
 
-        // This map's keys are the selected parent indexes, in the order
-        // we assigned their combined indexes above.
-        const map = mapByParentLayerPlanId[plp.id]!;
         const sourceEv = parentBucket.store.get(stepId);
         if (sourceEv != null) {
-          for (const i of map.keys()) {
-            flagUnion |= newEv._copyResult(newIndex++, sourceEv, i);
+          // Populate it with the values we care about
+          for (let i = 0, l = parentBucket.size; i < l; i++) {
+            newEv._copyResult(i + offset, sourceEv, i);
           }
-        } else if (map.size > 0) {
-          // These entries keep the initial flags from newEv.
-          flagUnion |= FLAG_NULL | FLAG_STOPPED;
-          newIndex += map.size;
         }
+
+        offset += parentBucket.size;
       }
     }
 
@@ -1277,54 +1158,67 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     // Code that would be in the switch statement if we were normal...
     //
 
-    for (const { targetStepId, sourceStepIdByPolymorphicPath } of this
+    for (const { targetStepId, sourceStepsByLayerPlanId } of this
       .finalCombinations) {
       const ev = batchExecutionValue(
         arrayOfLength(totalSize, null),
         arrayOfLength(totalSize, FLAG_NULL | FLAG_STOPPED),
       );
       store.set(targetStepId, ev);
-      let newIndex = 0;
+      let offset = 0;
       for (const plp of this.reason.parentLayerPlans) {
         const parentBucket = sharedState._retainedBuckets.get(plp.id);
         if (parentBucket == null) continue;
 
-        const map = mapByParentLayerPlanId[plp.id]!;
-        let lastPolymorphicPath: string | undefined;
-        let sourceStore: ExecutionValue | undefined;
-        for (const originalIndex of map.keys()) {
-          const polymorphicPath = polymorphicPathList[newIndex]!;
-          if (
-            polymorphicPath !== lastPolymorphicPath ||
-            sourceStore === undefined
-          ) {
-            lastPolymorphicPath = polymorphicPath;
-            const stepId = sourceStepIdByPolymorphicPath.get(polymorphicPath)!;
-            sourceStore = parentBucket.store.get(stepId);
-            if (sourceStore === undefined) {
-              const step = this.operationPlan.stepTracker.getStepById(stepId);
-              throw new Error(
-                `GrafastInternalError<a48ca88c-e4b9-4a4f-9a38-846fa067f143>: missing source store for ${step} (${stepId}) in ${this}`,
-              );
+        for (
+          let originalIndex = 0;
+          originalIndex < parentBucket.size;
+          originalIndex++
+        ) {
+          const newIndex = originalIndex + offset;
+          let fallbackErrorSource: ExecutionValue | null = null;
+
+          if (sourceStepsByLayerPlanId[plp.id]) {
+            for (const stepId of sourceStepsByLayerPlanId[plp.id]) {
+              const sourceStore = parentBucket.store.get(stepId);
+              if (!sourceStore) {
+                const step = this.operationPlan.stepTracker.getStepById(stepId);
+                throw new Error(
+                  `GrafastInternalError<a48ca88c-e4b9-4a4f-9a38-846fa067f143>: missing source store for ${step} (${stepId}) in ${this}`,
+                );
+              }
+              const sourceFlags = sourceStore._flagsAt(originalIndex);
+              if ((sourceFlags & SKIP_FLAGS) === 0) {
+                ev._copyResult(newIndex, sourceStore, originalIndex);
+                fallbackErrorSource = null;
+                break;
+              } else if (
+                fallbackErrorSource === null &&
+                (sourceFlags & ERROR_OR_POLY_SKIPPED_FLAGS) === FLAG_ERROR
+              ) {
+                fallbackErrorSource = sourceStore;
+              } // If no matches, it retains `FLAG_NULL | FLAG_STOPPED` from above
             }
           }
-          const sourceFlags = sourceStore._flagsAt(originalIndex);
-          if ((sourceFlags & SKIP_FLAGS) === 0) {
-            flagUnion |= ev._copyResult(newIndex, sourceStore, originalIndex);
-          } else if (
-            (sourceFlags & ERROR_OR_POLY_SKIPPED_FLAGS) ===
-            FLAG_ERROR
-          ) {
-            // Preserve the error but prevent dependent steps running for it.
-            const flags = sourceFlags | FLAG_STOPPED;
-            flagUnion |= flags;
-            ev._setResult(newIndex, sourceStore.at(originalIndex), flags);
-          } else {
-            // This entry keeps the initial flags from ev.
-            flagUnion |= FLAG_NULL | FLAG_STOPPED;
+          if (fallbackErrorSource !== null) {
+            // No non-skipped source existed for this index; preserve the first
+            // available error instead of silently converting to stopped/null.
+            //
+            // Normally we'd do:
+            //
+            //     ev._copyResult(newIndex, fallbackErrorSource, originalIndex);
+            //
+            // However, we want to add FLAG_STOPPED, so we do this manually:
+            ev._setResult(
+              newIndex,
+              fallbackErrorSource.at(originalIndex),
+              fallbackErrorSource._flagsAt(originalIndex) | FLAG_STOPPED,
+            );
           }
-          newIndex++;
+
+          iterators[newIndex] = parentBucket.iterators[originalIndex];
         }
+        offset += parentBucket.size;
       }
     }
 
@@ -1340,6 +1234,7 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         layerPlan: this,
         size: totalSize,
         store,
+        // PERF: not necessarily, if we don't copy the errors, we don't have the errors.
         flagUnion,
         polymorphicPathList,
         polymorphicType: null,
@@ -1365,17 +1260,18 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     sources: readonly {
       layerPlanId: LayerPlan["id"];
       stepId: Step["id"];
-      polymorphicPaths: string[];
     }[];
     targetStepId: number;
   }> = [];
   /** @internal */
   public finalCombinations: Array<{
-    sourceStepIdByPolymorphicPath: ReadonlyMap<string, number>;
+    sourceStepsByLayerPlanId: {
+      [layerPlanId: LayerPlan["id"]]: ReadonlyArray<Step["id"]>;
+    };
     targetStepId: number;
   }> = [];
   public addCombo(
-    sources: readonly CombinationSource[],
+    sources: ReadonlyArray<{ layerPlan: LayerPlan; step: Step }>,
     $target: __ValueStep<any>,
   ): void {
     if (this.reason.type !== "combined") {
@@ -1385,7 +1281,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
       sources: sources.map((s) => ({
         layerPlanId: s.layerPlan.id,
         stepId: s.step.id,
-        polymorphicPaths: [...s.polymorphicPaths],
       })),
       targetStepId: $target.id,
     });
