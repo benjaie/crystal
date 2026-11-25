@@ -38,7 +38,7 @@ import {
   getChildBucketAndIndex,
   getDirectLayerPlanChild,
 } from "./engine/OutputPlan.ts";
-import { flagError, isFlaggedValue, SafeError } from "./error.ts";
+import { isFlaggedValue, SafeError } from "./error.ts";
 import type {
   ErrorBehavior,
   GrafastInternalExecutionArgs,
@@ -354,6 +354,7 @@ class RequestAbortController {
 class ExecutionRequestTools implements RequestTools {
   remainingStreamRows: number;
   readonly args: GrafastInternalExecutionArgs;
+  readonly variableValues: RequestTools["variableValues"];
   readonly onError: ErrorBehavior;
   readonly startTime: number;
   readonly stopTime: number | null;
@@ -362,6 +363,7 @@ class ExecutionRequestTools implements RequestTools {
 
   constructor(
     args: GrafastInternalExecutionArgs,
+    variableValues: RequestTools["variableValues"],
     rowLimit: number,
     onError: ErrorBehavior,
     startTime: number,
@@ -369,6 +371,7 @@ class ExecutionRequestTools implements RequestTools {
     abortController: RequestAbortController,
   ) {
     this.args = args;
+    this.variableValues = variableValues;
     this.remainingStreamRows = rowLimit;
     this.onError = onError;
     this.startTime = startTime;
@@ -446,6 +449,7 @@ function executePreemptive(
   }
   const requestContext = new ExecutionRequestTools(
     args,
+    variableValues,
     rowLimit,
     onError,
     startTime,
@@ -869,18 +873,11 @@ async function processStream(
   outputDataAsString: boolean,
 ): Promise<void> {
   type ResultTuple = [value: any, index: number, flags: number];
-  const entryFor = async (
+  const entryFor = (
     result: IteratorResult<any>,
     index: number,
-  ): Promise<ResultTuple> => {
+  ): ResultTuple => {
     let value = result.value;
-    if (isPromiseLike(value)) {
-      try {
-        value = await value;
-      } catch (e) {
-        value = flagError(e);
-      }
-    }
     let flags = NO_FLAGS;
     if (value !== null && typeof value === "object" && isFlaggedValue(value)) {
       flags = value.flags;
@@ -1031,7 +1028,7 @@ async function processStream(
       if (first.done) {
         break;
       }
-      const entries: ResultTuple[] = [await entryFor(first, index++)];
+      const entries: ResultTuple[] = [entryFor(first, index++)];
       let done = false;
       let timer: ReturnType<typeof setTimeout>;
       const deadline = new Promise<null>((resolve) => {
@@ -1049,7 +1046,7 @@ async function processStream(
             done = true;
             break;
           }
-          entries.push(await entryFor(result, index++));
+          entries.push(entryFor(result, index++));
         }
       } finally {
         clearTimeout(timer!);
