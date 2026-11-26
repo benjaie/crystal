@@ -695,6 +695,26 @@ ${duration}
     }
   }
 
+  private withTransaction<T>(
+    context: PgExecutorContext,
+    callback: (execute: ExecuteFunction) => Promise<T>,
+  ): Promise<T> {
+    return context.withPgClient<T>(context.pgSettings, (baseClient) =>
+      baseClient.withTransaction((transactionClient) => {
+        const execute: ExecuteFunction = (text, values) =>
+          this._executeWithClient(
+            transactionClient,
+            text,
+            values,
+            undefined, // TODO: add 'name' to args?
+            undefined,
+            false,
+          );
+        return callback(execute);
+      }),
+    );
+  }
+
   private withCursorTransaction<T>(
     context: PgExecutorContext,
     callback: (
@@ -1004,10 +1024,10 @@ ${duration}
     const valuesCount = values.length;
     const streams: Array<AsyncIterable<TOutput> | Promise<never> | null> = [];
 
-    if (valuesCount === 1 || common.cursorScope !== undefined) {
+    if (common.cursorScope !== undefined) {
       // Each parent pulls its own prefix and continuation. Its portal shares a
       // transaction and client with the other portals in this request/context.
-      const scope = common.cursorScope ?? {};
+      const scope = common.cursorScope;
       return {
         streams: values.map(({ context, queryValues }) =>
           this.singleCursor<TOutput>(
@@ -1198,19 +1218,8 @@ ${duration}
           }
         };
 
-        let canPin = false;
-        this.withCursorTransaction(context, (client, reserved) => {
-          canPin = reserved;
-          resolveExecute((text, values) =>
-            this._executeWithClient(
-              client,
-              text,
-              values,
-              undefined,
-              undefined,
-              false,
-            ),
-          );
+        this.withTransaction(context, (_execute) => {
+          resolveExecute(_execute);
           return tx;
         }).then(null, handleFetchError);
         const execute = await executePromise;
@@ -1253,7 +1262,7 @@ ${duration}
               supplyValue(i, new Wrapped($$FINISHED));
             }
           } else {
-            if (!canPin || valuesPending < batchFetchSize) {
+            if (valuesPending < batchFetchSize) {
               fetchNextBatch().then(null, handleFetchError);
             }
           }
