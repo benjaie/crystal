@@ -361,13 +361,11 @@ interface QueryBuildResult {
   meta: Record<string, unknown>;
 
   // Compile once the execution mode and the batch's row limit are known.
-  // Null when pagination metadata alone fully determines the result.
-  makeQuery: MakeSelectQuery | null;
+  makeQuery: MakeSelectQuery;
   usesIdentifiers: boolean;
   /** A single forward cursor supplies both the prefix and the continuation. */
   stream: boolean;
   streamRequested: boolean;
-  visibleBoundaryCount: number | null;
 
   // If last but not first, reverse order.
   shouldReverseOrder: boolean;
@@ -1203,7 +1201,6 @@ export class PgSelectStep<
       usesIdentifiers,
       stream,
       streamRequested,
-      visibleBoundaryCount,
       queryValues: rawQueryValues,
       shouldReverseOrder,
       first,
@@ -1233,22 +1230,6 @@ export class PgSelectStep<
     const queryValuesLength = rawQueryValues.length;
     if (first === 0 || last === 0) {
       return arrayOfLength(count, NO_ROWS);
-    }
-    if (makeQuery === null) {
-      return arrayOfLength(
-        count,
-        createSelectResult(EMPTY_ARRAY, {
-          first,
-          last,
-          offset,
-          fetchOneExtra: false,
-          visibleBoundaryCount,
-          shouldReverseOrder,
-          meta,
-          cursorDetails,
-          groupDetails,
-        }),
-      );
     }
     const context = values[this.contextId].unaryValue();
 
@@ -1413,7 +1394,6 @@ export class PgSelectStep<
           last,
           offset,
           fetchOneExtra: this.fetchOneExtra,
-          visibleBoundaryCount,
           shouldReverseOrder,
           meta,
           cursorDetails,
@@ -1548,15 +1528,7 @@ export class PgSelectStep<
       this.canStreamRows =
         (owner instanceof ConnectionStep ||
           owner instanceof PgSelectRowsStep) &&
-        (owner.layerPlan === this.layerPlan ||
-          (owner.layerPlan.ancestry.includes(this.layerPlan) &&
-            owner.layerPlan.ancestry
-              .slice(this.layerPlan.depth + 1)
-              .every(
-                (layer) =>
-                  layer.reason.type === "nullableBoundary" ||
-                  layer.reason.type === "defer",
-              )));
+        owner.layerPlan.canShareListWith(this.layerPlan, true);
       if (this.canStreamRows && owner instanceof ConnectionStep) {
         this.connectionOwner = owner;
       }
@@ -2410,21 +2382,6 @@ export class PgSelectStep<
   static getStaticInfo<
     TResource extends PgResource<any, any, any, any, any, any, any>,
   >($source: PgSelectStep<TResource>): StaticInfo<TResource> {
-    const owner =
-      $source.mode === "normal" &&
-      !$source.hasSideEffects &&
-      $source.dependents.find(({ step }) => step instanceof ConnectionStep)
-        ?.step;
-    const pageRequirements =
-      owner instanceof ConnectionStep &&
-      $source.dependents.every(
-        ({ step }) =>
-          step === owner ||
-          (step instanceof AccessStep &&
-            ["cursorDetails", "m"].includes(String(step.path[0]))),
-      )
-        ? owner.forwardPageRequirements()
-        : null;
     return {
       sourceStepDescription: `PgSelectStep[${$source.id}]`,
       forceIdentity: $source.forceIdentity,
@@ -2439,7 +2396,6 @@ export class PgSelectStep<
       orders: $source.orders,
       selects: $source.selects,
       fetchOneExtra: $source.fetchOneExtra,
-      pageRequirements,
       isOrderUnique: $source.isOrderUnique,
       isUnique: $source.isUnique,
       isSimpleUnique:
@@ -3118,9 +3074,6 @@ interface PgSelectQueryInfo<
   >;
   readonly meta: { readonly [key: string]: any };
 
-  readonly pageRequirements: ReturnType<
-    ConnectionStep<any>["forwardPageRequirements"]
-  >;
   readonly streamDetailsDepIds: ReadonlyArray<number | null> | null;
 }
 
@@ -3363,7 +3316,6 @@ function buildTheQueryCore<
   if (info.needsCursor || after != null || before != null) {
     info.cursorDigest = getOrderByDigest(info);
   }
-  // PERF: only calculate this if needed
 
   if (info.cursorIndicies) {
     // PERF: calculate cursorDigest here instead?
@@ -3486,14 +3438,10 @@ function buildTheQuery<
   const makeQuery: MakeSelectQuery = ({ maxRows, lookaheadOffset }) => {
     const options = { placeholderValues };
     if (usesIdentifiers) {
-      const extraSelects: SQL[] = [];
-
-      const identifierIndexOffset =
-        extraSelects.push(sql`${identifiersAlias}.idx`) - 1;
-      const { sql: baseQuery, extraSelectIndexes } = buildQuery(info, {
-        extraSelects,
-      });
-      const rowIdentifierIndex = extraSelectIndexes[identifierIndexOffset];
+      const rowIdentifierIndex = info.selects.length;
+      const baseQuery = buildQueryFromParts(
+        buildQueryParts(info, { identifier: sql`${identifiersAlias}.idx` }),
+      );
       const identifierIndex =
         lookaheadOffset === undefined ? rowIdentifierIndex : 0;
       const query =
@@ -3550,7 +3498,7 @@ ${lateralText};`;
 
       return { text, rawSqlValues, identifierIndex };
     } else {
-      const { sql: baseQuery } = buildQuery(info, { maxRows });
+      const baseQuery = buildQueryFromParts(buildQueryParts(info, { maxRows }));
       const query =
         lookaheadOffset === undefined
           ? baseQuery
@@ -3573,11 +3521,10 @@ ${lateralText};`;
 
   return {
     meta,
-    makeQuery: needsNoPageRows(info) ? null : makeQuery,
+    makeQuery,
     usesIdentifiers,
     stream: stream != null && last == null && !shouldReverseOrder,
     streamRequested,
-    visibleBoundaryCount: visibleBoundaryCount(info),
     shouldReverseOrder,
     queryValues,
     first,
@@ -3602,7 +3549,6 @@ type StaticKeys =
   | "orders"
   | "selects"
   | "fetchOneExtra"
-  | "pageRequirements"
   | "isOrderUnique"
   | "isUnique"
   | "isSimpleUnique"
@@ -3724,17 +3670,12 @@ class PgSelectInlineApplyStep<
             shouldReverseOrder,
             isSimpleUnique,
           } = info;
-          let selectIndex: number | null = null;
-          if (!needsNoPageRows(info)) {
-            const { sql: baseQuery } = buildQueryFromParts(parts, {
-              asArray: true,
-            });
-            selectIndex = queryBuilder.selectAndReturnIndex(
-              isSimpleUnique
-                ? sql`(${sql.indent(baseQuery)})::text`
-                : sql`array(${sql.indent(baseQuery)})::text`,
-            );
-          }
+          const baseQuery = buildQueryFromParts(parts, true);
+          const selectIndex = queryBuilder.selectAndReturnIndex(
+            isSimpleUnique
+              ? sql`(${sql.indent(baseQuery)})::text`
+              : sql`array(${sql.indent(baseQuery)})::text`,
+          );
 
           const details: PgSelectInlineViaSubqueryDetails = {
             cursorDetails,
@@ -3742,7 +3683,6 @@ class PgSelectInlineApplyStep<
             shouldReverseOrder,
             fetchOneExtra,
             selectIndex,
-            visibleBoundaryCount: visibleBoundaryCount(info),
             first,
             last,
             offset,
@@ -3795,12 +3735,11 @@ interface PgSelectInlineViaJoinDetails {
   meta: Record<string, any>;
 }
 interface PgSelectInlineViaSubqueryDetails {
-  selectIndex: number | null;
+  selectIndex: number;
   cursorDetails: PgCursorDetails | undefined;
   groupDetails: PgGroupDetails | undefined;
   meta: Record<string, any>;
   fetchOneExtra: boolean;
-  visibleBoundaryCount: number | null;
   first: Maybe<number>;
   last: Maybe<number>;
   offset: Maybe<number>;
@@ -3814,7 +3753,7 @@ function buildPartsForInlining<
   const coreResult = buildTheQueryCore(rawInfo);
   return {
     ...coreResult,
-    parts: buildQueryParts(coreResult.info, {}),
+    parts: buildQueryParts(coreResult.info),
   };
 }
 
@@ -4017,40 +3956,11 @@ function getOrderByDigest<
   return digest;
 }
 
-function needsNoPageRows(info: ResolvedPgSelectQueryInfo<any>): boolean {
-  const page = info.pageRequirements;
-  return (
-    page !== null &&
-    info.last == null &&
-    (info.first === 0 ||
-      (!page.start && !page.end && (!page.next || info.first == null)))
-  );
-}
-
-// Keep the ordinary cursor/offset/ordering logic for the page itself. Only
-// its first and last visible rows (and the possible lookahead) are needed by
-// a connection whose lists were omitted.
-function visibleBoundaryCount(
-  info: ResolvedPgSelectQueryInfo<any>,
-): number | null {
-  const requirements = info.pageRequirements;
-  if (requirements === null || info.last != null) return null;
-  return Math.min(
-    info.first ?? Infinity,
-    Number(requirements.start) + Number(requirements.end),
-  );
-}
-
 function buildQueryParts<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(
   info: ResolvedPgSelectQueryInfo<TResource>,
-  options: {
-    withIdentifiers?: boolean;
-    extraSelects?: SQL[];
-    forceOrder?: boolean;
-    maxRows?: number;
-  } = Object.create(null),
+  { identifier, maxRows }: { identifier?: SQL; maxRows?: number } = {},
 ) {
   const { alias, resource, selects: baseSelects, _symbolSubstitutes } = info;
 
@@ -4081,25 +3991,13 @@ function buildQueryParts<
   // then we do the last artificially later.
   // https://relay.dev/graphql/connections.htm#EdgesToReturn()
 
-  const pageRequirements = info.last == null ? info.pageRequirements : null;
-  // Boundary queries need the whole page to locate its end. Cap their
-  // projected rows after boundary selection instead.
-  const [limitAndOffset] = calculateLimitAndOffsetSQLFromInfo(
-    info,
-    pageRequirements === null ? options.maxRows : undefined,
-  );
+  const [limitAndOffset] = calculateLimitAndOffsetSQLFromInfo(info, maxRows);
 
   const { sql: from } = buildFrom();
   const { sql: groupBy } = buildGroupBy();
-  const { sql: orderBy } = buildOrderBy(
-    info,
-    options.forceOrder ? false : info.shouldReverseOrder,
-  );
-
-  const { extraSelects = EMPTY_ARRAY } = options;
-  const selects = [...baseSelects, ...extraSelects];
-  const l = baseSelects.length;
-  const extraSelectIndexes = extraSelects.map((_, i) => i + l);
+  const { sql: orderBy } = buildOrderBy(info, info.shouldReverseOrder);
+  const selects =
+    identifier === undefined ? baseSelects : [...baseSelects, identifier];
 
   return {
     comment: sql.comment(
@@ -4114,33 +4012,14 @@ function buildQueryParts<
     havingConditions: info.havingConditions,
     orderBy,
     limitAndOffset,
-    extraSelectIndexes,
-    pageRequirements,
-    first: info.first,
+
     _symbolSubstitutes,
   };
 }
 
-function buildQuery<
-  TResource extends PgResource<any, any, any, any, any, any, any>,
->(
-  info: MutablePgSelectQueryInfo<TResource>,
-  options: {
-    withIdentifiers?: boolean;
-    extraSelects?: SQL[];
-    forceOrder?: boolean;
-    maxRows?: number;
-  } = Object.create(null),
-): {
-  sql: SQL;
-  extraSelectIndexes: number[];
-} {
-  return buildQueryFromParts(buildQueryParts(info, options), options);
-}
-
 function buildQueryFromParts(
   parts: ReturnType<typeof buildQueryParts>,
-  options: { asArray?: boolean; maxRows?: number } = {},
+  asArray = false,
 ) {
   const {
     comment,
@@ -4152,48 +4031,14 @@ function buildQueryFromParts(
     havingConditions,
     orderBy,
     limitAndOffset,
-    extraSelectIndexes,
   } = parts;
-  const select = buildSelect(selects, options.asArray);
+  const select = buildSelect(selects, asArray);
   const aliases = buildAliases(parts._symbolSubstitutes);
   const join = buildJoin(joins);
   const where = buildWhereOrHaving(sql`where`, whereConditions);
   const having = buildWhereOrHaving(sql`having`, havingConditions);
 
-  const baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
-  const { pageRequirements, first } = parts;
-  if (pageRequirements === null) return { sql: baseQuery, extraSelectIndexes };
-  const { start, end, next } = pageRequirements;
-  const lookahead = next && first != null && first > 0;
-  let query: SQL;
-  if (!end && !start) {
-    query = sql`select * from (${baseQuery}) as page limit 1 offset ${sql.literal(first!)}`;
-  } else if (!end && !lookahead) {
-    query = sql`select * from (${baseQuery}) as page limit 1`;
-  } else {
-    // lead only needs the following row, including when the page is short.
-    // Project the original tuple back out so cursor column indexes stay valid.
-    const positions: SQL[] = [];
-    if (start) {
-      positions.push(sql`pos = 1`);
-    }
-    if (end) {
-      positions.push(
-        first == null
-          ? sql`at_end`
-          : sql`(pos = ${sql.literal(first)} or (at_end and pos < ${sql.literal(first)}))`,
-      );
-    }
-    if (lookahead) {
-      positions.push(sql`pos = ${sql.literal(first + 1)}`);
-    }
-    query = sql`select (bounds.row_data).* from (
-      select page as row_data, row_number() over () as pos,
-        not lead(true, 1, false) over () as at_end
-      from (${baseQuery}) as page
-    ) as bounds where ${sql.join(positions, " or ")} order by pos${limitSQL(options.maxRows)}`;
-  }
-  return { sql: query, extraSelectIndexes };
+  return sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
 }
 
 function buildOrderBy<
@@ -4432,7 +4277,6 @@ function createSelectResult(
     first,
     last,
     fetchOneExtra,
-    visibleBoundaryCount,
     shouldReverseOrder,
     meta,
     cursorDetails,
@@ -4443,7 +4287,6 @@ function createSelectResult(
     last: Maybe<number> | null;
     offset: Maybe<number> | null;
     fetchOneExtra: boolean;
-    visibleBoundaryCount: number | null;
     shouldReverseOrder: boolean;
     meta: Record<string, any>;
     cursorDetails: PgCursorDetails | undefined;
@@ -4453,7 +4296,7 @@ function createSelectResult(
   if (allVals == null || !Array.isArray(allVals)) {
     return allVals as never;
   }
-  const limit = visibleBoundaryCount ?? first ?? last;
+  const limit = first ?? last;
   const firstAndLast = first != null && last != null && last < first;
   const hasMore = fetchOneExtra && limit != null && allVals.length > limit;
   const trimFromStart = !shouldReverseOrder && last != null && first == null;
@@ -4512,7 +4355,7 @@ function pgInlineViaSubqueryTransform([details, item]: readonly [
   PgSelectInlineViaSubqueryDetails,
   Maybe<readonly string[]>,
 ]) {
-  if (item == null || details.selectIndex === null) {
+  if (item == null) {
     return createSelectResult([], details);
   }
   const result = item[details.selectIndex];
