@@ -1,5 +1,6 @@
+#> independentSqlPrefix: "select\n  (count(*))::text"
 ## expect(errors).toBeFalsy()
-## expect(queries).toHaveLength(4);
+## expect(queries).toHaveLength(3);
 {
   forums(includeArchived: EXCLUSIVELY) {
     name
