@@ -52,6 +52,11 @@ exists. Gra*fast* marks an open list exhausted when the array's length is less
 than `size`. Thus an empty array closes an open list on a positive-size page
 and leaves it open on a zero-size page.
 
+Once an array has established that a list exists, a later `null` closes the
+list and preserves all items received so far. For example, if a presence check
+returned `[]` at `size: 0` and the next read returns `null`, the final list is
+`[]`. Only a `null` on the first read can yield a null list.
+
 ```ts
 {
   size: 3,
