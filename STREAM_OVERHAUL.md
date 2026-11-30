@@ -34,6 +34,18 @@ recognise the result. The instance has two public methods:
 Gra*fast* already knows the batch size from `details.count` in `execute()`.
 The GMC does not expose a separate count or per-entry status property.
 
+Before the first page or metadata read, Gra*fast* calls the optional `onInit`
+constructor callback on the returned GMC. It reports whether Gra*fast* may
+request pages and which metadata keys it may request over this GMC's lifetime.
+This includes consumers in deferred selections that can still execute. A
+listed feature might never be requested. The producer can omit work for any
+feature outside that set.
+
+For example, if pages are ruled out and only `startCursor` is possible, the
+producer can plan to fetch just the first row per parent if that key is
+requested. If pages are possible and the metadata key set is empty, the
+producer can omit cursor bookkeeping and lookahead used solely for page info.
+
 The producer can capture the request's abort signal from the execution details
 and supply an optional `onDestroy` constructor callback. Gra*fast* owns the
 GMC and invokes that callback exactly once. Disposal can be asynchronous.
@@ -44,6 +56,7 @@ const authorIds = details.indexMap((i) => details.values[0].at(i));
 const pages = new PostPages(authorIds, details.abortSignal);
 
 return new MaterializableCollection<Post, PostMeta>({
+  onInit: (options) => pages.configure(options),
   getNextPage: (options) => pages.readNextPage(options),
   getMeta: (key) => pages.readMeta(key),
   onDestroy: () => pages.close(),
