@@ -217,6 +217,10 @@ reports failures against its execution inputs. Output plans and the
 incremental execution machinery associate failures with GraphQL response
 paths and pending IDs for each affected selection.
 
+If `getNextPage()` throws or its promise rejects, every list that was open
+when the read began fails with that error. Lists that had already closed
+keep their results. Gra*fast* makes no further page reads on that GMC.
+
 An ordinary consumer materializes the whole list before passing it to a
 dependent step. If the collection fails halfway through, that consumer gets
 the collection error. A streamed consumer can already have delivered items
