@@ -65,6 +65,22 @@ active `initialCount` values are 1 and 2, both use 2. The node and edge
 selections still have their own response paths and can select different
 fields. Neither selection pulls a page independently.
 
+### Metadata steps
+
+A plan-time metadata accessor creates an internal `__MetaStep` for a producer
+and a key. A plan diagram can display it as `__Meta<"hasNextPage">`. The step
+has an ordinary dependency on the producer. Its class identifies that use as
+a metadata read, and its key identifies the value to obtain via `getMeta`.
+
+After compatible item projections have been merged, the planner inspects the
+producer's direct dependents, ignoring `__MetaStep`s for page ownership:
+
+- With only metadata selections, Gra*fast* calls the requested `getMeta`
+  methods and schedules no page reads.
+- With a single `__ItemStep` remaining, its list-item layer owns page reads.
+- With any other value consumer, or multiple distinct item layers remaining,
+  Gra*fast* materializes the lists once. Metadata access remains available.
+
 ## Page shape and exhaustion
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
