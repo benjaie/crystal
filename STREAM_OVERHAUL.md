@@ -94,11 +94,17 @@ lists. Multiple steps can request metadata from the same GMC, including when
 there is no consumer of pages. Metadata access does not grant a step ownership
 of page reads.
 
-When `nodes` and `edges` stream the same source in the same delivery group,
-they share the list-item bucket for each batch of source items. If their
-active `initialCount` values are 1 and 2, both use 2. The node and edge
-selections still have their own response paths and can select different
-fields. Neither selection pulls a page independently.
+Gra*fast* combines stream demand for list selections that use the same list
+step in the same delivery group. They share the list-item bucket for each
+batch. If their active `initialCount` values are 1 and 2, both use 2. An
+unstreamed selection, including one with `@stream(if: false)`, asks for the
+whole list up front, so all selections in that group deliver the whole list.
+Each selection retains its own output plan and response path.
+
+For example, PostGraphile delivers both lists up front for
+`nodes { id } edges @stream { cursor }`. This is equivalent to an infinite
+initial count for `edges`. In a Gra*fast* schema where the two fields use
+distinct list steps, each follows its own stream directive independently.
 
 ### Metadata steps
 
