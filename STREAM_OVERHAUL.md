@@ -34,8 +34,8 @@ recognise the result. The instance has two public methods:
 Gra*fast* already knows the batch size from `details.count` in `execute()`.
 The GMC does not expose a separate count or per-entry status property.
 
-Before the first page or metadata read, Gra*fast* calls the optional `onInit`
-constructor callback on the returned GMC. It reports whether Gra*fast* may
+Before the first page or metadata read, Gra*fast* calls the optional
+`onPrepare` constructor callback synchronously. It reports whether Gra*fast* may
 request pages and which metadata keys it may request over this GMC's lifetime.
 This includes consumers in deferred selections that can still execute. A
 listed feature might never be requested. The producer can omit work for any
@@ -44,7 +44,7 @@ feature outside that set.
 The callback has this signature in the constructor options:
 
 ```ts
-onInit?(options: {
+onPrepare?(options: {
   readonly pages: boolean;
   readonly metaKeys: ReadonlySet<keyof TMeta & string>;
 }): void;
@@ -69,7 +69,7 @@ itself. Gra*fast* continues to observe every `getNextPage()` and `getMeta()`
 promise it requested, discarding late results and handling rejections.
 
 If `execute()` fulfils with a GMC after the request has ended, Gra*fast*
-calls `onDestroy` immediately and skips `onInit` and all reads. This lets
+calls `onDestroy` immediately and skips `onPrepare` and all reads. This lets
 the producer release resources it acquired during `execute()`.
 
 ```ts
@@ -78,7 +78,7 @@ const authorIds = details.indexMap((i) => details.values[0].at(i));
 const pages = new PostPages(authorIds, details.abortSignal);
 
 return new MaterializableCollection<Post, PostMeta>({
-  onInit: (options) => pages.configure(options),
+  onPrepare: (options) => pages.configure(options),
   getNextPage: (options) => pages.readNextPage(options),
   getMeta: (key) => pages.readMeta(key),
   onDestroy: () => pages.cancel(),
