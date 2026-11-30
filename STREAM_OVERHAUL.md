@@ -221,6 +221,13 @@ If `getNextPage()` throws or its promise rejects, every list that was open
 when the read began fails with that error. Lists that had already closed
 keep their results. Gra*fast* makes no further page reads on that GMC.
 
+Producers must still handle `getMeta(key)` after a page read fails. For
+example, a deferred `startCursor` can use the first row from a successful
+page even if a later page failed. If the failure leaves `endCursor` unknown
+for some parents, return `flagError(error)` at those indices. If the entire
+metadata read fails, throw or reject. Any pending metadata read must also
+settle without waiting for Gra*fast* to request another page.
+
 An ordinary consumer materializes the whole list before passing it to a
 dependent step. If the collection fails halfway through, that consumer gets
 the collection error. A streamed consumer can already have delivered items
