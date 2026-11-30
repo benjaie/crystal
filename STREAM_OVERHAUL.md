@@ -55,7 +55,9 @@ return new MaterializableCollection<Post, PostMeta>({
 Each GMC has a single consumer of `getNextPage()`: either a step that fully
 materializes the collection, or the executor driving a list-item layer. Once
 a step has materialized the collection, its dependents consume the resulting
-lists. Metadata access does not grant a step ownership of page reads.
+lists. Multiple steps can request metadata from the same GMC, including when
+there is no consumer of pages. Metadata access does not grant a step ownership
+of page reads.
 
 When `nodes` and `edges` stream the same source in the same delivery group,
 they share the list-item bucket for each batch of source items. If their
@@ -110,7 +112,10 @@ Once all parents are complete, Gra*fast* stops reading pages.
 A producer can return `flagError(error)` at a parent's index in `items` to
 report that the collection failed. That index is terminal. Other parents in
 the same page can still supply items. A flagged error *inside* a parent's
-array belongs to the individual item and occupies its list index.
+array belongs to the individual item and occupies its list index. The GMC
+reports failures against its execution inputs. Output plans and the
+incremental execution machinery associate failures with GraphQL response
+paths and pending IDs for each affected selection.
 
 An ordinary consumer materializes the whole list before passing it to a
 dependent step. If the collection fails halfway through, that consumer gets
