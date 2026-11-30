@@ -68,6 +68,10 @@ The GMC initiates cancellation and handles any asynchronous cleanup it starts
 itself. Gra*fast* continues to observe every `getNextPage()` and `getMeta()`
 promise it requested, discarding late results and handling rejections.
 
+If `execute()` fulfils with a GMC after the request has ended, Gra*fast*
+calls `onDestroy` immediately and skips `onInit` and all reads. This lets
+the producer release resources it acquired during `execute()`.
+
 ```ts
 // Inside the posts step's execute(details)
 const authorIds = details.indexMap((i) => details.values[0].at(i));
