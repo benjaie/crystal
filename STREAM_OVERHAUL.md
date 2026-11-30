@@ -124,7 +124,7 @@ The producing step can supply a plan-time hint for each metadata key:
 ```ts
 type CollectionMetadataHint =
   | "immediate"
-  | "firstPage"
+  | "firstItem"
   | "initialCount"
   | "complete";
 
@@ -132,11 +132,18 @@ type CollectionMetadataHint =
 metaHint?(key: keyof TMeta & string): CollectionMetadataHint | undefined;
 ```
 
-The hint describes when the read should become cheap: immediately, after the
-first page, after fetching the initial prefix, or once the collection is
-complete. Gra*fast* assumes `"complete"` when the method is absent or returns
-`undefined` for a key. It can request metadata earlier when delivery requires
-it. A metadata-only selection can therefore finish without a page consumer.
+The hint describes when the read should become cheap. For `"firstItem"`, each
+relevant list must have yielded an item or closed. An empty array on a
+zero-size page leaves the list open, so another read is needed to learn its
+first item. An empty array on a positive-size page closes the list and
+satisfies the hint. The returned `size` determines which rule applies, even
+when the executor passed `sizeHint: 0`.
+
+`"initialCount"` refers to fetching the initial prefix and `"complete"` to
+finishing the collection. Gra*fast* assumes `"complete"` when the method is
+absent or returns `undefined` for a key. It can request metadata earlier when
+delivery requires it. A metadata-only selection can therefore finish without
+a page consumer.
 
 ## Page shape and exhaustion
 
