@@ -59,9 +59,14 @@ producer can plan to fetch just the first row per parent if that key is
 requested. If pages are possible and the metadata key set is empty, the
 producer can omit cursor bookkeeping and lookahead used solely for page info.
 
-The producer can capture the request's abort signal from the execution details
-and supply an optional `onDestroy` constructor callback. Gra*fast* owns the
-GMC and invokes that callback exactly once. Disposal can be asynchronous.
+The producer can capture the request's `AbortSignal` from
+`ExecutionDetails.abortSignal` and pass it to the underlying data source.
+Gra*fast* owns the GMC and invokes its optional `onDestroy?(): void` callback
+exactly once. When the request is destroyed, Gra*fast* stops issuing reads and
+calls `onDestroy` immediately, even if a page or metadata read is pending.
+The GMC initiates cancellation and handles any asynchronous cleanup it starts
+itself. Gra*fast* continues to observe every `getNextPage()` and `getMeta()`
+promise it requested, discarding late results and handling rejections.
 
 ```ts
 // Inside the posts step's execute(details)
@@ -72,7 +77,7 @@ return new MaterializableCollection<Post, PostMeta>({
   onInit: (options) => pages.configure(options),
   getNextPage: (options) => pages.readNextPage(options),
   getMeta: (key) => pages.readMeta(key),
-  onDestroy: () => pages.close(),
+  onDestroy: () => pages.cancel(),
 });
 ```
 
