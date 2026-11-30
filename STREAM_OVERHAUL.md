@@ -112,6 +112,12 @@ step. For example, two aliases of `endCursor` share one `__Meta<"endCursor">`
 step, which calls `getMeta("endCursor")` once for that GMC. Both output plans
 use the step's result, including a failure, at their respective response paths.
 
+`getMeta(key)` can return `flagError(error)` at a parent's index to fail
+that metadata read for that parent. For example, an `endCursor` result of
+`[aliceCursor, flagError(bobError), null]` gives Alice her cursor, reports
+Bob's error, and yields a null cursor for the third parent. If `getMeta(key)`
+throws or its promise rejects, the read of that key fails for the whole batch.
+
 After compatible item projections have been merged, the planner inspects the
 producer's direct dependents, ignoring `__MetaStep`s for page ownership:
 
