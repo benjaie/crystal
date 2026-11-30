@@ -1,5 +1,18 @@
 # Incremental execution in Gra*fast*
 
+## Protocol target
+
+Gra*fast* will replace its pre-June 2023 `@stream` and `@defer` protocol with
+the [incremental delivery draft][incremental-spec]. This is a breaking change.
+Output plans and their result types will be redesigned to emit the modern
+protocol. Protocol tests will cover pending notices, incremental results and
+completion notices, correlated by ID.
+
+GraphQL.js v17 is the likely compatibility target for incremental delivery.
+Compatibility with the existing `16.1.0-*` snapshot is not required.
+
+[incremental-spec]: https://github.com/graphql/graphql-spec/pull/1110/changes
+
 ## Materializable collections
 
 A step can yield a `MaterializableCollection` (GMC) directly from `execute()`
@@ -89,8 +102,12 @@ array belongs to the individual item and occupies its list index.
 An ordinary consumer materializes the whole list before passing it to a
 dependent step. If the collection fails halfway through, that consumer gets
 the collection error. A streamed consumer can already have delivered items
-when it learns of the failure. The error belongs to the list's output path;
-it has no item index.
+when it learns of the failure. For a collection-level error, the error path
+identifies the list. If delivery for that list is already pending, its
+completion notice in `completed` carries the pending ID and `errors`. The
+failed list result contributes no `items`. An item error that stays within a
+nullable item can instead accompany the delivered `items` and retains its
+indexed error path. See the response rules in the [draft][incremental-spec].
 
 ## Demand and the initial payload
 
