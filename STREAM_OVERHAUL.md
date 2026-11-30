@@ -75,11 +75,21 @@ a metadata read, and its key identifies the value to obtain via `getMeta`.
 After compatible item projections have been merged, the planner inspects the
 producer's direct dependents, ignoring `__MetaStep`s for page ownership:
 
-- With only metadata selections, Gra*fast* calls the requested `getMeta`
-  methods and schedules no page reads.
+- When only metadata selections are active, Gra*fast* tells the returned GMC
+  at execution time that it will never call `getNextPage()` on that instance.
+  The GMC receives this guarantee before its first metadata read. For example,
+  it can compute an end cursor while discarding intermediate rows that no
+  page consumer will request.
 - With a single `__ItemStep` remaining, its list-item layer owns page reads.
 - With any other value consumer, or multiple distinct item layers remaining,
-  Gra*fast* materializes the lists once. Metadata access remains available.
+  Gra*fast* materializes the lists once. Ordinary dependents receive plain
+  arrays for present lists. Metadata steps retain access to the same GMC and
+  share results for each requested key.
+
+For PostgreSQL connections, plan `startCursor` and `endCursor` as metadata
+reads on the paginated producer. This replaces their current `first()` and
+`last()` dependencies on the rows. A `PgSelectStep` that directly yields a
+GMC could also serve list consumers without a separate `PgSelectRowsStep`.
 
 ## Page shape and exhaustion
 
