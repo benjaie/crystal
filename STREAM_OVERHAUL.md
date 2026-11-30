@@ -46,11 +46,11 @@ producer chooses an integer size for each read. Gra*fast* accepts a returned
 any other hint, even when every list is empty.
 The execution batch size
 (`details.count`) is the number of parents, so `items.length === details.count`.
-Each entry is a readonly array of items or `null`. On the first read, `null`
-at an index yields a null list and closes that index. An array means the list
-exists. Gra*fast* marks an open list exhausted when the array's length is less
-than `size`. Thus an empty array closes an open list on a positive-size page
-and leaves it open on a zero-size page.
+Each entry is a readonly array of items, `null`, or a flagged error. On the
+first read, `null` at an index yields a null list and closes that index. An
+array means the list exists. Gra*fast* marks an open list exhausted when its
+length is less than `size`. Thus an empty array closes an open list on a
+positive-size page and leaves it open on a zero-size page.
 
 Once an array has established that a list exists, a later `null` closes the
 list and preserves all items received so far. For example, if a presence check
@@ -78,6 +78,19 @@ finished on an earlier read. A producer can use `null` or a shared frozen
 empty array for such entries. Gra*fast* ignores every later value at a
 completed index, including any extra rows, and preserves the original result.
 Once all parents are complete, Gra*fast* stops reading pages.
+
+## Collection and item errors
+
+A producer can return `flagError(error)` at a parent's index in `items` to
+report that the collection failed. That index is terminal. Other parents in
+the same page can still supply items. A flagged error *inside* a parent's
+array belongs to the individual item and occupies its list index.
+
+An ordinary consumer materializes the whole list before passing it to a
+dependent step. If the collection fails halfway through, that consumer gets
+the collection error. A streamed consumer can already have delivered items
+when it learns of the failure. The error belongs to the list's output path;
+it has no item index.
 
 ## Demand and the initial payload
 
