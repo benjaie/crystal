@@ -41,12 +41,14 @@ return new MaterializableCollection<Post, PostMeta>({
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
 size (`size`) is the maximum number of items per parent in this read. The
-producer chooses a positive integer for each read. The execution batch size
+producer chooses the size for each read and can use zero for a presence check.
+The execution batch size
 (`details.count`) is the number of parents, so `items.length === details.count`.
 Each entry is a readonly array of items or `null`. On the first read, `null`
-at an index yields a null list and closes that index. `[]` yields an empty
-list and also closes the index. For an open parent that receives an array,
-Gra*fast* marks it exhausted when the array's length is less than `size`.
+at an index yields a null list and closes that index. An array means the list
+exists. Gra*fast* marks an open list exhausted when the array's length is less
+than `size`. Thus an empty array closes an open list on a positive-size page
+and leaves it open on a zero-size page.
 
 ```ts
 {
@@ -61,9 +63,8 @@ Gra*fast* marks it exhausted when the array's length is less than `size`.
 
 Alice's two posts are delivered and her collection is complete because
 `2 < 3`. Bob's three posts are delivered and his collection stays open. If his
-last post was `bobPost6`, an empty entry on the next read establishes that he
-is done. An empty entry for an open parent therefore signals exhaustion even
-if that parent has yielded nothing so far.
+last post was `bobPost6`, an empty entry on the next positive-size read
+establishes that he is done.
 
 Gra*fast* remembers completion by input index. The third parent in the example
 finished on an earlier read. A producer can use `null` or a shared frozen
@@ -73,15 +74,16 @@ Once all parents are complete, Gra*fast* stops reading pages.
 
 ## Demand and the initial payload
 
-The options include an optional `sizeHint?: number` indicating how many
-additional rows Gra*fast* would like per parent. All parents share one hint.
+The `sizeHint` option indicates how many additional rows Gra*fast* would like
+per parent. All parents share one hint. A value of `null` expresses no size
+preference and leaves the choice to the producer.
 The producer can choose a smaller or larger `size`. Gra*fast* uses the
 returned `size` to determine exhaustion.
 
-When Gra*fast* wants all remaining rows, it passes
-`{ sizeHint: Number.MAX_SAFE_INTEGER }`. A producer can cap this hint at its
-usual page size just as it would for any other read. Omitting `sizeHint`
-expresses no preference.
+When consuming the full collection, Gra*fast* can leave the size to the
+producer. Producers should also accept numeric hints as large as
+`Number.MAX_SAFE_INTEGER` or `Infinity` and can cap either at their usual
+page size.
 
 For `@stream(initialCount: 105)`, the first call can be
 `getNextPage({ sizeHint: 105 })`.
@@ -92,7 +94,19 @@ another full 100, Gra*fast* uses five and buffers the other 95 for later
 delivery. A parent with only 80 rows in the
 first read is already complete and contributes all 80 to the initial payload.
 
+With `@stream(initialCount: 0)`, Gra*fast* can call
+`getNextPage({ sizeHint: 0 })` to establish which lists exist. A producer
+that already knows this can answer synchronously without fetching any rows:
+
+```ts
+{ size: 0, items: [EMPTY_ARRAY, null, EMPTY_ARRAY] }
+```
+
+The initial payload contains two empty lists and one null list. The two
+present lists stay open because their length equals the returned size (zero).
+The null list is complete.
+
 Upfront metadata can also influence the hint. For example, when the initial
 payload needs a start cursor, Gra*fast* can hint at least one row even with
-`initialCount: 0`. The initial list is still empty; the reader retains any
-fetched items for later delivery.
+`initialCount: 0`. A present list still appears empty in the initial payload,
+and the reader retains any fetched items for later delivery.
