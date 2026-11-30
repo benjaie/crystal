@@ -43,7 +43,10 @@ Each `getNextPage(options)` result has the shape `{ size, items }`. The page
 size (`size`) is the maximum number of items per parent in this read. The
 producer chooses a positive integer for each read. The execution batch size
 (`details.count`) is the number of parents, so `items.length === details.count`.
-An open parent at index `i` is exhausted when `items[i].length < size`.
+Each entry is a readonly array of items or `null`. On the first read, `null`
+at an index yields a null list and closes that index. `[]` yields an empty
+list and also closes the index. For an open parent that receives an array,
+Gra*fast* marks it exhausted when the array's length is less than `size`.
 
 ```ts
 {
@@ -63,9 +66,9 @@ is done. An empty entry for an open parent therefore signals exhaustion even
 if that parent has yielded nothing so far.
 
 Gra*fast* remembers completion by input index. The third parent in the example
-finished on an earlier read. A producer can reuse a frozen empty array for
-such entries to avoid allocating one each time. If a later read supplies items
-at a completed index, Gra*fast* discards them and keeps that collection closed.
+finished on an earlier read. A producer can use `null` or a shared frozen
+empty array for such entries. Gra*fast* ignores every later value at a
+completed index, including any extra rows, and preserves the original result.
 Once all parents are complete, Gra*fast* stops reading pages.
 
 ## Demand and the initial payload
@@ -74,6 +77,11 @@ The options include an optional `sizeHint?: number` indicating how many
 additional rows Gra*fast* would like per parent. All parents share one hint.
 The producer can choose a smaller or larger `size`. Gra*fast* uses the
 returned `size` to determine exhaustion.
+
+When Gra*fast* wants all remaining rows, it passes
+`{ sizeHint: Number.MAX_SAFE_INTEGER }`. A producer can cap this hint at its
+usual page size just as it would for any other read. Omitting `sizeHint`
+expresses no preference.
 
 For `@stream(initialCount: 105)`, the first call can be
 `getNextPage({ sizeHint: 105 })`.
