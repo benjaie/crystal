@@ -50,6 +50,19 @@ return new MaterializableCollection<Post, PostMeta>({
 });
 ```
 
+## Ownership of page reads
+
+Each GMC has a single consumer of `getNextPage()`: either a step that fully
+materializes the collection, or the executor driving a list-item layer. Once
+a step has materialized the collection, its dependents consume the resulting
+lists. Metadata access does not grant a step ownership of page reads.
+
+When `nodes` and `edges` stream the same source in the same delivery group,
+they share the list-item bucket for each batch of source items. If their
+active `initialCount` values are 1 and 2, both use 2. The node and edge
+selections still have their own response paths and can select different
+fields. Neither selection pulls a page independently.
+
 ## Page shape and exhaustion
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
