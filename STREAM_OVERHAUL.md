@@ -41,6 +41,19 @@ This includes consumers in deferred selections that can still execute. A
 listed feature might never be requested. The producer can omit work for any
 feature outside that set.
 
+The callback has this signature in the constructor options:
+
+```ts
+onInit?(options: {
+  readonly pages: boolean;
+  readonly metaKeys: ReadonlySet<keyof TMeta & string>;
+}): void;
+```
+
+`pages: false` rules out all calls to `getNextPage()` for this GMC.
+When the executor needs rows for the initial payload, it communicates how
+many through `getNextPage({ sizeHint })`.
+
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
 requested. If pages are possible and the metadata key set is empty, the
