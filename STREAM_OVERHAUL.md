@@ -36,3 +36,33 @@ return new MaterializableCollection<Post, PostMeta>({
   onDestroy: () => pages.close(),
 });
 ```
+
+## Page shape and exhaustion
+
+Each `getNextPage()` result supplies one `batchSize` and an `items` array
+aligned with the original execution inputs. `batchSize` is the maximum number
+of items **per parent in this read**. The outer array has `details.count`
+entries.
+
+```ts
+{
+  batchSize: 3,
+  items: [
+    [alicePost4, alicePost5],
+    [bobPost4, bobPost5, bobPost6],
+    EMPTY_ARRAY,
+  ],
+}
+```
+
+Alice's two posts are delivered and her collection is complete because
+`2 < 3`. Bob's three posts are delivered and his collection stays open. If his
+last post was `bobPost6`, an empty entry on the next read establishes that he
+is done. An empty entry for an open parent therefore signals exhaustion even
+if that parent has yielded nothing so far.
+
+Gra*fast* remembers completion by input index. The third parent in the example
+finished on an earlier read. A producer can reuse a frozen empty array for
+such entries to avoid allocating one each time. If a later read supplies items
+at a completed index, Gra*fast* discards them and keeps that collection closed.
+Once all parents are complete, Gra*fast* stops reading pages.
