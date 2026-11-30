@@ -117,6 +117,27 @@ reads on the paginated producer. This replaces their current `first()` and
 `last()` dependencies on the rows. A `PgSelectStep` that directly yields a
 GMC could also serve list consumers without a separate `PgSelectRowsStep`.
 
+### Metadata scheduling hints
+
+The producing step can supply a plan-time hint for each metadata key:
+
+```ts
+type CollectionMetadataHint =
+  | "immediate"
+  | "firstPage"
+  | "initialCount"
+  | "complete";
+
+// Optional method on the producing step
+metaHint?(key: keyof TMeta & string): CollectionMetadataHint | undefined;
+```
+
+The hint describes when the read should become cheap: immediately, after the
+first page, after fetching the initial prefix, or once the collection is
+complete. Gra*fast* assumes `"complete"` when the method is absent or returns
+`undefined` for a key. It can request metadata earlier when delivery requires
+it. A metadata-only selection can therefore finish without a page consumer.
+
 ## Page shape and exhaustion
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
