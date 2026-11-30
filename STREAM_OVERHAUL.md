@@ -41,7 +41,9 @@ return new MaterializableCollection<Post, PostMeta>({
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
 size (`size`) is the maximum number of items per parent in this read. The
-producer chooses the size for each read and can use zero for a presence check.
+producer chooses an integer size for each read. Gra*fast* accepts a returned
+`size: 0` only in response to `sizeHint: 0`. It rejects a zero-size page for
+any other hint, even when every list is empty.
 The execution batch size
 (`details.count`) is the number of parents, so `items.length === details.count`.
 Each entry is a readonly array of items or `null`. On the first read, `null`
@@ -75,8 +77,8 @@ Once all parents are complete, Gra*fast* stops reading pages.
 ## Demand and the initial payload
 
 The `sizeHint` option indicates how many additional rows Gra*fast* would like
-per parent. All parents share one hint. A value of `null` expresses no size
-preference and leaves the choice to the producer.
+per parent. All parents share one hint. With `sizeHint: null`, the producer
+chooses any positive integer page size.
 The producer can choose a smaller or larger `size`. Gra*fast* uses the
 returned `size` to determine exhaustion.
 
