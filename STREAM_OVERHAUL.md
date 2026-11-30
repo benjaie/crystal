@@ -12,8 +12,8 @@ The producer constructs the GMC with `new MaterializableCollection({...})`.
 The constructor sets the `$$materializableCollection` symbol so Gra*fast* can
 recognise the result. The instance has two public methods:
 
-- `getNextPage()` advances the producer and returns a batch of pages. In the
-  example, one call can fetch posts for all 12 authors in one query. Each
+- `getNextPage(options)` advances the producer and returns a batch of pages.
+  In the example, one call can fetch posts for all 12 authors in one query. Each
   author's page occupies the same index as that author in the execution inputs.
 - `getMeta(key)` reads one metadata key across the batch. For example,
   `getMeta("hasNextPage")` returns one boolean per author in that same order.
@@ -31,7 +31,7 @@ const authorIds = details.indexMap((i) => details.values[0].at(i));
 const pages = new PostPages(authorIds, details.abortSignal);
 
 return new MaterializableCollection<Post, PostMeta>({
-  getNextPage: () => pages.readNextPage(),
+  getNextPage: (options) => pages.readNextPage(options),
   getMeta: (key) => pages.readMeta(key),
   onDestroy: () => pages.close(),
 });
@@ -39,10 +39,11 @@ return new MaterializableCollection<Post, PostMeta>({
 
 ## Page shape and exhaustion
 
-Each `getNextPage()` result supplies one `batchSize` and an `items` array
+Each `getNextPage(options)` result supplies one `batchSize` and an `items` array
 aligned with the original execution inputs. `batchSize` is the maximum number
-of items **per parent in this read**. The outer array has `details.count`
-entries.
+of items **per parent in this read**. The producer chooses a positive integer
+for each read and can change it between reads. The outer array has
+`details.count` entries.
 
 ```ts
 {
@@ -66,3 +67,21 @@ finished on an earlier read. A producer can reuse a frozen empty array for
 such entries to avoid allocating one each time. If a later read supplies items
 at a completed index, Gra*fast* discards them and keeps that collection closed.
 Once all parents are complete, Gra*fast* stops reading pages.
+
+## Demand and the initial payload
+
+The options can include a hint about how many rows Gra*fast* would like.
+The producer can choose a smaller or larger `batchSize`. Gra*fast* uses the
+returned `batchSize` to determine exhaustion.
+
+For `@stream(initialCount: 105)`, Gra*fast* can hint 105 on the first read.
+If the producer chooses `batchSize: 100` and returns 100 rows for a parent,
+that collection stays open. Gra*fast* still needs five rows for its initial
+payload. If a second read returns another full 100, Gra*fast* uses five and
+buffers the other 95 for later delivery. A parent with only 80 rows in the
+first read is already complete and contributes all 80 to the initial payload.
+
+Upfront metadata can also influence the hint. For example, when the initial
+payload needs a start cursor, Gra*fast* can hint at least one row even with
+`initialCount: 0`. The initial list is still empty; the reader retains any
+fetched items for later delivery.
