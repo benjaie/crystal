@@ -39,15 +39,15 @@ return new MaterializableCollection<Post, PostMeta>({
 
 ## Page shape and exhaustion
 
-Each `getNextPage(options)` result supplies one `batchSize` and an `items` array
-aligned with the original execution inputs. `batchSize` is the maximum number
-of items **per parent in this read**. The producer chooses a positive integer
-for each read and can change it between reads. The outer array has
-`details.count` entries.
+Each `getNextPage(options)` result has the shape `{ size, items }`. The page
+size (`size`) is the maximum number of items per parent in this read. The
+producer chooses a positive integer for each read. The execution batch size
+(`details.count`) is the number of parents, so `items.length === details.count`.
+An open parent at index `i` is exhausted when `items[i].length < size`.
 
 ```ts
 {
-  batchSize: 3,
+  size: 3,
   items: [
     [alicePost4, alicePost5],
     [bobPost4, bobPost5, bobPost6],
@@ -70,15 +70,18 @@ Once all parents are complete, Gra*fast* stops reading pages.
 
 ## Demand and the initial payload
 
-The options can include a hint about how many rows Gra*fast* would like.
-The producer can choose a smaller or larger `batchSize`. Gra*fast* uses the
-returned `batchSize` to determine exhaustion.
+The options include an optional `sizeHint?: number` indicating how many
+additional rows Gra*fast* would like per parent. All parents share one hint.
+The producer can choose a smaller or larger `size`. Gra*fast* uses the
+returned `size` to determine exhaustion.
 
-For `@stream(initialCount: 105)`, Gra*fast* can hint 105 on the first read.
-If the producer chooses `batchSize: 100` and returns 100 rows for a parent,
+For `@stream(initialCount: 105)`, the first call can be
+`getNextPage({ sizeHint: 105 })`.
+If the producer chooses `size: 100` and returns 100 rows for a parent,
 that collection stays open. Gra*fast* still needs five rows for its initial
-payload. If a second read returns another full 100, Gra*fast* uses five and
-buffers the other 95 for later delivery. A parent with only 80 rows in the
+payload, so the next call can use `{ sizeHint: 5 }`. If that read returns
+another full 100, Gra*fast* uses five and buffers the other 95 for later
+delivery. A parent with only 80 rows in the
 first read is already complete and contributes all 80 to the initial payload.
 
 Upfront metadata can also influence the hint. For example, when the initial
