@@ -107,6 +107,11 @@ and a key. A plan diagram can display it as `__Meta<"hasNextPage">`. The step
 has an ordinary dependency on the producer. Its class identifies that use as
 a metadata read, and its key identifies the value to obtain via `getMeta`.
 
+Selections of the same key on the same producer deduplicate to one metadata
+step. For example, two aliases of `endCursor` share one `__Meta<"endCursor">`
+step, which calls `getMeta("endCursor")` once for that GMC. Both output plans
+use the step's result, including a failure, at their respective response paths.
+
 After compatible item projections have been merged, the planner inspects the
 producer's direct dependents, ignoring `__MetaStep`s for page ownership:
 
