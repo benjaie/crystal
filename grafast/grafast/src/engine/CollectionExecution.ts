@@ -22,8 +22,12 @@ export class CollectionScope {
   readers: Set<CollectionReader<any>> | undefined;
 
   finish() {
-    for (const reader of this.readers ?? []) reader.close();
-    for (const execution of this.owned ?? []) execution.finishScope();
+    if (this.readers !== undefined) {
+      for (const reader of this.readers) reader.close();
+    }
+    if (this.owned !== undefined) {
+      for (const execution of this.owned) execution.finishScope();
+    }
   }
 }
 
