@@ -5,10 +5,7 @@ export const $$listContinuation = Symbol("listContinuation");
 
 export interface ListDelivery {
   claim?(): void;
-  take(
-    limit: number,
-    partial?: boolean,
-  ): PromiseOrDirect<readonly CollectionPageEntry<any>[]>;
+  nextBatch(): PromiseOrDirect<readonly CollectionPageEntry<any>[]>;
   hasMore(index: number): boolean;
   close(): void;
 }
@@ -33,9 +30,9 @@ export class ArrayDelivery implements ListDelivery {
     prefix[$$listContinuation] = { delivery: this, index };
     return prefix;
   }
-  take(limit: number) {
+  nextBatch() {
     const offset = this.offset;
-    this.offset += limit;
+    this.offset += 100;
     return this.lists.map((list) => list.slice(offset, this.offset));
   }
   hasMore(index: number) {

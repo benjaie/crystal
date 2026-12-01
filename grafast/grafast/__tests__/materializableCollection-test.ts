@@ -129,6 +129,7 @@ it("executes one synchronous collection for a batch of parents", () => {
 
 it("pulls a shared page for parents and publishes their independent pending IDs", async () => {
   const hints: (number | null)[] = [];
+  const tail = Array.from({ length: 125 }, (_, i) => i + 1);
   let destroyed = 0;
   const schema = makeGrafastSchema({
     enableDeferStream: true,
@@ -154,7 +155,11 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
                         const offset = n++;
                         return {
                           size: offset === 0 ? 1 : Infinity,
-                          items: indexMap((i) => [values[0].at(i) + offset]),
+                          items: indexMap((i) =>
+                            offset === 0
+                              ? [values[0].at(i)]
+                              : tail.map((n) => values[0].at(i) + n),
+                          ),
                         };
                       },
                     };
@@ -193,13 +198,13 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
   const patch = await result.next();
   assert.deepEqual(patch.value, {
     incremental: [
-      { id: "0", items: [11] },
-      { id: "1", items: [21] },
+      { id: "0", items: tail.map((n) => 10 + n) },
+      { id: "1", items: tail.map((n) => 20 + n) },
     ],
     completed: [{ id: "0" }, { id: "1" }],
     hasNext: false,
   });
-  assert.deepEqual(hints, [1, 100]);
+  assert.deepEqual(hints, [1, null]);
   assert.equal((await result.next()).done, true);
   assert.equal(destroyed, 1);
 });
@@ -451,10 +456,7 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
   const rows = [10, 20, 30, 40];
   assert.deepEqual(composed.data, { box: { a: rows, b: rows, c: rows } });
   assert.equal(readers, "many");
-  assert.deepEqual(opened, [
-    [2, 100],
-    [null, null],
-  ]);
+  assert.deepEqual(opened, [[2, null], [Infinity]]);
   assert.equal(destroyed, 1);
 });
 
