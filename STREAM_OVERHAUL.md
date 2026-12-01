@@ -40,13 +40,13 @@ Gra*fast* provides four internal step types for accessing its results:
   those results directly or through a promise. An item such as `lastItem`
   and a pagination flag such as `hasNextPage` are both collection data.
 - `__ItemStep` represents **one item at a position in a collection**.
-  When traversing a live GMC, the executor opens a reader with `gmc.pages()`.
-  One `getNextPage(options)` call can fetch posts for all twelve authors.
-  The executor populates the item step in the list-item bucket from those rows.
-- `__RowsStep` represents **the complete list of rows for each parent**.
-  At plan time, `$collection.items()` returns this step. At execution time,
-  Gra*fast* drains a reader and yields the rows in source order. An empty
-  list yields `[]` and a null list yields `null`.
+  The executor populates it in the list-item bucket from the current
+  batch of rows.
+- `__RowsStep` represents **the rows for each parent**. At plan time,
+  `$collection.items()` returns this step. The proposed execution rule lets
+  it supply a page reader to a single streamed list-item layer. Ordinary
+  dependents receive complete lists in source order, including `[]` for an
+  empty list and `null` for a null list.
 
 Gra*fast* already knows the batch size from `details.count` in `execute()`.
 The GMC does not expose a separate count or per-entry status property.
@@ -132,9 +132,6 @@ For example, PostGraphile delivers both lists up front for
 `nodes { id } edges @stream { cursor }`. This is equivalent to an infinite
 initial count for `edges`. In a Gra*fast* schema where the two fields use
 distinct list steps, each follows its own stream directive independently.
-Actively streamed selections in distinct delivery groups can open separate
-readers on a live GMC. If the producer's rows have been materialized, the
-layers use the stored rows.
 
 Composing nested `each()` item mappings is a stretch goal for the spike.
 For example, when `nodes` is planned as
@@ -142,7 +139,7 @@ For example, when `nodes` is planned as
 use one list-item layer and one reader for compatible `edges` and `nodes`
 selections in the same delivery group.
 
-### Passing the complete rows to another step
+### Rows steps and delivery groups
 
 A plan resolver can explicitly request the rows in the parent layer:
 
@@ -151,26 +148,30 @@ const $rows = $posts.items();
 return lambda($rows, summarizePosts);
 ```
 
-Compatible calls to `$posts.items()` deduplicate to one `__RowsStep`.
-Whether execution needs to materialize rows depends on the active row
-consumers for this invocation:
+In the proposed plan, each delivery group keeps the `__RowsStep` it needs.
+Compatible uses in that group can share one rows step. Each rows step
+depends directly on the GMC producer and calls `gmc.pages()` when its group
+executes. If only metadata or keyed data is requested, no reader is needed.
 
-- With no row consumers, Gra*fast* can populate `__MetaStep` and the
-  requested `__DataStep`s without opening a page reader.
-- If every row consumer is an actively streamed list-item layer, the
-  incremental executor can pull pages as needed and populate the item
-  buckets. It can bypass `__RowsStep`.
-- An ordinary dependent such as the lambda above, or any unstreamed
-  list-item layer, requires materialization during producer execution.
-  This includes a list whose `@stream(if:)` condition is false at runtime.
-  The list-item bucket needs the rows before the output plan runs
-  synchronously.
+- If the sole consumer of that rows step is an actively streamed list-item
+  layer, the rows step hands it the reader. The layer uses that reader over
+  successive item batches. Each page stays aligned with the producer batch.
+- Otherwise, the rows step drains and closes its reader. All of its
+  consumers share the resulting lists. This includes ordinary dependents
+  such as the lambda above and list-item layers doing synchronous output.
+  A streamed layer that shares those arrays can still deliver incrementally.
 
-For materialization, Gra*fast* drains one reader and populates `__RowsStep`,
-the planned `__DataStep`s and `__MetaStep`, as applicable. Once their values
-or errors are stored and the reader is closed, Gra*fast* destroys the GMC. Later
-consumers use the stored results, including list-item layers that project
-the rows in batches for streamed delivery.
+With one list-item layer and `@stream(if: $enabled)`, the same plan can
+hand off the reader when the condition is true and materialize when it is
+false. This choice is local to the rows step.
+
+For `edges @stream(initialCount: 2) { cursor } ... @defer { nodes { id } }`,
+the initial group's rows step supplies the edge layer with a reader. It can
+deliver two edges as soon as they are ready. The deferred group's rows step
+opens a second reader at the beginning and materializes the rows for
+`nodes` when the defer runs. Synchronous output of the deferred list
+requires all its rows. The initial payload has no dependency on that read.
+Gra*fast* passes `pageReaders: "many"` to `onPrepare` for this GMC.
 
 ### Collection data
 
@@ -227,9 +228,9 @@ to answer or reject a data read independently of future page requests.
 
 ### Open storage and lifetime questions
 
-When full rows are required, materialization bounds the GMC's lifetime to
-the execution of its producer. For other invocations, the proposed
-owner of the live GMC is the bucket in which the producer ran.
+The proposed owner of the live GMC is the bucket in which the producer ran.
+Materializing one rows step releases its reader. A deferred rows step that
+can still run must retain the ability to open its own reader on that GMC.
 Item and deferred buckets can receive the populated step values. The design
 still needs to specify how the executor stores those values, signals that a
 key is ready, and recognises the last possible reader or data read. For
