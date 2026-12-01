@@ -149,8 +149,8 @@ onPrepare?(options: {
 `"none"` guarantees zero calls, `"one"` permits at most one call, and `"many"`
 means Gra*fast* could open more than one reader. A producer can use `"many"` to
 decide whether caching would be worthwhile. When the executor needs rows for the
-initial streamed payload, it passes the required per-list minimum to the first
-`getNextPage({ initialCount })` call on that traversal.
+initial streamed payload, it passes the per-list minimum as
+`requiredPrefixLength` on the first `getNextPage` call on that traversal.
 
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
@@ -368,7 +368,10 @@ interface CollectionPage<TItem> {
 
 interface CollectionPages<TItem> {
   getNextPage(options: {
-    readonly initialCount: number | null;
+    /** First read only. Minimum items per list, or null for no prefix. */
+    readonly requiredPrefixLength: number | null;
+    /** Advisory item count across all lists for this read. */
+    readonly targetItemCount: number | null;
   }): PromiseOrDirect<CollectionPage<TItem>>;
   close?(): void;
 }
@@ -379,7 +382,7 @@ all reads of a traversal. For each open parent:
 
 - An array contributes its items in order. On an ordinary tail read, `[]` means
   that parent contributed nothing this time. On the first read with a positive
-  `initialCount`, a shorter array completes that list.
+  `requiredPrefixLength`, an array shorter than that minimum completes the list.
 - A first-read `null` yields a null GraphQL list and closes it. On a later read,
   `null` closes that parent's list and preserves all its items.
 - `flagError(error)` closes that parent's list with a collection-level error.
@@ -408,12 +411,14 @@ on the final page. Ignore later entries for a closed parent. Once every parent
 has closed, drain any buffered items without another source read, even if the
 last page had `done: false`.
 
-**Progress rule.** Only the initial presence read (`initialCount: 0`) can return
-no items and leave every previously open list open. Every other read must return
-at least one item for a previously open parent or close at least one such
-parent. A positive initial count also imposes the per-list requirement below. A
-producer scanning intermediate records that yield nothing for open parents can
-continue its scan inside the same call.
+**Progress rule.** Except for the initial presence read
+(`requiredPrefixLength: 0`), each page must contribute at least one item to a
+previously open list or leave every list closed. Closing only Alice with `null`
+while returning an empty array for a still-open Bob is insufficient. The
+producer carries those results forward and continues reading until it also has a
+row to return or all lists have ended. A flagged error at a parent index closes
+that list. A flagged item inside an array occupies an item position.
+`done: true` can end the traversal with an empty page.
 
 ## Collection and item errors
 
@@ -448,37 +453,47 @@ error that stays within a nullable item can instead accompany the delivered
 
 ## Demand and the initial payload
 
-The effective GraphQL `initialCount` determines how many rows to deliver per
-list up front. Shared streamed selections use the largest applicable count.
-Gra*fast* normally requests that count on the first page read. If a keyed data
-consumer has a `"firstItem"` hint and the delivery count is zero, Gra*fast* can
-request `getNextPage({ initialCount: 1 })` on that traversal. The initial
-payload still delivers zero rows per present list. Retain the fetched rows for
-subsequent delivery. The producer must satisfy the requested per-list minimum in
-**one GMC page**, using as many underlying fetches as needed.
+GraphQL `@stream(initialCount: …)` controls how many items to deliver per list
+up front. Shared streamed selections use the largest applicable count. Gra*fast*
+passes two independent options to `getNextPage`.
 
-- For `initialCount: n` with `n > 0`, the producer must return at least `n`
-  items for each present list that has them. A shorter array promises it
-  contains the whole list and closes that index, even when the page has
-  `done: false`. An array of exactly `n` items leaves the list open unless the
-  page is final. Buffer any rows beyond the GraphQL delivery count.
-- For `initialCount: 0`, establish presence. A producer can return open empty
-  arrays for present lists, `null` for null lists, or a flagged error. A final
-  page also establishes exhaustion. It can also return rows to buffer. The
-  initial payload still contains zero items per present list.
-- For tail reads and ordinary full-list reads, pass `initialCount: null`. The
-  source chooses the distribution of rows across parents and must make progress
-  across the page. For a full list, the rows step keeps reading until every
-  parent closes. On a fresh traversal, this lets PostgreSQL answer an ordinary
-  full-list read in one statement while allowing a chunked source to deliver
-  several pages.
+**`requiredPrefixLength` is a requirement for each list.** Only the first read
+of a traversal can receive a non-null value. For streamed output, use
+`Math.max(initialCount, needsFirstItem ? 1 : 0)`, where `needsFirstItem` means
+the executor wants this read to satisfy a first-item dependency.
 
-For example, with `initialCount: 2`, a valid first page can return Alice's three
-posts and Bob's only post with
+- A positive finite integer requires that many items from every list that has
+  them, in one GMC page. A shorter array contains the entire list and closes
+  that index. An array of exactly the requested length can stay open. Buffer any
+  rows beyond the GraphQL delivery count.
+- Zero requests presence. The producer can return an empty array for a present
+  list, `null` for a null list, or rows to buffer.
+- `null` requests no prefix. This is valid on the first read and required on
+  every subsequent read. The producer chooses which lists contribute rows,
+  preserving order within each list. The page-wide progress rule applies.
+
+**`targetItemCount` is a preference for the total across all lists.** With
+`null`, the producer chooses its own page size. A finite target such as 100 asks
+for roughly 100 items in total on this read. The source can return fewer or
+more. For example, with `requiredPrefixLength: 3` and 50 lists that each have at
+least three items, the first page must contain at least 150 items even if
+`targetItemCount` is 100.
+
+`targetItemCount: Infinity` signals that the consumer intends to drain the
+collection. For an ordinary full-list consumer, pass
+`{ requiredPrefixLength: null, targetItemCount: Infinity }` from the first read
+and keep reading until all lists close. PostgreSQL can return the whole result
+in one statement. A chunked source can use its usual pages throughout. If only
+keyed data is needed, Gra*fast* can call `getData` without opening a reader.
+
+With `@stream(initialCount: 0)` and an upfront `firstItem` dependency, Gra*fast*
+can request `{ requiredPrefixLength: 1, targetItemCount: null }`. The initial
+payload still delivers zero items per present list. The buffered first rows
+remain available for subsequent delivery.
+
+With a delivery count and fetch minimum of two, a valid first page is
 `{ done: false, results: [[alice1, alice2, alice3], [bob1]] }`. Deliver Alice's
-first two and buffer her third. Bob's one-item prefix completes his list. If Bob
-had more posts, the producer would have to include at least his first two on
-this read.
+first two posts and buffer her third. Bob's one-item prefix completes his list.
 
 The source can choose an initial query that retrieves the prefix directly for
 each parent, then use a globally ordered query for the tail. Any extra rows
@@ -486,15 +501,21 @@ returned for a parent remain buffered for delivery.
 
 ### Sizing item buckets
 
-Fetch size belongs to the source. The executor separately targets the number of
-actual items entering a list-item bucket. With an illustrative target of 1,000
-and 100 parents with plenty of buffered rows, a slice could take ten from each.
-With 1,000 rows available from Alice alone, the same bucket can take all 1,000
-and run immediately. Don't reserve empty slots for Bob or wait for him to catch
-up. Give each parent with ready rows at least one when selecting a slice, so
-this is a soft target when more parents are ready than the target. A smaller
-ready slice can run immediately. Aliases sharing an item bucket count its rows
-once.
+Fetch size belongs to the source. Gra*fast* can use the remaining capacity of an
+item bucket as its `targetItemCount` when requesting a page. To populate a
+streamed item bucket, walk the ready parent entries in batch-index order. Take
+as many buffered items from each as will fit, preserving list order. With a
+target of 1,000 and 750 posts ready for each of two people, the first bucket
+takes 750 from the first person and 250 from the second. The next bucket starts
+with the second person's remaining 500. Aliases sharing an item bucket count its
+rows once.
+
+Apply this preference to ready rows. Skip empty entries and drain buffered rows
+before pulling another page. This can finish `people[0].posts` earlier, while
+`people[1].posts` can run immediately when it is the only list with ready rows.
+A short available page can be projected without waiting for another source read.
+A parent with a large buffered list can occupy several successive buckets before
+a later parent gets a turn.
 
 Track consumption and output indexes per parent. Feed each slice into batched
 execution and retain any surplus for later pulls. This limits concurrent
@@ -654,26 +675,31 @@ SQL and the choice of pagination strategy.
   single payload. The planner already records which rows selections cross a
   delivery boundary. PostgreSQL uses that information to preserve ordinary query
   batching. Inlined rows and mutation results also replay their existing values.
-- `PgSelectStep` uses the `"firstItem"` scheduling hint for `firstItem`, the
-  data key behind `startCursor`. Remember each parent's first row as it arrives.
-  A positive prefix read establishes the first row, exhaustion or error for
-  every parent. If Gra*fast* chooses a zero-count presence read, a globally
-  ordered tail can reach that point on any page, including the final page if
-  Bob's first post arrives last. When asked for `startCursor`, answer from known
-  results or query for missing first rows without waiting for future page reads.
-- The first PostgreSQL traversal owns `firstItem`, `lastItem` and the page
-  flags. Keyed reads can reuse an established value or failure. The producer
-  must answer an unresolved key without depending on a future executor action,
-  for example with a boundary probe or by completing the remaining fetch and
-  buffering rows for page consumers. The existing early-close behaviour and the
-  details of that fallback still need review.
-- Ordinary connections initially ran independent boundary probes alongside the
-  full rows query. Existing query-count assertions caught the redundant
-  statements. For ordinary execution, rows and keyed data now share the same
-  materialization promise.
-- An early implementation read all rows to answer an upfront `endCursor`. The
-  zero-row fallback budget test exposed that cost. PostgreSQL can select the
-  last visible row independently when the reader has yet to reach it.
+- The first PostgreSQL traversal owns the keyed data for the invocation. Track
+  each requested boundary in an array aligned with its parent inputs. Keep
+  unknown positions distinct from known empty or null lists and from per-parent
+  failures. An independent traversal has its own ordering keys and cannot
+  overwrite these results.
+- `PgSelectStep` hints `"firstItem"` for the data behind `startCursor`. Record
+  each parent's first row when it arrives. A tail page with no rows for that
+  parent leaves an unknown position open. Complete the array once every position
+  has a first row, a known null, or an error. Completion of the fetch
+  establishes any remaining empty positions. If `getData("firstItem")` is
+  requested earlier, query for the first visible row of the unresolved parents
+  in one batch, applying each list's bounds and ordering. Keep already known
+  results and share the in-flight data read. This probe leaves the page
+  traversal at its existing position.
+- For `lastItem`, which supplies `endCursor`, remember the most recent row per
+  parent as the traversal advances. Its last row becomes authoritative when that
+  list ends. The batch-wide result is ready when all lists have ended. An
+  earlier `getData("lastItem")` drives the owning fetch to completion within the
+  requested pagination bounds. Coordinate it with any in-flight page read and
+  buffer the remaining rows needed by page consumers so they can still deliver
+  them exactly once. With `pageReaders: "none"`, keep only the required boundary
+  data while fetching. An upfront `endCursor` can therefore make the initial
+  payload wait for the full fetch.
+- Ordinary connections share the full fetch between rows and keyed data.
+  Independent reads for page flags such as `hasNextPage` remain possible.
 - The initial object-payload plan for set-returning mutation functions still
   depended directly on the PostgreSQL producer. The mutation integration suite
   caught this even for queries whose result field used a rows step. The payload
@@ -719,16 +745,21 @@ directive checks separately from the GraphQL.js validator upgrade.
 
 ### Verification
 
-For the revision, verify that a positive initial count is satisfied for every
-open list in one GMC read, including short terminal lists, nulls, errors and
-buffered surplus. Verify a short prefix closes only that parent, a later `null`
-completes an established list while its sibling is still streaming, and the
-final page's rows are delivered before completion. Only a zero-count presence
-read may leave every parent open without returning rows. Exercise a skewed tail
-page and distinct per-parent prefix boundaries. Check item order and the counts
-observed by batched steps. With a slow counts step, verify that IDs publish when
-the steps they depend on have completed and that the next slice waits for the
-current batch's row execution to complete.
+For the revision, verify that a positive finite `requiredPrefixLength` is
+satisfied for every open list in one GMC read, including short terminal lists,
+nulls, errors and buffered surplus. Verify a short prefix closes only that
+parent, a later `null` completes an established list while its sibling is still
+streaming, and the final page's rows are delivered before completion. An empty
+non-presence page that closes only one of two open parents violates the progress
+rule. Check both a terminal empty page and a valid presence read. Exercise a
+prefix whose required total exceeds the aggregate target. For unstreamed lists,
+use a source that takes several pages to satisfy `targetItemCount: Infinity`.
+Exercise a skewed tail with distinct per-parent prefix boundaries. Check that
+bucket filling takes the earlier parent's buffered rows first, skips parents
+without ready rows, and resumes at the correct position when a list spans
+buckets. With a slow counts step, verify that IDs publish when the steps they
+depend on have completed and that the next slice waits for the current batch's
+row execution to complete.
 
 For PostgreSQL, exercise a zero-count presence read and a deferred
 `startCursor`. Give one parent its first row on the final page and another none
@@ -736,7 +767,11 @@ at all. Check that the traversal supplies the late parent's cursor and the empty
 parent's null cursor without an extra boundary query. Also exercise a one-row
 prefix read for an upfront `startCursor` with GraphQL `initialCount: 0`. Check
 that the initial payload contains the cursors and empty lists, then delivers the
-buffered first rows exactly once without refetching them.
+buffered first rows exactly once without refetching them. Request `firstItem`
+partway through an uneven traversal and verify one probe for the missing
+parents. Request `lastItem` before completion and verify that the remaining
+fetch supplies the final cursor for each parent and preserves the tail for
+delivery.
 
 Results from the preceding spike implementation follow.
 
