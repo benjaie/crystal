@@ -1153,7 +1153,21 @@ export class OperationPlan {
           });
           continue;
         } else if (fieldName === "__schema" || fieldName === "__type") {
-          const variableNames = findVariableNamesUsed(this, field);
+          // Introspection executes as a separate GraphQL document. Include
+          // every selection from a response key shared across fragments.
+          const introspectionField =
+            fieldNodes.length === 1
+              ? field
+              : {
+                  ...field,
+                  selectionSet: {
+                    kind: graphql.Kind.SELECTION_SET as const,
+                    selections: fieldNodes.flatMap(
+                      (node) => node.selectionSet!.selections,
+                    ),
+                  },
+                };
+          const variableNames = findVariableNamesUsed(this, introspectionField);
           outputPlan.addChild(objectType, responseKey, {
             type: "outputPlan",
             isNonNull: fieldName === "__schema",
@@ -1162,7 +1176,7 @@ export class OperationPlan {
               this.rootValueStep,
               {
                 mode: "introspection",
-                field,
+                field: introspectionField,
                 variableNames,
                 // PERF: if variableNames.length === 0 we should be able to optimize this!
                 introspectionCacheByVariableValues: new LRU({
