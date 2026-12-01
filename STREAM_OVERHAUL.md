@@ -50,9 +50,8 @@ projection or client demand.
 
 When `@dataplan/pg` cannot safely resume a query, for example because its
 ordering is non-unique, the GMC materializes the requested lists internally. It
-applies the query's pagination bounds and shares that result across readers.
-Each reader can return all remaining rows in one `{ size: Infinity, items }`
-page. Gra*fast* uses its usual exhaustion rule.
+applies the query's pagination bounds. Each reader can return all rows in one
+`{ size: Infinity, items }` page. Gra*fast* uses its usual exhaustion rule.
 
 A slow or stalled consumer holding a database client between payloads can
 exhaust the pool and deny service to other requests. To verify release, use a
@@ -203,7 +202,12 @@ in the same delivery group. They share the list-item bucket for each batch. If
 their active `initialCount` values are 1 and 2, both use 2. An unstreamed
 selection, including one with `@stream(if: false)`, asks for the whole list up
 front, so all selections in that group deliver the whole list. Each selection
-retains its own output plan and response path.
+retains its own output plan, response path and pending ID when streamed. Aliases
+such as `ids: posts { id }` and `counts: posts { commentCount }` can share the
+traversal when both stream. They project the same range of positions per batch.
+The shared bucket finishes executing before its output plans run, so a slow
+count can delay delivery of IDs in that batch. A schema can use separate list
+steps when independent progress matters.
 
 For example, PostGraphile delivers both lists up front for
 `nodes { id } edges @stream { cursor }`. This is equivalent to an infinite
@@ -418,10 +422,11 @@ chooses a positive integer page size or returns a complete page with
 `size: Infinity`. The producer can choose a smaller or larger `size`. Gra*fast*
 uses the returned `size` to determine exhaustion.
 
-When consuming the full collection, Gra*fast* can leave the size to the
-producer. Producers should also accept numeric hints as large as
-`Number.MAX_SAFE_INTEGER` or `Infinity` and can cap either at their usual page
-size.
+For a stream tail, Gra*fast* first delivers any buffered surplus. For each
+subsequent read it passes `sizeHint: null` and projects the page the producer
+returns. Gra*fast* supplies a numeric hint when it has a specific demand, such
+as an initial prefix or `Infinity` when it needs the complete list. Producers
+can cap numeric hints at their usual page size.
 
 For `@stream(initialCount: 105)`, the first call can be
 `getNextPage({ sizeHint: 105 })`. If the producer chooses `size: 100` and
@@ -467,7 +472,7 @@ Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
   the index, including when a parent occurs more than once.
 - The reader keeps one source page and an offset shared by the active parents. A
   prefix can span several synchronous reads without allocating promises. A
-  terminal page can serve several delivery batches after its query finishes.
+  terminal page can supply both the initial prefix and a subsequent batch.
 - Empty page entries can share a frozen array. A traversal forwards a source
   array when it fits the delivery batch and no further read will append to it. A
   prefix assembled across reads owns the array it appends to.
@@ -497,11 +502,13 @@ Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
 The [page reader](grafast/grafast/src/engine/CollectionReader.ts) supplies rows
 to the [incremental publisher](grafast/grafast/src/prepare.ts).
 
-- After the initial prefix, a ready page can be projected immediately, up to 100
-  items per active parent. A slow following page must not hold back this batch.
-  Keyed reads can wait for an already-running page read that satisfies their
-  scheduling hint. If no such read exists, the producer answers the request
-  independently. Waiting for future consumer demand could deadlock.
+- After the initial prefix, a ready GMC page is projected in one batch. The
+  producer chooses how much work to take on across its active parents.
+  Already-materialized arrays use batches of up to 100 items per parent. A slow
+  following page must not hold back the ready batch. Keyed reads can wait for an
+  already-running page read that satisfies their scheduling hint. If no such
+  read exists, the producer answers the request independently. Waiting for
+  future consumer demand could deadlock.
 - Dispatching the children of each deferred parent separately let two parents
   advance a shared list reader concurrently. Deferred projection now gathers the
   child delivery work for the whole batch before dispatching it.
@@ -576,6 +583,22 @@ SQL and the choice of pagination strategy.
   unique key. Other orders materialize, including nullable unique constraints
   whose null semantics the resource metadata cannot establish. Repeated reads of
   the same continuation size reuse their compiled SQL with fresh key values.
+- Each PostgreSQL `pages()` call starts at the beginning with its own ordering
+  keys. A deferred full read used to make an active stream slice that full
+  result at the number of rows already delivered. An insertion before the
+  boundary could then deliver the last row twice. A stream now continues from
+  the ordering tuple of its last row even if another traversal has read the
+  entire list. Ordinary synchronous selections share their materialized rows.
+  Bypassing that reuse for every reader repeated `count(*)` for aliases in a
+  single payload. The planner already records which rows selections cross a
+  delivery boundary. PostgreSQL uses that information to preserve ordinary
+  query batching. Inlined rows and mutation results also replay their existing
+  values.
+- The first PostgreSQL traversal owns `firstItem`, `lastItem` and the page
+  flags. Upfront keyed reads can still use independent boundary probes. If the
+  first traversal fails or closes early, subsequent keyed reads yield errors for
+  unfinished parents, even if another traversal succeeds. Completed parents and
+  values already delivered keep their results.
 - Ordinary connections initially ran independent boundary probes alongside the
   full rows query. Existing query-count assertions caught the redundant
   statements. For ordinary execution, rows and keyed data now share the same

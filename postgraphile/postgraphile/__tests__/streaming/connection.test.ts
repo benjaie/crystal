@@ -2,9 +2,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { PgSelectStep } from "@dataplan/pg";
 import { makePgService } from "@dataplan/pg/adaptors/pg";
 import { IncrementalResult } from "@localrepo/test-helpers";
-import { execute, hookArgs, isAsyncIterable } from "grafast";
+import {
+  execute,
+  hookArgs,
+  isAsyncIterable,
+  MaterializableCollection,
+} from "grafast";
 import type { DocumentNode } from "grafast/graphql";
 import { parse, validate, visit } from "grafast/graphql";
 import { StreamDeferPlugin } from "graphile-build";
@@ -277,6 +283,76 @@ it.each([
         expect(query).toContain('"headline"');
         expect(query).toContain('"body"');
       }
+    }
+  },
+);
+
+it.each([false, true])(
+  "keeps PostgreSQL traversals independent when the first reader closes early: %s",
+  async (closeEarly) => {
+    // Observe the producer while the initial payload is queued, so the test
+    // controls exactly when a second consumer opens and when the first resumes.
+    const original = PgSelectStep.prototype.execute;
+    type Collection = Awaited<ReturnType<typeof original>>;
+    let collection!: Collection;
+    let owner!: ReturnType<Collection["pages"]>;
+    const spy = jest
+      .spyOn(PgSelectStep.prototype, "execute")
+      .mockImplementation(function (this: PgSelectStep<any>, details) {
+        const result = original.call(this, details);
+        if (result instanceof MaterializableCollection) {
+          collection = result;
+          const pages = result.pages;
+          jest
+            .spyOn(result, "pages")
+            .mockImplementationOnce(() => (owner = pages()));
+        }
+        return result;
+      });
+    const pool = getTestDb().pgPool;
+    const result = await start(
+      parse(`{ allPeople(first: 3) {
+      nodes @stream(initialCount: 1) { id }
+      pageInfo { startCursor endCursor hasNextPage }
+    } }`),
+      {},
+    ).finally(() => spy.mockRestore());
+    if (!isAsyncIterable(result)) throw new Error("Expected streamed people");
+    const iterator = result[Symbol.asyncIterator]();
+    try {
+      await pool.query(`insert into c.person(id, person_full_name, email)
+        values (-1, 'Earlier person', 'earlier@example.test')`);
+      const replay = collection.pages();
+      const { items } = await replay.getNextPage({ sizeHint: Infinity });
+      replay.close?.();
+      expect(items[0]).toEqual(
+        [-1, 1, 2].map((id) => expect.arrayContaining([String(id)])),
+      );
+      if (closeEarly) {
+        owner.close?.();
+        for (const key of ["firstItem", "lastItem", "hasNextPage"] as const) {
+          expect(await collection.getData(key)).toEqual([
+            expect.objectContaining({
+              value: expect.objectContaining({
+                message: expect.stringContaining("closed before completion"),
+              }),
+            }),
+          ]);
+        }
+      } else {
+        const composed = new IncrementalResult();
+        for await (const payload of result) composed.apply(payload);
+        composed.assertComplete();
+        expect(composed.errors).toEqual([]);
+        expect(composed.data.allPeople.nodes).toEqual([
+          { id: 1 },
+          { id: 2 },
+          { id: 3 },
+        ]);
+      }
+    } finally {
+      await iterator.return?.();
+      await pool.query("delete from c.person where id = -1");
     }
   },
 );

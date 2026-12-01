@@ -523,6 +523,7 @@ export class PgSelectStep<
   protected firstStepId: number | null = null;
   protected lastStepId: number | null = null;
   protected fetchOneExtra = false;
+  private hasDeferredRows = false;
   /** When using natural pagination, this index is the lower bound (and should be excluded) */
   protected lowerIndexStepId: number | null = null;
   /** When using natural pagination, this index is the upper bound (and should be excluded) */
@@ -1334,12 +1335,19 @@ export class PgSelectStep<
     // Only the JSON identifier values change across full continuation pages.
     let resumeSize: number | undefined;
     let resumeQuery: ReturnType<MakeSelectQuery> | undefined;
-    const fetch = async (
-      pageOffset?: number,
-      sliceSize?: number,
+    const fetch = async ({
+      pageOffset,
+      sliceSize,
       lastVisible = false,
-      keys?: (readonly unknown[] | null)[],
-    ) => {
+      keys,
+      independent = false,
+    }: {
+      pageOffset?: number;
+      sliceSize?: number;
+      lastVisible?: boolean;
+      keys?: (readonly unknown[] | null)[];
+      independent?: boolean;
+    }) => {
       executionDetails.abortSignal.throwIfAborted();
       if (
         keysets.length === 0 ||
@@ -1406,7 +1414,7 @@ export class PgSelectStep<
         useTransaction: isMutation,
       };
       const values =
-        isMutation || limitQuery || pageOffset !== undefined
+        isMutation || limitQuery || independent || pageOffset !== undefined
           ? (await this.resource.executeWithoutCache(inputs, common)).values
           : await executionDetails.batch(
               pgStepBatchExecutor,
@@ -1456,8 +1464,8 @@ export class PgSelectStep<
 
     const metadata = { m: meta, cursorDetails, groupDetails };
     let all: Promise<PgSelectStepResult[]> | undefined;
-    const materialize = () =>
-      (all ??= fetch().then((rows) =>
+    const readAll = (independent: boolean) =>
+      fetch({ independent }).then((rows) =>
         rows.map((entry) => {
           const result = createSelectResult(entry, {
             first,
@@ -1474,17 +1482,27 @@ export class PgSelectStep<
             request.retainStreamRows(result.items.length);
           return result;
         }),
-      ));
+      );
+    const materialize = () => (all ??= readAll(false));
     const materializedItems = (entry: PgSelectStepResult) =>
       entry?.items ?? entry;
     const usePages = canPaginate && !isMutation && !this.forceIdentity;
 
+    const shareMaterialized =
+      isMutation || (!streamRequested && !this.hasDeferredRows);
     let wantFirst = false;
     let wantLast = false;
     let wantMore = false;
     let firstRows: unknown[] | undefined;
     let lastRows: unknown[] | undefined;
     let more: unknown[] | undefined;
+    let opened = false;
+    let dataRequested = false;
+    let failures: Map<number, ReturnType<typeof flagError>> | undefined;
+    const applyFailures = (values: readonly unknown[]) =>
+      failures === undefined
+        ? values
+        : values.map((value, i) => failures!.get(i) ?? value);
     const collection = new MaterializableCollection<
       unknown[],
       PgCollectionData,
@@ -1492,134 +1510,192 @@ export class PgSelectStep<
     >({
       meta: metadata,
       onPrepare({ dataKeys }) {
+        dataRequested = dataKeys.size > 0;
         wantFirst = dataKeys.has("firstItem");
         wantLast = dataKeys.has("lastItem");
         wantMore = dataKeys.has("hasNextPage");
       },
 
       pages() {
+        const primary = !opened;
+        opened = true;
         let offset = 0;
         const keys: (readonly unknown[] | null)[] = [];
-        const lastSeen = wantLast ? arrayOfLength(count, null) : null;
+        const lastSeen =
+          primary && wantLast ? arrayOfLength(count, null) : null;
 
+        // Only the first traversal supplies keyed data. A short page can
+        // finish one parent's data while another parent is still streaming.
+        const completed = primary && dataRequested ? new Set<number>() : null;
+        const page = (
+          size: number,
+          items: CollectionPageEntry<unknown[]>[],
+        ) => {
+          if (completed !== null && size > 0) {
+            for (let i = 0; i < count; i++) {
+              if (completed.has(i)) continue;
+              const entry = items[i];
+              if (Array.isArray(entry)) {
+                if (lastSeen !== null && entry.length > 0)
+                  lastSeen[i] = entry[entry.length - 1];
+                if (entry.length === size) continue;
+              } else if (entry !== null && "flags" in entry) {
+                (failures ??= new Map()).set(i, entry);
+              }
+              completed.add(i);
+            }
+            if (completed.size === count && lastSeen !== null)
+              lastRows = lastSeen;
+          }
+          return { size, items };
+        };
+        const failOpen = (error: Error) => {
+          if (completed === null || completed.size === count) return;
+          const failure = flagError(error);
+          for (let i = 0; i < count; i++) {
+            if (completed.has(i)) continue;
+            (failures ??= new Map()).set(i, failure);
+            completed.add(i);
+          }
+          if (lastSeen !== null) lastRows = lastSeen;
+        };
+        const reject = (error: Error): never => {
+          failOpen(error);
+          throw error;
+        };
         return {
           getNextPage({ sizeHint }) {
             if (sizeHint === 0)
               return { size: 0, items: arrayOfLength(count, EMPTY_ARRAY) };
-            if (!usePages || sizeHint === null || all !== undefined) {
-              return materialize().then((results) => ({
-                size: Infinity,
-                items: results.map((result) => {
-                  const entry = materializedItems(result);
-                  return offset > 0 && Array.isArray(entry)
-                    ? entry.slice(offset)
-                    : entry;
-                }),
-              }));
+            if (
+              !usePages ||
+              (offset === 0 &&
+                (sizeHint === Infinity || (primary && all !== undefined)))
+            ) {
+              const full =
+                primary || shareMaterialized ? materialize() : readAll(true);
+              return full.then(
+                (results) => page(Infinity, results.map(materializedItems)),
+                reject,
+              );
             }
             const remaining = (first ?? Infinity) - offset;
-            const size = Math.min(100, sizeHint, remaining);
+            const size = Math.min(100, sizeHint ?? 100, remaining);
             if (size <= 0)
-              return {
-                size: Infinity,
-                items: arrayOfLength(count, EMPTY_ARRAY),
-              };
+              return page(Infinity, arrayOfLength(count, EMPTY_ARRAY));
             const terminal = size === remaining;
             const start = offset;
             offset += size;
             const lookahead =
-              terminal && size < 100 && wantMore && more === undefined;
-            return fetch(start, size + (lookahead ? 1 : 0), false, keys).then(
-              (entries) => {
-                if (start === 0 && wantFirst)
-                  firstRows ??= entries.map((entry) =>
-                    Array.isArray(entry) ? (entry[0] ?? null) : entry,
-                  );
-                if (lookahead)
-                  more ??= entries.map((entry) =>
-                    Array.isArray(entry) ? entry.length > size : entry,
-                  );
-                const items = lookahead
-                  ? entries.map((entry) =>
-                      Array.isArray(entry) && entry.length > size
-                        ? entry.slice(0, size)
-                        : entry,
-                    )
-                  : entries;
-                if (lastSeen !== null) {
-                  for (let i = 0; i < count; i++) {
-                    const entry = items[i];
-                    if (!Array.isArray(entry)) lastSeen[i] = entry;
-                    else if (entry.length > 0)
-                      lastSeen[i] = entry[entry.length - 1];
-                  }
-                  if (
-                    terminal ||
-                    items.every(
-                      (entry) => !Array.isArray(entry) || entry.length < size,
-                    )
+              primary &&
+              terminal &&
+              size < 100 &&
+              wantMore &&
+              more === undefined;
+            return fetch({
+              pageOffset: start,
+              sliceSize: size + (lookahead ? 1 : 0),
+              keys,
+            }).then((entries) => {
+              if (primary && start === 0 && wantFirst)
+                firstRows ??= entries.map((entry) =>
+                  Array.isArray(entry) ? (entry[0] ?? null) : entry,
+                );
+              if (lookahead)
+                more ??= entries.map((entry) =>
+                  Array.isArray(entry) ? entry.length > size : entry,
+                );
+              const items = lookahead
+                ? entries.map((entry) =>
+                    Array.isArray(entry) && entry.length > size
+                      ? entry.slice(0, size)
+                      : entry,
                   )
-                    lastRows ??= lastSeen;
-                }
-                return { size: terminal ? Infinity : size, items };
-              },
-            );
+                : entries;
+              return page(terminal ? Infinity : size, items);
+            }, reject);
+          },
+          close() {
+            if (completed !== null && completed.size < count) {
+              failOpen(
+                new SafeError(
+                  "Primary collection traversal closed before completion",
+                ),
+              );
+            }
           },
         };
       },
       getData(key) {
-        if (key === "firstItem" && firstRows !== undefined)
-          return firstRows as never;
-        if (key === "lastItem" && lastRows !== undefined)
-          return lastRows as never;
-        if (key === "hasNextPage" && more !== undefined) return more as never;
-        if (
-          !streamRequested ||
-          !usePages ||
-          all !== undefined ||
-          last != null ||
-          visibleBoundaryCount !== null
-        ) {
-          return materialize().then((results) =>
-            results.map((result) => pgDataValue(result, key)),
-          ) as never;
-        }
-        if (
-          key === "hasPreviousPage" ||
-          (key === "hasNextPage" && (first == null || first === 0))
-        ) {
-          return arrayOfLength(
-            count,
-            key === "hasPreviousPage" && (offset ?? 0) > 0,
-          );
-        }
-        if (key === "hasNextPage" || key === "firstItem") {
-          const start = key === "hasNextPage" ? first! : 0;
-          return fetch(start, 1).then((rows) => {
-            const values = rows.map((entry) =>
-              Array.isArray(entry)
-                ? key === "hasNextPage"
-                  ? entry.length > 0
-                  : (entry[0] ?? null)
-                : entry,
-            );
-            if (key === "hasNextPage") more ??= values;
-            else firstRows ??= values;
-            return values;
-          }) as never;
-        }
-        return fetch(0, 1, true).then((rows) =>
-          rows.map((entry) =>
-            Array.isArray(entry) ? (entry[0] ?? null) : entry,
-          ),
+        if (failures?.size === count) return indexMap((i) => failures!.get(i)!);
+        const values = readData(key);
+        return (
+          isPromiseLike(values)
+            ? Promise.resolve(values).then(applyFailures)
+            : applyFailures(values)
         ) as never;
       },
     });
     // Mutations execute as part of their step, even if no rows are selected.
     return isMutation ? materialize().then(() => collection) : collection;
+
+    function readData(key: keyof PgCollectionData) {
+      if (key === "firstItem" && firstRows !== undefined) return firstRows;
+      if (key === "lastItem" && lastRows !== undefined) return lastRows;
+      if (key === "hasNextPage" && more !== undefined) return more;
+      if (
+        !streamRequested ||
+        !usePages ||
+        all !== undefined ||
+        last != null ||
+        visibleBoundaryCount !== null
+      ) {
+        return materialize().then((results) =>
+          results.map((result) => pgDataValue(result, key)),
+        );
+      }
+      if (
+        key === "hasPreviousPage" ||
+        (key === "hasNextPage" && (first == null || first === 0))
+      ) {
+        return arrayOfLength(
+          count,
+          key === "hasPreviousPage" && (offset ?? 0) > 0,
+        );
+      }
+      if (key === "hasNextPage" || key === "firstItem") {
+        const start = key === "hasNextPage" ? first! : 0;
+        return fetch({ pageOffset: start, sliceSize: 1 }).then((rows) => {
+          const values = rows.map((entry) =>
+            Array.isArray(entry)
+              ? key === "hasNextPage"
+                ? entry.length > 0
+                : (entry[0] ?? null)
+              : entry,
+          );
+          return key === "hasNextPage"
+            ? (more ??= values)
+            : (firstRows ??= values);
+        });
+      }
+      return fetch({ pageOffset: 0, sliceSize: 1, lastVisible: true }).then(
+        (rows) =>
+          lastRows ??
+          rows.map((entry) =>
+            Array.isArray(entry) ? (entry[0] ?? null) : entry,
+          ),
+      );
+    }
   }
 
   public finalize(): void {
+    // Several synchronous output paths can read the same already-materialized
+    // rows. A rows selection across a delivery boundary starts a fresh query.
+    this.hasDeferredRows = this.dependents.some(
+      ({ step }) =>
+        step instanceof __RowsStep &&
+        step.layerPlan.deferBoundaryDepth > this.layerPlan.depth,
+    );
     // In case we have any lock actions in future:
     this.lock();
 
