@@ -34,9 +34,9 @@ recognise the result. The instance has two public methods:
 Gra*fast* already knows the batch size from `details.count` in `execute()`.
 The GMC does not expose a separate count or per-entry status property.
 
-Before the first page or metadata read, Gra*fast* calls the optional
-`onPrepare` constructor callback synchronously. It reports whether Gra*fast* may
-request pages and which metadata keys it may request over this GMC's lifetime.
+Before opening a reader or requesting metadata, Gra*fast* calls the optional
+`onPrepare` constructor callback synchronously. It reports how many readers
+Gra*fast* could open and which metadata keys it could request for this GMC.
 This includes consumers in deferred selections that can still execute. A
 listed feature might never be requested. The producer can omit work for any
 feature outside that set.
@@ -44,15 +44,20 @@ feature outside that set.
 The callback has this signature in the constructor options:
 
 ```ts
+type CollectionMetaKey<TMeta> = keyof TMeta & string;
+
 onPrepare?(options: {
-  readonly pages: boolean;
-  readonly metaKeys: ReadonlySet<keyof TMeta & string>;
+  readonly pageReaders: "none" | "one" | "many";
+  readonly metaKeys: ReadonlySet<CollectionMetaKey<TMeta>>;
 }): void;
 ```
 
-`pages: false` rules out all calls to `pages()` for this GMC.
-When the executor needs rows for the initial payload, it communicates how
-many through `getNextPage({ sizeHint })`.
+`pageReaders` describes possible calls to `pages()` over the GMC's lifetime.
+`"none"` guarantees zero calls, `"one"` permits at most one call, and
+`"many"` means Gra*fast* could open more than one reader. A producer can use
+`"many"` to decide whether caching would be worthwhile. When the executor
+needs rows for the initial payload, it communicates how many through
+`getNextPage({ sizeHint })`.
 
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
@@ -90,8 +95,13 @@ return new MaterializableCollection<Post, PostMeta>({
 Each owner calls `pages()` and advances its own reader. Each reader tracks its
 position independently. The producer can fetch again for a new reader, replay
 cached rows, or replay a prefix and resume fetching from the end of the
-prefix. Metadata and lifecycle callbacks belong to the GMC. Readers that
-refetch can observe changes to the source between traversals.
+prefix. Metadata, `onPrepare` and `onDestroy` belong to the GMC. Readers
+that refetch can observe changes to the source between traversals.
+
+A reader can implement `close?(): void`. Its owner calls `close()` when it
+finishes with that reader, including when it stops early. This lets the
+producer release buffers for that traversal while other readers and metadata
+consumers continue to use the GMC. The GMC retains its own `onDestroy` hook.
 
 Gra*fast* combines stream demand for list selections that use the same list
 step in the same delivery group. They share the list-item bucket for each
@@ -106,6 +116,21 @@ initial count for `edges`. In a Gra*fast* schema where the two fields use
 distinct list steps, each follows its own stream directive independently.
 When a deferred selection and an upfront stream use the same list step, their
 distinct list-item layers can open separate readers on the same GMC.
+
+Composing nested `each()` item mappings is a stretch goal for the spike.
+For example, when `nodes` is planned as
+`each($connection.edges(), ($edge) => get($edge, "node"))`, the planner could
+use one list-item layer and one reader for compatible `edges` and `nodes`
+selections in the same delivery group.
+
+If an ordinary step still depends directly on the GMC-producing step in the
+finished plan, Gra*fast* materializes the collection before the dependent
+step executes. For each present list the dependent receives `{ meta, items }`.
+`result.items` contains the underlying row values in order. Producer metadata
+lives under `result.meta`, so `"items"` is a valid metadata key and its value
+is available as `result.meta.items`. List-item projections operate on the
+rows in `result.items`. A caller that needs an array of projected values can
+use `applyTransforms()` on the list as usual.
 
 ### Metadata steps
 
@@ -125,8 +150,8 @@ that metadata read for that parent. For example, an `endCursor` result of
 Bob's error, and yields a null cursor for the third parent. If `getMeta(key)`
 throws or its promise rejects, the read of that key fails for the whole batch.
 
-When only metadata selections are active, Gra*fast* passes `pages: false` to
-`onPrepare` before the first metadata read. For example, the producer can
+When only metadata selections are active, Gra*fast* calls `onPrepare` with
+`pageReaders: "none"` before the first metadata read. For example, it can
 compute an end cursor while discarding intermediate rows. When rows and
 metadata are both requested, metadata steps still read from the shared GMC.
 
@@ -147,7 +172,7 @@ type CollectionMetadataHint =
   | "complete";
 
 // Optional method on the producing step
-metaHint?(key: keyof TMeta & string): CollectionMetadataHint | undefined;
+metaHint?(key: CollectionMetaKey<TMeta>): CollectionMetadataHint | undefined;
 ```
 
 The hint describes when the read should become cheap. For `"firstItem"`, each
