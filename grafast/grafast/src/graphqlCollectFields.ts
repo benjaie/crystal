@@ -132,11 +132,55 @@ function graphqlDoesFragmentTypeApply(
 /**
  * @internal
  */
+export interface DeferUsage {
+  /** Shared fields split this directive across output positions. */
+  ragged: boolean;
+  readonly parent: DeferUsage | undefined;
+  readonly label: string | undefined;
+  /** Number of field names in the path to the directive (excludes list indices). */
+  readonly depth: number;
+}
+
+interface ScopedSelections {
+  readonly active: readonly DeferUsage[];
+  readonly sources: readonly {
+    scopes: readonly DeferUsage[];
+    selections: readonly SelectionNode[];
+  }[];
+}
+
+export type FieldSelections = readonly SelectionNode[] | ScopedSelections;
+
 export interface SelectionSetDigest {
-  label: string | undefined;
+  usages: readonly DeferUsage[];
+  depth: number;
   fields: Map<string, FieldNode[]>;
+  children: Map<string, ScopedSelections> | undefined;
   deferred: SelectionSetDigest[] | undefined;
   resolverEmulation: boolean;
+}
+
+function deferredGroup(
+  parent: SelectionSetDigest,
+  usages: readonly DeferUsage[],
+  fresh = false,
+) {
+  const groups = (parent.deferred ??= []);
+  if (!fresh) {
+    const existing = groups.find((group) => sameUsages(group.usages, usages));
+    if (existing !== undefined) return existing;
+  }
+  const group = newSelectionSetDigest(
+    parent.resolverEmulation,
+    parent.depth,
+    usages,
+  );
+  groups.push(group);
+  return group;
+}
+
+function sameUsages(a: readonly DeferUsage[], b: readonly DeferUsage[]) {
+  return a.length === b.length && a.every((usage) => b.includes(usage));
 }
 
 const processFragment = (
@@ -167,96 +211,178 @@ const processFragment = (
         null,
       ) ?? undefined)
     : undefined;
-  const deferredDigest: SelectionSetDigest | null =
+  const deferredDigest =
     deferIf === true
-      ? {
-          label,
-          fields: new Map(),
-          deferred: undefined,
-          resolverEmulation: selectionSetDigest.resolverEmulation,
-        }
-      : null;
-  if (deferredDigest !== null) {
-    if (selectionSetDigest.deferred === undefined) {
-      selectionSetDigest.deferred = [deferredDigest];
-    } else {
-      selectionSetDigest.deferred.push(deferredDigest);
-    }
-  }
+      ? deferredGroup(
+          selectionSetDigest,
+          [
+            {
+              ragged: false,
+              parent: selectionSetDigest.usages[0],
+              label,
+              depth: selectionSetDigest.depth,
+            },
+          ],
+          true,
+        )
+      : selectionSetDigest;
   graphqlCollectFields(
     operationPlan,
     parentStepId,
     objectType,
     fragmentSelectionSet.selections,
-    deferredDigest ?? selectionSetDigest,
+    deferredDigest,
     isMutation,
     visitedFragments,
   );
 };
 
-export function newSelectionSetDigest(resolverEmulation: boolean) {
+const NO_DEFER_USAGES: readonly DeferUsage[] = [];
+
+export function newSelectionSetDigest(
+  resolverEmulation: boolean,
+  depth = 0,
+  usages: readonly DeferUsage[] = NO_DEFER_USAGES,
+): SelectionSetDigest {
   return {
-    label: undefined,
+    usages,
+    depth,
     fields: new Map(),
+    children: undefined,
     deferred: undefined,
     resolverEmulation,
   };
 }
 
-/**
- * Deliver each response key from one output plan. Overlapping selections use
- * their nearest common delivery group so a patch never replaces a previously
- * delivered object or list. Other fields retain their original defer groups.
- */
-export function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
+/** Plan a shared field once. Only its own execution moves to the common
+ * group, its subfields are collected with their original defer scopes. */
+function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
+  const occurrences = new Map<string, SelectionSetDigest[]>();
   const parents = new Map<SelectionSetDigest, SelectionSetDigest>();
-  const owners = new Map<string, SelectionSetDigest>();
   function visit(group: SelectionSetDigest) {
-    for (const [key, nodes] of group.fields) {
-      const previous = owners.get(key);
-      if (previous === undefined) {
-        owners.set(key, group);
-      } else {
-        let common = group;
-        const ancestors = new Set<SelectionSetDigest>();
-        for (
-          let ancestor: SelectionSetDigest | undefined = previous;
-          ancestor;
-          ancestor = parents.get(ancestor)
-        ) {
-          ancestors.add(ancestor);
-        }
-        while (!ancestors.has(common)) {
-          common = parents.get(common)!;
-        }
-        const merged = previous.fields.get(key)!;
-        for (const node of nodes) {
-          merged.push(node);
-        }
-        group.fields.delete(key);
-        if (common !== previous) {
-          previous.fields.delete(key);
-          common.fields.set(key, merged);
-          owners.set(key, common);
-        }
-      }
+    for (const key of group.fields.keys()) {
+      const groups = occurrences.get(key);
+      if (groups === undefined) occurrences.set(key, [group]);
+      else groups.push(group);
     }
-    if (group.deferred !== undefined) {
-      for (const child of group.deferred) {
-        parents.set(child, group);
-        visit(child);
-      }
+    for (const child of group.deferred ?? []) {
+      parents.set(child, group);
+      visit(child);
     }
   }
   visit(root);
-  function hasWork(group: SelectionSetDigest): boolean {
-    if (group.deferred !== undefined) {
-      group.deferred = group.deferred.filter(hasWork);
-      if (group.deferred.length === 0) group.deferred = undefined;
+  for (const [key, groups] of occurrences) {
+    if (groups.length === 1) continue;
+    for (const group of groups) {
+      for (const usage of group.usages) usage.ragged = true;
     }
-    return group.fields.size > 0 || group.deferred !== undefined;
+    const paths = groups.map((group) => {
+      const path = [group];
+      let parent = parents.get(group);
+      while (parent !== undefined) {
+        path.unshift(parent);
+        parent = parents.get(parent);
+      }
+      return path;
+    });
+    let commonIndex = 0;
+    while (
+      paths[0].length > commonIndex + 1 &&
+      paths.every((path) => path[commonIndex + 1] === paths[0][commonIndex + 1])
+    ) {
+      commonIndex++;
+    }
+    const common = paths[0][commonIndex];
+    let owner = common;
+    if (!groups.includes(common)) {
+      // If a field is selected only by sibling fragments, any of them can
+      // deliver it. A descendant of another owner adds no earlier demand.
+      const members = new Set(groups);
+      const usages = groups.flatMap((group, i) =>
+        paths[i].slice(0, -1).some((ancestor) => members.has(ancestor))
+          ? []
+          : group.usages,
+      );
+      if (!sameUsages(common.usages, usages))
+        owner = deferredGroup(common, usages);
+    }
+    const merged: FieldNode[] = [];
+    const sources: ScopedSelections["sources"][number][] = [];
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+      const nodes = group.fields.get(key)!;
+      if (group !== owner) group.fields.delete(key);
+      merged.push(...nodes);
+      if (nodes[0].selectionSet !== undefined) {
+        sources.push({
+          scopes: paths[i]
+            .slice(commonIndex + 1)
+            .flatMap((entry) => entry.usages),
+          selections: nodes.flatMap((node) => node.selectionSet!.selections),
+        });
+      }
+    }
+    owner.fields.set(key, merged);
+    if (sources.length > 0) {
+      (owner.children ??= new Map()).set(key, {
+        active: owner.usages,
+        sources,
+      });
+    }
   }
-  hasWork(root);
+  // A fragment containing only another defer has no fields of its own.
+  function prune(group: SelectionSetDigest) {
+    if (group.deferred === undefined) return;
+    const children: SelectionSetDigest[] = [];
+    for (const child of group.deferred) {
+      prune(child);
+      if (child.fields.size > 0) children.push(child);
+      else if (child.deferred !== undefined) children.push(...child.deferred);
+    }
+    group.deferred = children.length > 0 ? children : undefined;
+  }
+  prune(root);
+}
+
+export function collectSubfields(
+  operationPlan: OperationPlan,
+  parentStepId: number,
+  objectType: graphql.GraphQLObjectType,
+  selections: FieldSelections,
+  depth: number,
+  resolverEmulation: boolean,
+  isMutation: boolean,
+) {
+  const root = newSelectionSetDigest(
+    resolverEmulation,
+    depth,
+    "sources" in selections ? selections.active : undefined,
+  );
+  if ("sources" in selections) {
+    for (const source of selections.sources) {
+      let group = root;
+      for (const scope of source.scopes) group = deferredGroup(group, [scope]);
+      graphqlCollectFields(
+        operationPlan,
+        parentStepId,
+        objectType,
+        source.selections,
+        group,
+        isMutation,
+      );
+    }
+  } else {
+    graphqlCollectFields(
+      operationPlan,
+      parentStepId,
+      objectType,
+      selections,
+      root,
+      isMutation,
+    );
+  }
+  if (root.deferred !== undefined) mergeOverlappingDeferredFields(root);
+  return root;
 }
 
 export function selectionIsSkipped(

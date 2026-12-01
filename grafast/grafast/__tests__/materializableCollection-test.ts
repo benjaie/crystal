@@ -492,13 +492,309 @@ it("delivers an overlapping response key once and preserves independent deferred
       packets.push(packet);
     }
     composed.assertComplete();
-    assert.deepEqual(JSON.parse(JSON.stringify(packets[0])), {
-      data: { rows: [{ x: 1, y: 2 }] },
-      pending: [{ id: "0", path: [], label: "other" }],
-      hasNext: true,
-    });
+    const initial = JSON.parse(JSON.stringify(packets[0]));
+    assert.deepEqual(
+      initial.data,
+      source.includes("...F") ? { rows: [{ x: 1 }] } : {},
+    );
+    assert.deepEqual(
+      initial.pending.map((entry: { label: string }) => entry.label).sort(),
+      source.includes("...F") ? ["other"] : ["first", "other"],
+    );
     assert.deepEqual(composed.data, { rows: [{ x: 1, y: 2 }], other: 3 });
     assert.equal(reads, 1);
+  }
+});
+
+it("executes shared posts once and batches counts in their deferred layer", async () => {
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const batches: (readonly number[])[] = [];
+  let reads = 0;
+  let ids = 0;
+  class Counts extends Step<number> {
+    isSyncAndSafe = false;
+    constructor($post: Step<number>) {
+      super();
+      this.addDependency($post);
+    }
+    execute({ indexMap, values: [posts] }: ExecutionDetails) {
+      assert.equal(this.layerPlan.reason.type, "defer");
+      const batch = indexMap((i) => posts.at(i) as number);
+      batches.push(batch);
+      started.resolve();
+      return release.promise.then(() => batch.map((id) => id * 10));
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { id: Int!, commentCount: Int! }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          posts: () =>
+            lambda(null, () => {
+              reads++;
+              return [1, 2];
+            }),
+        },
+      },
+      Post: {
+        plans: {
+          id: ($post: Step<number>) =>
+            lambda($post, (id) => {
+              ids++;
+              return id;
+            }),
+          commentCount: ($post: Step<number>) => new Counts($post),
+        },
+      },
+    },
+  });
+  try {
+    const result = await grafast({
+      schema,
+      source: `{ posts { id } ... @defer(label: "counts") { posts { id commentCount } } }`,
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const packets = result[Symbol.asyncIterator]();
+    assert.deepEqual(JSON.parse(JSON.stringify((await packets.next()).value)), {
+      data: { posts: [{ id: 1 }, { id: 2 }] },
+      pending: [{ id: "0", path: [], label: "counts" }],
+      hasNext: true,
+    });
+    await started.promise;
+    assert.equal(reads, 1);
+    assert.equal(ids, 2);
+    assert.deepEqual(batches, [[1, 2]]);
+    release.resolve();
+    assert.deepEqual(JSON.parse(JSON.stringify((await packets.next()).value)), {
+      incremental: [
+        { id: "0", subPath: ["posts", 0], data: { commentCount: 10 } },
+        { id: "0", subPath: ["posts", 1], data: { commentCount: 20 } },
+      ],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    });
+    assert.equal((await packets.next()).done, true);
+    assert.equal(reads, 1);
+    assert.equal(ids, 2);
+  } finally {
+    release.resolve();
+  }
+});
+
+it("keeps a synchronous count in the deferred layer", async () => {
+  let calls = 0;
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { id: Int!, count: Int! }",
+    objects: {
+      Query: { plans: { posts: () => constant([{ id: 1 }]) } },
+      Post: { plans: { count: ($post) => lambda($post, () => ++calls, true) } },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: "{ posts { id } ... @defer { posts { count } } }",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  assert.equal(calls, 0);
+  const composed = new IncrementalResult();
+  for await (const packet of result) composed.apply(packet);
+  composed.assertComplete();
+  assert.deepEqual(composed.data, { posts: [{ id: 1, count: 1 }] });
+  assert.equal(calls, 1);
+});
+
+it("publishes the first ready sibling fragment with their shared posts", async () => {
+  const gate = Promise.withResolvers<number>();
+  let reads = 0;
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { id: Int!, count: Int! }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          posts: () =>
+            lambda(null, () => {
+              reads++;
+              return [1];
+            }),
+        },
+      },
+      Post: {
+        plans: {
+          id: ($post: Step<number>) => $post,
+          count: ($post: Step<number>) => lambda($post, () => gate.promise),
+        },
+      },
+    },
+  });
+  try {
+    const result = await grafast({
+      schema,
+      source: `{
+      ... @defer(label: "slow") { posts { count } }
+      ... @defer(label: "fast") { posts { id } }
+    }`,
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const packets = result[Symbol.asyncIterator]();
+    const initial = (await packets.next()).value;
+    assert.ok(initial && "pending" in initial && initial.pending);
+    assert.deepEqual(JSON.parse(JSON.stringify(initial.data)), {});
+    const fast = initial.pending.find((n) => n.label === "fast")!.id;
+    const slow = initial.pending.find((n) => n.label === "slow")!.id;
+    assert.deepEqual(JSON.parse(JSON.stringify((await packets.next()).value)), {
+      incremental: [
+        { id: fast, data: { posts: [{}] } },
+        { id: fast, subPath: ["posts", 0], data: { id: 1 } },
+      ],
+      completed: [{ id: fast }],
+      hasNext: true,
+    });
+    gate.resolve(7);
+    assert.deepEqual(JSON.parse(JSON.stringify((await packets.next()).value)), {
+      incremental: [{ id: slow, subPath: ["posts", 0], data: { count: 7 } }],
+      completed: [{ id: slow }],
+      hasNext: false,
+    });
+    assert.equal(reads, 1);
+  } finally {
+    gate.resolve(7);
+  }
+});
+
+it("announces a nested fragment after its parent completes at another path", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { post: Post!, total: Int! } type Post { id: Int!, count: Int! }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          post: () => constant({ id: 1, count: 7 }),
+          total: () => constant(1),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: `{
+    post { id }
+    ... @defer(label:"outer") { total post { ... @defer(label:"inner") { count } } }
+  }`,
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const packets = [];
+  const composed = new IncrementalResult();
+  for await (const packet of result) {
+    composed.apply(packet);
+    packets.push(packet);
+  }
+  composed.assertComplete();
+  assert.deepEqual(JSON.parse(JSON.stringify(packets[0])), {
+    data: { post: { id: 1 } },
+    pending: [{ id: "0", path: [], label: "outer" }],
+    hasNext: true,
+  });
+  const next = packets.find(
+    (packet) =>
+      "completed" in packet && packet.completed?.some((c) => c.id === "0"),
+  );
+  assert.ok(next && "pending" in next);
+  assert.deepEqual(
+    next.pending?.map((n) => [n.path, n.label]),
+    [[["post"], "inner"]],
+  );
+  assert.deepEqual(composed.data, { post: { id: 1, count: 7 }, total: 1 });
+});
+
+it("anchors a ragged defer at each list parent and discards a failed fragment's partial output", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { groups: [[Group!]!]! } type Group { posts: [Post!]!, total: Int! } type Post { id: Int!, count: Int! }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          groups: () =>
+            constant([
+              [
+                {
+                  total: 2,
+                  posts: [
+                    { id: 1, count: 7 },
+                    { id: 2, count: null },
+                  ],
+                },
+                { total: 1, posts: [{ id: 3, count: 8 }] },
+                { total: 0, posts: [] },
+              ],
+            ]),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: `{ groups { p: posts { id } ... @defer(label:"counts") { total p: posts { count } } } }`,
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const composed = new IncrementalResult();
+  for await (const packet of result) composed.apply(packet);
+  composed.assertComplete();
+  assert.deepEqual(
+    composed.errors.map((error) => error.path),
+    [["groups", 0, 0, "p", 1, "count"]],
+  );
+  assert.deepEqual(composed.data, {
+    groups: [
+      [
+        { p: [{ id: 1 }, { id: 2 }] },
+        { p: [{ id: 3, count: 8 }], total: 1 },
+        { p: [], total: 0 },
+      ],
+    ],
+  });
+});
+
+it("completes a failed fragment while another contribution is pending", async () => {
+  const gate = Promise.withResolvers<number>();
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { post: Post!, slow: Int } type Post { id: Int!, count: Int! }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          post: () => constant({ id: 1, count: null }),
+          slow: () => lambda(null, () => gate.promise),
+        },
+      },
+    },
+  });
+  try {
+    const result = await grafast({
+      schema,
+      source: "{ post { id } ... @defer { slow post { count } } }",
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const composed = new IncrementalResult();
+    for await (const packet of result) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.data, { post: { id: 1 } });
+    assert.deepEqual(
+      composed.errors.map((error) => error.path),
+      [["post", "count"]],
+    );
+  } finally {
+    gate.resolve(0);
   }
 });
 

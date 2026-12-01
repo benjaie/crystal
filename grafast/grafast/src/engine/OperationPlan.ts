@@ -27,8 +27,8 @@ import {
 import type { Constraint } from "../constraints.ts";
 import { planningErrorOrFallback } from "../error.ts";
 import {
+  collectSubfields,
   graphqlCollectFields,
-  mergeOverlappingDeferredFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
 import type {
@@ -1156,7 +1156,10 @@ export class OperationPlan {
             locationDetails,
           });
           continue;
-        } else if (fieldName === "__schema" || fieldName === "__type") {
+        } else if (
+          (fieldName === "__schema" || fieldName === "__type") &&
+          groupedFieldSet.children?.has(responseKey) !== true
+        ) {
           // Introspection executes as a separate GraphQL document. Include
           // every selection from a response key shared across fragments.
           const introspectionField =
@@ -1512,7 +1515,8 @@ export class OperationPlan {
             // If one field has a selection set, they all have a selection set (guaranteed by validation).
             selections:
               field.selectionSet != null
-                ? fieldNodes.flatMap((n) => n.selectionSet!.selections)
+                ? (groupedFieldSet.children?.get(responseKey) ??
+                  fieldNodes.flatMap((n) => n.selectionSet!.selections))
                 : undefined,
             parentObjectType: objectType,
             responseKey,
@@ -1529,15 +1533,16 @@ export class OperationPlan {
       for (const deferred of groupedFieldSet.deferred) {
         const deferredLayerPlan = new LayerPlan(this, {
           type: "defer",
+          usages: deferred.usages,
           parentLayerPlan: outputPlan.layerPlan,
-          label: deferred.label,
+          label: deferred.usages[0].label,
         });
         const deferredOutputPlan = new OutputPlan(
           deferredLayerPlan,
           outputPlan.rootStep,
           {
             mode: "object",
-            deferLabel: deferred.label,
+            deferUsages: deferred.usages,
             typeName: objectType.name,
             hasRootBehavior:
               outputPlan.type.mode === "root" ||
@@ -1611,18 +1616,16 @@ export class OperationPlan {
       polymorphicPaths,
       planningPath,
       null,
-      graphqlCollectFields,
+      collectSubfields,
       null,
       this,
       parentStep.id,
       objectType,
       selections,
-      newSelectionSetDigest(resolverEmulation),
+      path.length,
+      resolverEmulation,
       isMutation,
     );
-    if (groupedFieldSet.deferred !== undefined) {
-      mergeOverlappingDeferredFields(groupedFieldSet);
-    }
     const objectTypeFields = objectType.getFields();
     this.queueNextLayer(this.processGroupedFieldSet, {
       outputPlan,
@@ -2163,7 +2166,7 @@ export class OperationPlan {
             polymorphicTypePlanner.$__typename,
             {
               mode: "polymorphic",
-              deferLabel: undefined,
+              deferUsages: undefined,
               typeNames: allPossibleObjectTypes.map((t) => t.name),
             },
             locationDetails,
@@ -2474,7 +2477,7 @@ export class OperationPlan {
           $step,
           {
             mode: "object",
-            deferLabel: undefined,
+            deferUsages: undefined,
             typeName: nullableFieldType.name,
             hasRootBehavior: false,
           },
@@ -2810,7 +2813,7 @@ export class OperationPlan {
         $root,
         {
           mode: "object",
-          deferLabel: undefined,
+          deferUsages: undefined,
           typeName: type.name,
           hasRootBehavior: false,
         },
@@ -3785,9 +3788,16 @@ export class OperationPlan {
     }
 
     switch (step.layerPlan.reason.type) {
-      case "subscription":
-      case "defer": {
-        // Should be deferred, don't evaluate early (unless it's cheap to do so)
+      case "defer":
+      case "subscription": {
+        // In a ragged defer the common field is already planned. Moving its
+        // exclusive subfield computation up would undo that partition, even
+        // when the step happens to be synchronous.
+        if (
+          step.layerPlan.reason.type === "defer" &&
+          step.layerPlan.reason.usages.some((usage) => usage.ragged)
+        )
+          return;
         if (step.isSyncAndSafe) {
           // It's cheap, try and hoist it
           break;

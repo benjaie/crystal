@@ -506,7 +506,7 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
   advance a shared list reader concurrently. Deferred projection now gathers the
   child delivery work for the whole batch before dispatching it.
 - A batch of deferred projections can publish all its ready results in one
-  envelope. Each position keeps its own pending ID, path and errors.
+  envelope. Positions belonging to the same deferred fragment share its ID.
 - Subsequent payloads carry ordinary data objects even when the initial output
   plan serializes directly to JSON. This lets a batch combine data, item errors,
   new pending notices and completions in one envelope.
@@ -516,13 +516,27 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
 - A comparison against GraphQL.js 17.1 exposed a case the composed snapshots
   missed. If an initial selection yielded `rows { x }` and a deferred fragment
   selected `rows { y }`, the first implementation sent the entire list twice.
-  The spike now plans overlapping response keys once in the nearest common
-  delivery group. Independent fields in either fragment can still be deferred.
-  This can deliver a subfield earlier than GraphQL.js, which can send a separate
-  `subPath` patch for each row. The choice avoids retaining the projected rows
-  for a second pass. The wire test rejects subsequent patches that overwrite
-  previously delivered fields. Introspection uses a separate GraphQL document,
-  so its output plan passes every merged subfield into that document.
+  Moving the whole selection to the common layer fixed duplication but made
+  deferred children block the initial payload. We discarded that approach.
+- Plan each shared response key once and carry its subfield selections with
+  their original defer scopes. For `posts { id }` and a root-level deferred
+  `posts { commentCount }`, the list and IDs execute up front. One deferred
+  bucket computes counts for the posts. Its output plans contribute patches with
+  `subPath: ["posts", i]` to one pending ID at the root. Synchronous steps can
+  also be expensive, so the optimiser keeps them inside that ragged defer
+  boundary. Applying the same restriction to every defer prevented existing
+  PostgreSQL plans from sharing inputs and added SQL queries. Limit the new
+  restriction to directives with overlapping fields.
+- Sibling deferred fragments can share the work that produces a list or object.
+  The first successful fragment that needs it publishes its shape once. Each
+  fragment collects its contributions across paths before publishing. A non-null
+  error completes that fragment with errors and discards its partial data. A
+  directive inside a list item has a distinct ID per parent.
+- Collect selections on each concrete object type before assigning fields to
+  defer layers. Flattening abstract-type fragments first erased their
+  directives. Deferred layers that run independently also need distinct planning
+  paths so polymorphic planning does not combine buckets from separate
+  executions.
 - Stream count validation belongs to each field's output plan. When two aliases
   share rows, a negative count on one produces an error at that alias and its
   sibling can still use the shared rows.
@@ -582,14 +596,11 @@ SQL and the choice of pagination strategy.
 
 ### Questions for follow-up
 
-1. Should overlapping selections eventually use per-item `subPath` patches when
-   the deferred projection is expensive? The spike coalesces only the shared
-   response key. Distinct response keys can retain independent readers.
-2. Which additional PostgreSQL orders justify a resumable implementation?
+1. Which additional PostgreSQL orders justify a resumable implementation?
    Reverse traversal, explicitly guaranteed custom orders and unique indexes
    with `nulls not distinct` could each avoid materialization given sufficient
    ordering metadata.
-3. Should a GraphQL.js v17 upgrade supply the draft's document validation rules
+2. Should a GraphQL.js v17 upgrade supply the draft's document validation rules
    for every entry point? The spike targets its wire format and preserves the
    repository's existing GraphQL.js dependency.
 
@@ -610,7 +621,11 @@ SQL and the choice of pagination strategy.
   snapshots.
 - Compared six successful operations and four error cases against GraphQL.js
   17.1. Checked composed values, paths, error placement and completion.
-  Overlapping defers can deliver fields earlier as described above.
+- Compared 300 combinations of overlapping fields and nested defers against
+  GraphQL.js 17.1.0. Initial data, initial pending labels and paths, and
+  composed data matched. A gated count step checked execution timing and
+  batching. A 130,000-post run delivered each count at its item path with one
+  completion.
 
 To run the large export locally from a built checkout with the test database
 template, run the command in its test name.
