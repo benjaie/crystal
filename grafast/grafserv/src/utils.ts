@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 
 import type { execute, GrafastExecutionArgs, subscribe } from "grafast";
 import { hookArgs, SafeError, stripAnsi } from "grafast";
-import type { ExecutionArgs, FormattedExecutionResult } from "grafast/graphql";
+import type { ExecutionArgs } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 import type {
   OperationResult,
@@ -22,7 +22,6 @@ import type {
 } from "./interfaces.ts";
 import { $$normalizedHeaders } from "./interfaces.ts";
 import { validateGraphQLBody } from "./middleware/graphql.ts";
-import { mapPayloadErrors, operationError } from "./payloadErrors.ts";
 
 const { GraphQLError } = graphql;
 
@@ -38,64 +37,47 @@ export const sleep = (ms: number) => {
   };
 };
 
-interface ObjMap<T> {
-  [key: string]: T;
+interface FormattedErrors {
+  errors?: readonly graphql.GraphQLFormattedError[];
 }
 
-/**
- * `FormattedExecutionPatchResult` type definition copied from
- * {@link https://github.com/graphql/graphql-js/blob/v16.1.0-experimental-stream-defer.6/src/execution/execute.ts#L177-L187};
- * MIT license, copyright GraphQL Contributors
- */
-interface FormattedExecutionPatchResult<
-  TData = ObjMap<unknown> | unknown,
-  TExtensions = ObjMap<unknown>,
-> {
-  errors?: ReadonlyArray<graphql.GraphQLFormattedError>;
-  data?: TData | null;
-  path?: ReadonlyArray<string | number>;
-  label?: string;
-  hasNext: boolean;
-  extensions?: TExtensions;
-}
-
-/** Format the errors on an existing payload in place. */
 export function handleErrors(
-  payload: FormattedExecutionResult | FormattedExecutionPatchResult,
+  payload: FormattedErrors & {
+    readonly incremental?: readonly FormattedErrors[];
+    readonly completed?: readonly FormattedErrors[];
+  },
 ): void {
+  formatErrors(payload);
+  for (const patch of payload.incremental ?? []) formatErrors(patch);
+  for (const completion of payload.completed ?? []) formatErrors(completion);
+}
+
+function formatErrors(payload: FormattedErrors) {
   if (payload.errors !== undefined) {
-    (payload.errors as graphql.GraphQLFormattedError[]) =
-      payload.errors.map(formatError);
+    (payload.errors as any[]) = payload.errors.map((e) => {
+      const obj =
+        e instanceof GraphQLError
+          ? e.toJSON()
+          : { message: (e as any).message, ...(e as object) };
+      return {
+        ...obj,
+        message: stripAnsi(obj.message),
+        ...(e instanceof GraphQLError
+          ? {
+              extensions: {
+                ...e.extensions,
+                ...(typeof e.extensions.stack === "string"
+                  ? { stack: stripAnsi(e.extensions.stack) }
+                  : null),
+                ...(typeof e.extensions.cause === "string"
+                  ? { cause: stripAnsi(e.extensions.cause) }
+                  : null),
+              },
+            }
+          : null),
+      };
+    });
   }
-}
-
-/** @internal Preserve shared payloads in transport code. */
-export function formatPayload(payload: any) {
-  return mapPayloadErrors(payload, formatError);
-}
-
-function formatError(e: graphql.GraphQLFormattedError) {
-  const obj =
-    e instanceof GraphQLError
-      ? e.toJSON()
-      : { message: (e as any).message, ...(e as object) };
-  return {
-    ...obj,
-    message: stripAnsi(obj.message),
-    ...(e instanceof GraphQLError
-      ? {
-          extensions: {
-            ...e.extensions,
-            ...(typeof e.extensions.stack === "string"
-              ? { stack: stripAnsi(e.extensions.stack) }
-              : null),
-            ...(typeof e.extensions.cause === "string"
-              ? { cause: stripAnsi(e.extensions.cause) }
-              : null),
-          },
-        }
-      : null),
-  };
 }
 
 // Designed to be equivalent to `import('node:http').IncomingHttpHeaders` but without the import
@@ -341,22 +323,12 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
 
       return args;
     } catch (reason) {
-      return [operationError(reason)];
-    }
-  }
-  async function runOperation(
-    args: ExecutionArgs,
-    method: "execute" | "subscribe",
-  ) {
-    const extended = args as ExtendedExecutionArgs;
-    try {
-      return (await extended[method](extended)) as OperationResult;
-    } catch (reason) {
-      return { errors: [operationError(reason)] };
+      const e = requestErrorOrFallback(reason);
+      return [new GraphQLError(e.message, { originalError: e })];
     }
   }
   return {
-    async onSubscribe(ctx, id, payload) {
+    onSubscribe(ctx, id, payload) {
       const event: OnSubscribeEvent = {
         resolvedPreset: instance.resolvedPreset,
         ctx,
@@ -365,16 +337,9 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
           payload,
         },
       };
-      if (instance.middleware == null) return onSubscribeWithEvent(event);
-      try {
-        return await instance.middleware.run(
-          "onSubscribe",
-          event,
-          onSubscribeWithEvent,
-        );
-      } catch (reason) {
-        return [operationError(reason)];
-      }
+      return instance.middleware != null
+        ? instance.middleware.run("onSubscribe", event, onSubscribeWithEvent)
+        : onSubscribeWithEvent(event);
     },
     onError(_ctx, _id, _payload, errors) {
       return errors.map(instance.dynamicOptions.maskError);
@@ -382,8 +347,14 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
     onNext(_ctx, _id, _payload, _args, result) {
       return instance.dynamicOptions.maskPayload(result);
     },
-    execute: (args) => runOperation(args, "execute"),
-    subscribe: (args) => runOperation(args, "subscribe"),
+    async execute(args: ExecutionArgs) {
+      const eargs = args as ExtendedExecutionArgs;
+      return eargs.execute(eargs) as OperationResult;
+    },
+    async subscribe(args: ExecutionArgs) {
+      const eargs = args as ExtendedExecutionArgs;
+      return eargs.subscribe(eargs) as OperationResult;
+    },
   };
 }
 

@@ -11,66 +11,7 @@ export function listStreamRequested(step: Step, request: RequestTools) {
   );
 }
 
-export function* arrayContinuation(items: any[], start: number) {
-  for (let i = start; i < items.length; i++) {
-    yield items[i];
-  }
-}
-
-const lastItems = new WeakMap<object, Promise<unknown>>();
-
-export function observedLastItem(iterator: object) {
-  return lastItems.get(iterator);
-}
-
-/** Keep only the last visible item while the output plan consumes the list. */
-export function trackLastItem(
-  source: Iterator<any> | AsyncIterator<any>,
-  signal: AbortSignal,
-): AsyncIterator<any> {
-  const completion = Promise.withResolvers<unknown>();
-  completion.promise.catch(() => {});
-  let last: unknown;
-  let done = false;
-  const iterator: AsyncIterator<any> = {
-    async next() {
-      try {
-        const result = await source.next();
-        if (result.done) {
-          done = true;
-          completion.resolve(last);
-        } else {
-          last = result.value;
-        }
-        return result;
-      } catch (e) {
-        done = true;
-        completion.reject(e);
-        throw e;
-      }
-    },
-    async return() {
-      try {
-        // The output path can disappear while deferred page info is still live.
-        while (!done && !signal.aborted) {
-          await iterator.next();
-        }
-      } finally {
-        if (signal.aborted) {
-          completion.reject(signal.reason);
-        }
-        await source.return?.();
-      }
-      return { done: true, value: undefined };
-    },
-  };
-  lastItems.set(iterator, completion.promise);
-  return iterator;
-}
-
-/** Independent projections can all be skipped. Start the shared fallback
- * read only when the first surviving projection executes. */
-export class MaterializedList {
+class MaterializedList {
   private result: Promise<unknown[]> | null = null;
   private iterator: AsyncIterator<unknown> | Iterator<unknown> | null = null;
   private closing: Promise<void> | null = null;

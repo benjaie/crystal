@@ -71,7 +71,8 @@ export const GraphQLDeferDirective =
     ],
     args: {
       if: {
-        type: GraphQLBoolean,
+        type: new GraphQLNonNull(GraphQLBoolean),
+        defaultValue: true,
         description: "Deferred when true or undefined.",
       },
       label: {
@@ -96,7 +97,8 @@ export const GraphQLStreamDirective =
     locations: [DirectiveLocation.FIELD],
     args: {
       if: {
-        type: GraphQLBoolean,
+        type: new GraphQLNonNull(GraphQLBoolean),
+        defaultValue: true,
         description: "Stream when true or undefined.",
       },
       label: {
@@ -105,7 +107,7 @@ export const GraphQLStreamDirective =
       },
       initialCount: {
         defaultValue: 0,
-        type: GraphQLInt,
+        type: new GraphQLNonNull(GraphQLInt),
         description: "Number of items to return immediately",
       },
     },

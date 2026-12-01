@@ -282,14 +282,6 @@ export class LoadManyStep<
     ));
   }
 
-  optimize() {
-    if (this.mightHaveStream()) {
-      // TODO: prompt users to disable this if they don't need it.
-      this.cloneStreams = true;
-    }
-    return this;
-  }
-
   private canReuseKeys = false;
 
   finalize() {

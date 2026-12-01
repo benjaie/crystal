@@ -330,6 +330,7 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
    * @internal
    */
   public copyStepIds: number[] = [];
+  public collectionCopyIds: number[] = [];
 
   /** @internal */
   public children: LayerPlan[] = [];
@@ -614,6 +615,11 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   }
 
   public finalize(): void {
+    this.collectionCopyIds = this.copyStepIds.filter(
+      (id) =>
+        this.operationPlan.stepTracker.getStepById(id)?.collectionPlan !==
+        undefined,
+    );
     this.finalCombinations = this.combinations.map((c) => {
       const { targetStepId, sources } = c;
       const sourceStepsByLayerPlanId = Object.create(null) as Record<
@@ -643,8 +649,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         : [];
     const polymorphicType =
       this.reason.type === "polymorphic" ? ([] as string[]) : null;
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> =
-      this.reason.type === "mutationField" ? parentBucket.iterators : [];
     const map: Map<number, number | number[]> = new Map();
     let flagUnion = parentBucket.flagUnion;
 
@@ -707,7 +711,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
                 map.set(originalIndex, newIndex);
                 polymorphicPathList[newIndex] =
                   parentBucket.polymorphicPathList[originalIndex];
-                iterators[newIndex] = parentBucket.iterators[originalIndex];
                 for (const { orig, ev } of batchCopy) {
                   ev._copyResult(newIndex, orig, originalIndex);
                 }
@@ -736,7 +739,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             map.set(originalIndex, newIndex);
             polymorphicPathList[newIndex] =
               parentBucket.polymorphicPathList[originalIndex];
-            iterators[newIndex] = parentBucket.iterators[originalIndex];
           }
         } else {
           const ev = batchExecutionValue([]);
@@ -785,7 +787,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
-              iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
                 ev._copyResult(newIndex, orig, originalIndex);
               }
@@ -868,7 +869,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
-              iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
                 ev._copyResult(newIndex, orig, originalIndex);
               }
@@ -952,7 +952,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
           polymorphicPathList[newIndex] =
             (polymorphicPath ?? "") + ">" + typeName;
           polymorphicType![newIndex] = typeName;
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
             ev._copyResult(newIndex, orig, originalIndex);
           }
@@ -1002,7 +1001,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
           map.set(originalIndex, newIndex);
           polymorphicPathList[newIndex] =
             parentBucket.polymorphicPathList.at(originalIndex)!;
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
             ev._copyResult(newIndex, orig, originalIndex);
           }
@@ -1048,7 +1046,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         flagUnion,
         polymorphicPathList,
         polymorphicType,
-        iterators,
       });
       parentBucket.children[this.id] = {
         bucket: childBucket,
@@ -1078,7 +1075,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
     const store: Bucket["store"] = new Map();
     const polymorphicPathList: (string | null)[] = [];
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [];
     const mapByParentLayerPlanId: Record<
       number,
       Map<number, number>
@@ -1228,8 +1224,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
               fallbackErrorSource._flagsAt(originalIndex) | FLAG_STOPPED,
             );
           }
-
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
         }
         offset += parentBucket.size;
       }
@@ -1251,7 +1245,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         flagUnion,
         polymorphicPathList,
         polymorphicType: null,
-        iterators,
       },
     );
     for (const plp of this.reason.parentLayerPlans) {

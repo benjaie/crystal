@@ -3,9 +3,9 @@ import { rejects } from "node:assert/strict";
 
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
-import type { AsyncExecutionResult } from "graphql";
 import { it } from "mocha";
 
+import type { AsyncExecutionResult } from "../dist/index.js";
 import { constant, grafast, makeGrafastSchema } from "../dist/index.js";
 
 const resolvedPreset = resolvePreset({});

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 
+import type { AsyncExecutionResult } from "grafast";
 import { isAsyncIterable, isDev, isSafeError } from "grafast";
-import type { AsyncExecutionResult, ExecutionResult } from "grafast/graphql";
+import type { ExecutionResult } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 
 import type { MaskErrorFn } from "./interfaces.ts";
-import { mapPayloadErrors, operationError } from "./payloadErrors.ts";
 
 const { GraphQLError } = graphql;
 // Only the non-ambiguous characters
@@ -32,10 +32,7 @@ export function defaultMaskError(
   if (!error.originalError && error instanceof GraphQLError) {
     // Things like 'Cannot return null for non-nullable field'
     return error;
-  } else if (
-    error.originalError instanceof GraphQLError &&
-    error.originalError.originalError == null
-  ) {
+  } else if (error.originalError instanceof GraphQLError) {
     return error;
   } else if (error.originalError != null && isSafeError(error.originalError)) {
     return new GraphQLError(error.originalError.message, {
@@ -112,23 +109,23 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const maskError = rawMaskError
     ? makeMaskError(rawMaskError)
     : defaultMaskError;
-  const maskPayload = (payload: any) => mapPayloadErrors(payload, maskError);
+  const maskPayload = (payload: any) => {
+    if (payload.errors !== undefined) {
+      payload.errors = payload.errors.map(maskError);
+    }
+    for (const group of [payload.incremental, payload.completed]) {
+      if (group !== undefined) {
+        for (const entry of group) {
+          if (entry.errors !== undefined)
+            entry.errors = entry.errors.map(maskError);
+        }
+      }
+    }
+    return payload;
+  };
   const maskIterator = (
     result: AsyncGenerator<AsyncExecutionResult>,
   ): AsyncGenerator<AsyncExecutionResult> => {
-    async function mask(
-      callback: () => Promise<IteratorResult<AsyncExecutionResult>>,
-    ) {
-      let ir: IteratorResult<AsyncExecutionResult>;
-      try {
-        ir = await callback();
-      } catch (reason) {
-        throw maskError(operationError(reason));
-      }
-      if (ir.done || ir.value == null) return ir;
-      const value = maskPayload(ir.value);
-      return value === ir.value ? ir : { done: ir.done, value };
-    }
     return {
       [Symbol.asyncIterator]() {
         return this;
@@ -137,13 +134,21 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
         await this.return(undefined);
       },
       return(value) {
-        return mask(() => result.return(value));
+        return result.return(value);
       },
       throw(e) {
-        return mask(() => result.throw(e));
+        return result.throw(e);
       },
-      next(...args) {
-        return mask(() => result.next(...args));
+      async next(...args: any) {
+        const ir = await result.next(...args);
+        if (ir.value != null) {
+          return {
+            done: ir.done,
+            value: maskPayload(ir.value),
+          };
+        } else {
+          return ir;
+        }
       },
     };
   };

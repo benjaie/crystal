@@ -1,0 +1,574 @@
+import { strict as assert } from "node:assert";
+
+import { IncrementalResult } from "@localrepo/test-helpers";
+import { it } from "mocha";
+
+import {
+  CollectionExecution,
+  CollectionScope,
+} from "../dist/engine/CollectionExecution.js";
+import { CollectionReader } from "../dist/engine/CollectionReader.js";
+import type { CollectionPage, ExecutionDetails } from "../dist/index.js";
+import {
+  CollectionStep,
+  constant,
+  flagError,
+  grafast,
+  grafastSync,
+  lambda,
+  makeGrafastSchema,
+  MaterializableCollection,
+  Step,
+} from "../dist/index.js";
+
+it("reads presence, uneven pages and buffered terminal results batch-wide", () => {
+  const pages: CollectionPage<number>[] = [
+    { size: 0, items: [[], [], null] },
+    { size: 2, items: [[1, 2], [10], [99]] },
+    { size: Infinity, items: [[3, 4, 5], [99], [99]] },
+  ];
+  const hints: (number | null)[] = [];
+  let closed = 0;
+  const reader = new CollectionReader(
+    {
+      getNextPage({ sizeHint }) {
+        hints.push(sizeHint);
+        return pages.shift()!;
+      },
+      close() {
+        closed++;
+      },
+    },
+    3,
+  );
+  assert.deepEqual(reader.take(0), [[], [], null]);
+  assert.deepEqual(reader.take(3), [[1, 2, 3], [10], []]);
+  assert.equal(reader.hasMore(0), true);
+  assert.equal(reader.hasMore(1), false);
+  assert.deepEqual(reader.take(100), [[4, 5], [], []]);
+  assert.deepEqual(hints, [0, 3, 1]);
+  assert.equal(closed, 1);
+});
+
+it("preserves completed parents when the next page fails", async () => {
+  const error = new Error("read failed");
+  let reads = 0;
+  const reader = new CollectionReader(
+    {
+      getNextPage() {
+        if (reads++ === 0) return { size: 2, items: [[1], [2, 3]] };
+        return Promise.reject(error);
+      },
+    },
+    2,
+  );
+  assert.deepEqual(await reader.take(Infinity), [[1], flagError(error)]);
+});
+
+it("executes one synchronous collection for a batch of parents", () => {
+  let calls = 0;
+  let closes = 0;
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { parents: [Parent!]! } type Parent { rows: [Int] }",
+    objects: {
+      Query: { plans: { parents: () => constant([1, 2, 3]) } },
+      Parent: {
+        plans: {
+          rows($parent: Step<number>) {
+            class Rows extends CollectionStep<number> {
+              constructor() {
+                super();
+                this.addDependency($parent);
+              }
+              execute({
+                count,
+                indexMap,
+                values,
+                abortSignal,
+              }: ExecutionDetails<[number]>) {
+                calls++;
+                assert.equal(count, 3);
+                assert.equal(abortSignal.aborted, false);
+                return new MaterializableCollection<number>({
+                  meta: undefined,
+                  onPrepare({ pageReaders, dataKeys }) {
+                    assert.equal(pageReaders, "one");
+                    assert.equal(dataKeys.size, 0);
+                  },
+                  pages() {
+                    return {
+                      getNextPage: () => ({
+                        size: Infinity,
+                        items: indexMap((i) => [values[0].at(i)]),
+                      }),
+                    };
+                  },
+                  getData() {
+                    throw new Error("Unexpected data request");
+                  },
+                  onDestroy() {
+                    closes++;
+                  },
+                });
+              }
+            }
+            return new Rows().items();
+          },
+        },
+      },
+    },
+  });
+  const result = grafastSync({ schema, source: "{ parents { rows } }" });
+  assert.deepEqual(result.errors, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
+    parents: [{ rows: [1] }, { rows: [2] }, { rows: [3] }],
+  });
+  assert.equal(calls, 1);
+  assert.equal(closes, 1);
+});
+
+it("pulls a shared page for parents and publishes their independent pending IDs", async () => {
+  const hints: (number | null)[] = [];
+  let destroyed = 0;
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: "type Query { parents: [Parent!]! } type Parent { rows: [Int] }",
+    objects: {
+      Query: { plans: { parents: () => constant([10, 20]) } },
+      Parent: {
+        plans: {
+          rows($parent: Step<number>) {
+            class Rows extends CollectionStep<number> {
+              constructor() {
+                super();
+                this.addDependency($parent);
+              }
+              execute({ indexMap, values }: ExecutionDetails<[number]>) {
+                return new MaterializableCollection<number>({
+                  meta: undefined,
+                  pages() {
+                    let n = 0;
+                    return {
+                      getNextPage({ sizeHint }) {
+                        hints.push(sizeHint);
+                        const offset = n++;
+                        return {
+                          size: offset === 0 ? 1 : Infinity,
+                          items: indexMap((i) => [values[0].at(i) + offset]),
+                        };
+                      },
+                    };
+                  },
+                  getData() {
+                    throw new Error("Unexpected data request");
+                  },
+                  onDestroy() {
+                    destroyed++;
+                  },
+                });
+              }
+            }
+            return new Rows().items();
+          },
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: "{ parents { rows @stream(initialCount: 1) } }",
+  });
+  assert.ok(Symbol.asyncIterator in response);
+  const result = response[Symbol.asyncIterator]();
+  assert.deepEqual(hints, [1]);
+  const initial = await result.next();
+  assert.deepEqual(JSON.parse(JSON.stringify(initial.value)), {
+    data: { parents: [{ rows: [10] }, { rows: [20] }] },
+    pending: [
+      { id: "0", path: ["parents", 0, "rows"] },
+      { id: "1", path: ["parents", 1, "rows"] },
+    ],
+    hasNext: true,
+  });
+  const patch = await result.next();
+  assert.deepEqual(patch.value, {
+    incremental: [
+      { id: "0", items: [11] },
+      { id: "1", items: [21] },
+    ],
+    completed: [{ id: "0" }, { id: "1" }],
+    hasNext: false,
+  });
+  assert.deepEqual(hints, [1, 100]);
+  assert.equal((await result.next()).done, true);
+  assert.equal(destroyed, 1);
+});
+
+it("keeps only the announced collection consumers alive across defer and stream", async () => {
+  const release = Promise.withResolvers<number>();
+  const events: string[] = [];
+  class Rows extends CollectionStep<number, { last: number }> {
+    execute() {
+      return new MaterializableCollection<number, { last: number }>({
+        meta: undefined,
+        onPrepare({ pageReaders, dataKeys }) {
+          events.push(`prepare ${pageReaders} ${[...dataKeys]}`);
+        },
+        pages() {
+          return {
+            getNextPage({ sizeHint }) {
+              return sizeHint === 0
+                ? { size: 0, items: [[]] }
+                : { size: Infinity, items: [[1, 2]] };
+            },
+          };
+        },
+        getData() {
+          events.push("last");
+          return [2];
+        },
+        onDestroy() {
+          events.push("destroy");
+        },
+      });
+    }
+  }
+  // The object owns the plan-time reference, while its scalar and list
+  // fields select independent results of that same producer invocation.
+  class Box extends Step<boolean> {
+    isSyncAndSafe = true;
+    private readonly rowsRef = this.addRef(
+      new Rows(),
+      "Only the row and data selections consume this collection",
+    );
+    get rows() {
+      return this.getRef(this.rowsRef) as Rows;
+    }
+    execute({ indexMap }: ExecutionDetails) {
+      return indexMap(() => true);
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { box: Box!, slow: Int } type Box { rows: [Int!], last: Int }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          box: () => new Box(),
+          slow: () => lambda(null, () => release.promise),
+        },
+      },
+      Box: {
+        plans: {
+          rows: ($box: Box) => $box.rows.items(),
+          last: ($box: Box) => $box.rows.getData("last"),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source:
+      "{ box { rows @stream ... @defer { last again: last } } ... @defer { slow } }",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const iterator = result[Symbol.asyncIterator]();
+  const composed = new IncrementalResult();
+  try {
+    while (
+      composed.data?.box.again !== 2 ||
+      composed.data.box.rows.length !== 2
+    ) {
+      const entry = await iterator.next();
+      assert.equal(entry.done, false);
+      composed.apply(entry.value);
+    }
+    assert.deepEqual(events, ["prepare one last", "last", "destroy"]);
+    assert.equal(composed.data.slow, undefined);
+    release.resolve(42);
+    for (;;) {
+      const entry = await iterator.next();
+      if (entry.done) break;
+      composed.apply(entry.value);
+    }
+    composed.assertComplete();
+    assert.deepEqual(composed.data, {
+      box: { rows: [1, 2], last: 2, again: 2 },
+      slow: 42,
+    });
+    assert.deepEqual(composed.errors, []);
+  } finally {
+    release.resolve(42);
+    await iterator.return?.();
+  }
+});
+
+it("destroys once on abort and observes late page and keyed data failures", async () => {
+  const controller = new AbortController();
+  const pages = Promise.withResolvers<CollectionPage<number>>();
+  const data = Promise.withResolvers<number[]>();
+  const events: string[] = [];
+  const source = new MaterializableCollection<number, { total: number }>({
+    meta: undefined,
+    onPrepare() {
+      events.push("prepare");
+    },
+    onDestroy() {
+      events.push("destroy");
+    },
+    pages: () => ({
+      getNextPage: () => pages.promise,
+      close: () => events.push("close"),
+    }),
+    getData() {
+      events.push("total");
+      return data.promise;
+    },
+  });
+  const scope = new CollectionScope();
+  const preparation = {
+    pageReaders: "one" as const,
+    dataKeys: new Set(["total"]),
+  };
+  const execution = new CollectionExecution(
+    source,
+    1,
+    controller.signal,
+    preparation,
+    [1, 2],
+    scope,
+  );
+  const pendingRows = execution.openReader(scope).take(1);
+  const pendingData = execution.readData("total", "immediate");
+  assert.equal(execution.readData("total", "immediate"), pendingData);
+  controller.abort();
+  const failure = new Error("cancelled");
+  pages.reject(failure);
+  data.reject(failure);
+  assert.deepEqual(await pendingRows, [flagError(failure)]);
+  assert.deepEqual(await pendingData, [flagError(failure)]);
+  scope.finish();
+  assert.deepEqual(events, ["prepare", "total", "close", "destroy"]);
+  assert.throws(
+    () =>
+      new CollectionExecution(
+        source,
+        1,
+        controller.signal,
+        preparation,
+        [1],
+        scope,
+      ),
+  );
+  assert.deepEqual(events, ["prepare", "total", "close", "destroy", "destroy"]);
+});
+
+it("shares one traversal for labelled aliases and opens another for a deferred list", async () => {
+  const opened: (number | null)[][] = [];
+  let readers: string | undefined;
+  let destroyed = 0;
+  class Rows extends CollectionStep<number> {
+    execute() {
+      return new MaterializableCollection<number>({
+        meta: undefined,
+        onPrepare(options) {
+          readers = options.pageReaders;
+        },
+        pages() {
+          const hints: (number | null)[] = [];
+          opened.push(hints);
+          let offset = 0;
+          return {
+            getNextPage({ sizeHint }) {
+              hints.push(sizeHint);
+              const size = sizeHint ?? 4;
+              const page = [10, 20, 30, 40].slice(offset, offset + size);
+              offset += page.length;
+              return { size, items: [page] };
+            },
+          };
+        },
+        getData() {
+          throw new Error("Unexpected data request");
+        },
+        onDestroy() {
+          destroyed++;
+        },
+      });
+    }
+  }
+  class Box extends Step<boolean> {
+    isSyncAndSafe = true;
+    private readonly rowsRef = this.addRef(
+      new Rows(),
+      "Rows are selected by each list field",
+    );
+    items() {
+      return (this.getRef(this.rowsRef) as Rows).items();
+    }
+    execute({ indexMap }: ExecutionDetails) {
+      return indexMap(() => true);
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: "type Query { box: Box! } type Box { rows: [Int!]! }",
+    objects: {
+      Query: { plans: { box: () => new Box() } },
+      Box: { plans: { rows: ($box: Box) => $box.items() } },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: `{ box {
+    a: rows @stream(initialCount: 1, label:"a")
+    b: rows @stream(initialCount: 2, label:"b")
+    ... @defer(label:"all") { c: rows }
+  } }`,
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const iterator = result[Symbol.asyncIterator]();
+  const initial = await iterator.next();
+  assert.equal(initial.done, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(initial.value.data)), {
+    box: { a: [10, 20], b: [10, 20] },
+  });
+  assert.ok("pending" in initial.value && initial.value.pending !== undefined);
+  assert.deepEqual(initial.value.pending.map((p) => p.label).sort(), [
+    "a",
+    "all",
+    "b",
+  ]);
+  const composed = new IncrementalResult();
+  composed.apply(initial.value);
+  for (;;) {
+    const entry = await iterator.next();
+    if (entry.done) break;
+    composed.apply(entry.value);
+  }
+  composed.assertComplete();
+  const rows = [10, 20, 30, 40];
+  assert.deepEqual(composed.data, { box: { a: rows, b: rows, c: rows } });
+  assert.equal(readers, "many");
+  assert.deepEqual(opened, [
+    [2, 100],
+    [null, null],
+  ]);
+  assert.equal(destroyed, 1);
+});
+
+it("delivers an overlapping response key once and preserves independent deferred work", async () => {
+  let reads = 0;
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { rows: [Row!]!, other: Int! } type Row { x: Int!, y: Int! }",
+    objects: {
+      Query: {
+        plans: {
+          rows: () =>
+            lambda(constant(1), () => {
+              reads++;
+              return [{ x: 1, y: 2 }];
+            }),
+          other: () => constant(3),
+        },
+      },
+    },
+  });
+  for (const source of [
+    `{ ...F @defer(label: "first") ...F ... @defer(label: "other") { rows { y } other } }
+     fragment F on Query { rows { x } }`,
+    `{ ... @defer(label: "first") { rows { x } } ... @defer(label: "other") { rows { y } other } }`,
+  ]) {
+    reads = 0;
+    const result = await grafast({ schema, source });
+    assert.ok(Symbol.asyncIterator in result);
+    const packets = [];
+    const composed = new IncrementalResult();
+    for await (const packet of result) {
+      composed.apply(packet);
+      packets.push(packet);
+    }
+    composed.assertComplete();
+    assert.deepEqual(JSON.parse(JSON.stringify(packets[0])), {
+      data: { rows: [{ x: 1, y: 2 }] },
+      pending: [{ id: "0", path: [], label: "other" }],
+      hasNext: true,
+    });
+    assert.deepEqual(composed.data, { rows: [{ x: 1, y: 2 }], other: 3 });
+    assert.equal(reads, 1);
+  }
+});
+
+it("reports an invalid stream count at its own alias", async () => {
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: "type Query { values: [Int!] }",
+    objects: { Query: { plans: { values: () => constant([1, 2]) } } },
+  });
+  const result = await grafast({
+    schema,
+    source: `query($count: Int!) { good: values bad: values @stream(initialCount: $count) }`,
+    variableValues: { count: -1 },
+  });
+  assert.ok(!("next" in result));
+  assert.deepEqual(JSON.parse(JSON.stringify(result.data)), {
+    good: [1, 2],
+    bad: null,
+  });
+  assert.deepEqual(
+    result.errors?.map((error) => error.path),
+    [["bad"]],
+  );
+});
+
+it("destroys a collection returned after its GraphQL request was aborted", async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const created = Promise.withResolvers<MaterializableCollection<number>>();
+  const destroyed = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  class Rows extends CollectionStep<number> {
+    execute({ abortSignal }: ExecutionDetails) {
+      started.resolve();
+      abortSignal.addEventListener("abort", () => calls.push("abort"));
+      return created.promise;
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: "type Query { rows: [Int!] }",
+    objects: { Query: { plans: { rows: () => new Rows().items() } } },
+  });
+  const response = Promise.resolve(
+    grafast({
+      schema,
+      source: "{ rows @stream }",
+      abortSignal: controller.signal,
+    }),
+  );
+  await started.promise;
+  const error = new Error("client disconnected");
+  controller.abort(error);
+  await assert.rejects(response, error);
+  created.resolve(
+    new MaterializableCollection<number>({
+      meta: undefined,
+      onPrepare: () => calls.push("prepare"),
+      pages() {
+        throw new Error("Unexpected reader");
+      },
+      getData() {
+        throw new Error("Unexpected keyed data");
+      },
+      onDestroy() {
+        calls.push("destroy");
+        destroyed.resolve();
+      },
+    }),
+  );
+  await destroyed.promise;
+  assert.deepEqual(calls, ["abort", "destroy"]);
+});

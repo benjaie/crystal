@@ -1,16 +1,12 @@
 import LRU from "@graphile/lru";
-import type {
-  AsyncExecutionResult,
-  DocumentNode,
-  ExecutionResult,
-  GraphQLSchema,
-} from "graphql";
+import type { DocumentNode, ExecutionResult, GraphQLSchema } from "graphql";
 import * as graphql from "graphql";
 import type { PromiseOrValue } from "graphql/jsutils/PromiseOrValue.js";
 
 import { $$queryCache } from "./constants.ts";
 import { SafeError } from "./error.ts";
 import { execute } from "./execute.ts";
+import type { AsyncExecutionResult } from "./incrementalResult.ts";
 import { hookArgs } from "./index.ts";
 import type {
   GrafastArgs,
@@ -155,6 +151,7 @@ export function grafast(
     contextValue,
     variableValues,
     operationName,
+    abortSignal,
     onError,
     extensions,
     fieldResolver,
@@ -198,6 +195,7 @@ export function grafast(
     contextValue,
     variableValues,
     operationName,
+    abortSignal,
     onError,
     extensions,
     fieldResolver,

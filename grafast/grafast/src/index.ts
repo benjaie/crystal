@@ -5,7 +5,6 @@ import debugFactory from "debug";
 import type { MiddlewareHandlers } from "graphile-config";
 import type {
   DocumentNode,
-  ExecutionResult,
   GraphQLError,
   OperationDefinitionNode,
 } from "graphql";
@@ -112,7 +111,6 @@ import type {
   GrafastInputFieldConfig,
   GrafastPlanJSON,
   GrafastResultsList,
-  GrafastResultStreamList,
   GrafastSubscriber,
   GrafastTimeouts,
   GrafastValuesList,
@@ -361,7 +359,6 @@ export type {
   GrafastObjectType,
   GrafastPlanJSON,
   GrafastResultsList,
-  GrafastResultStreamList,
   GrafastSchemaConfig,
   GrafastSubscriber,
   GrafastValuesList,
@@ -579,8 +576,34 @@ export {
   variableValues,
 };
 export { defineBatchExecutor };
-
+export type {
+  AsyncExecutionResult,
+  CompletedResult,
+  IncrementalResult,
+  InitialIncrementalExecutionResult,
+  PendingResult,
+  SubsequentIncrementalExecutionResult,
+} from "./incrementalResult.ts";
+export type {
+  CollectionDataHint,
+  CollectionDataKey,
+  CollectionPage,
+  CollectionPageEntry,
+  CollectionPages,
+  CollectionPreparation,
+} from "./materializableCollection.ts";
+export {
+  $$materializableCollection,
+  MaterializableCollection,
+} from "./materializableCollection.ts";
 export type { PromiseWithResolve } from "./promiseWithResolve.ts";
+export {
+  __DataStep,
+  __MetaStep,
+  __RowsStep,
+  CollectionPlan,
+  CollectionStep,
+} from "./steps/collection.ts";
 
 exportAsMany("grafast", {
   defineBatchExecutor,
@@ -994,13 +1017,6 @@ declare global {
       /** Maximum rows materialized in streaming fallbacks across one request.
        * Defaults to 100,000. Use Infinity to disable the limit. */
       maxMaterializedStreamRows?: number;
-
-      /** @deprecated Legacy upper bound on initialCount for incremental output. */
-      distributorTargetBufferSize?: number;
-      /** @deprecated Distributors have been removed. */
-      distributorTargetBufferSizeIncrement?: number;
-      /** @deprecated Distributors have been removed. */
-      distributorPauseDuration?: number;
     }
     interface Preset {
       /**
@@ -1095,31 +1111,5 @@ declare module "graphql/execution/execute.js" {
   > {
     hasNext?: never;
   }
-  interface ExecutionPatchResult<
-    TData = ObjMap<unknown> | unknown,
-    TExtensions = ObjMap<unknown>,
-  > {
-    errors?: ReadonlyArray<GraphQLError>;
-    data?: TData | null;
-    path?: ReadonlyArray<string | number>;
-    label?: string;
-    hasNext: boolean;
-    extensions?: TExtensions;
-  }
-  type AsyncExecutionResult = ExecutionResult | ExecutionPatchResult;
 }
-
-declare module "graphql" {
-  interface ExecutionPatchResult<
-    TData = ObjMap<unknown> | unknown,
-    TExtensions = ObjMap<unknown>,
-  > {
-    errors?: ReadonlyArray<GraphQLError>;
-    data?: TData | null;
-    path?: ReadonlyArray<string | number>;
-    label?: string;
-    hasNext: boolean;
-    extensions?: TExtensions;
-  }
-  type AsyncExecutionResult = ExecutionResult | ExecutionPatchResult;
-}
+export { __ListDeliveryStep } from "./steps/__listDelivery.ts";

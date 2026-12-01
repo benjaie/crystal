@@ -28,6 +28,7 @@ import type { Constraint } from "../constraints.ts";
 import { planningErrorOrFallback } from "../error.ts";
 import {
   graphqlCollectFields,
+  mergeOverlappingDeferredFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
 import { fieldSelectionsForType } from "../graphqlMergeSelectionSets.ts";
@@ -82,17 +83,16 @@ import {
   stepHasToRecord,
   stepHasToSpecifier,
 } from "../step.ts";
-import { __cloneStream, __CloneStreamStep } from "../steps/__cloneStream.ts";
+import { __ListDeliveryStep } from "../steps/__listDelivery.ts";
 import type { __TrackedValueStepWithDollars } from "../steps/__trackedValue.ts";
+import { __RowsStep } from "../steps/collection.ts";
 import { itemsOrStep } from "../steps/connection.ts";
 import { constant, ConstantStep } from "../steps/constant.ts";
 import { isSkippableEach } from "../steps/each.ts";
-import { FirstStep } from "../steps/first.ts";
 import {
   graphqlResolver,
   graphqlResolveType,
 } from "../steps/graphqlResolver.ts";
-import { LastStep } from "../steps/last.ts";
 import { timeSource } from "../timeSource.ts";
 import type { Sudo } from "../utils.ts";
 import {
@@ -106,7 +106,6 @@ import {
   isPhaseTransitionLayerPlan,
   isTypePlanned,
   layerPlanHeirarchyContains,
-  mapsMatch,
   pathsFromAncestorToTargetLayerPlan,
   recordsMatch,
   setsMatch,
@@ -115,7 +114,6 @@ import {
   writeableArray,
 } from "../utils.ts";
 import type {
-  CombinationSource,
   LayerPlanPhase,
   LayerPlanReasonCombined,
   LayerPlanReasonDefer,
@@ -233,6 +231,7 @@ export interface MetaByMetaKey {
 
 const REASON_ROOT = Object.freeze({ type: "root" });
 const OUTPUT_PLAN_TYPE_NULL = Object.freeze({ mode: "null" });
+const OUTPUT_PLAN_TYPE_ARRAY = Object.freeze({ mode: "array" });
 const newValueStepCallback = (isImmutable: boolean) =>
   new __ValueStep(isImmutable);
 
@@ -552,7 +551,6 @@ export class OperationPlan {
 
     this.lap("finalizeOutputPlans");
 
-    this.finalize();
     this.lap("finalizeOperationPlan");
 
     this.phase = "ready";
@@ -1049,45 +1047,15 @@ export class OperationPlan {
   }
 
   private getCombinedLayerPlanForLayerPlans(
-    details: readonly PolymorphicResolveTypeDetails[],
-    // Equivalent to `new Set(parentByPolymorphicPath.keys())`.
-    // Reuse the caller's set to avoid another allocation and traversal.
-    polymorphicPaths: ReadonlySet<string>,
+    setOfParentLayerPlans: ReadonlySet<LayerPlan>,
   ) {
-    // The same list can supply Cat.owners and Dog.backups. Which parent
-    // supplies a given type depends on the field we're combining.
-    const parentByPolymorphicPath = new Map<string, LayerPlan>();
-    const setOfParentLayerPlans = new Set<LayerPlan>();
-    for (const detail of details) {
-      setOfParentLayerPlans.add(detail.layerPlan);
-      for (const polymorphicPath of detail.polymorphicPaths!) {
-        if (isDev) {
-          const previousParent = parentByPolymorphicPath.get(polymorphicPath);
-          if (
-            previousParent !== undefined &&
-            previousParent !== detail.layerPlan
-          ) {
-            throw new Error(
-              `GrafastInternalError<50fc25f2-dcfb-41a2-af28-accd34c361c3>: Conflicting parent layer plans ${previousParent} and ${detail.layerPlan} for polymorphic path ${polymorphicPath}`,
-            );
-          }
-        }
-        parentByPolymorphicPath.set(polymorphicPath, detail.layerPlan);
-      }
-    }
     const parentLayerPlans = [...setOfParentLayerPlans];
 
-    // Reuse the layer only if each polymorphic path has the same parent.
+    // See if one already exists with the same layer plans in the same order
     for (const lp of this.stepTracker.layerPlans) {
       if (
         lp?.reason.type === "combined" &&
-        arraysMatch(parentLayerPlans, lp.reason.parentLayerPlans) &&
-        mapsMatch(
-          parentByPolymorphicPath,
-          lp.reason.parentByPolymorphicPath,
-          undefined,
-          true, // valueCannotBeUndefined
-        )
+        arraysMatch(parentLayerPlans, lp.reason.parentLayerPlans)
       ) {
         return lp;
       }
@@ -1095,9 +1063,7 @@ export class OperationPlan {
 
     return new LayerPlan(this, {
       type: "combined",
-      parentByPolymorphicPath,
       parentLayerPlans,
-      polymorphicPaths,
     });
   }
 
@@ -1108,7 +1074,6 @@ export class OperationPlan {
   private itemStepForListStep<TData>(
     parentLayerPlan: LayerPlan,
     planningPath: string,
-    polymorphicPaths: ReadonlySet<string> | null,
     listStep: Step<TData> | Step<TData[]>,
     depth: number,
     stream: LayerPlanReasonListItemStream | undefined,
@@ -1121,8 +1086,14 @@ export class OperationPlan {
       const itemStep = this.stepTracker.getStepById(
         itemStepId,
       ) as __ItemStep<TData>;
-      if (polymorphicPaths !== null && itemStep.polymorphicPaths !== null) {
-        for (const p of polymorphicPaths) {
+      if (
+        listStep.polymorphicPaths !== null &&
+        itemStep.polymorphicPaths !== null
+      ) {
+        for (const p of intersectPolyPaths(
+          listStep.polymorphicPaths,
+          polymorphicPathsForLayer(parentLayerPlan),
+        )!) {
           (itemStep.polymorphicPaths as Set<string>).add(p);
         }
       }
@@ -1137,9 +1108,10 @@ export class OperationPlan {
     });
     const itemStep = withGlobalLayerPlan(
       layerPlan,
-      // Track where the list is used, even if its source is a constant
-      // available on every path. Other fields can add paths above.
-      polymorphicPaths === null ? null : new Set(polymorphicPaths),
+      intersectPolyPaths(
+        listStep.polymorphicPaths,
+        polymorphicPathsForLayer(layerPlan),
+      ),
       planningPath,
       null,
       () => new __ItemStep(listStep, depth),
@@ -1559,8 +1531,7 @@ export class OperationPlan {
           this.queueNextLayer(this.processGroupedFieldSet, {
             outputPlan: deferredOutputPlan,
             path,
-            // Independently scheduled defers cannot share a combined polymorphic bucket.
-            planningPath: planningPath + "#" + deferredLayerPlan.id + ".",
+            planningPath: planningPath + "#",
             polymorphicPaths,
             parentStep,
             positionType: objectType,
@@ -1625,6 +1596,9 @@ export class OperationPlan {
       newSelectionSetDigest(resolverEmulation),
       isMutation,
     );
+    if (groupedFieldSet.deferred !== undefined) {
+      mergeOverlappingDeferredFields(groupedFieldSet);
+    }
     const objectTypeFields = objectType.getFields();
     this.queueNextLayer(this.processGroupedFieldSet, {
       outputPlan,
@@ -1890,42 +1864,33 @@ export class OperationPlan {
         const polymorphicPaths = firstDetailsRecord.polymorphicPaths;
 
         const combinedPolymorphicPaths = polymorphicPaths
-          ? new Set(polymorphicPaths)
+          ? new Set<string>(/* Populated below */)
           : null;
 
-        // Even if there's a single source step, its specifier and null check
-        // must cover every path where it's used.
-        let $original: Step | null = firstDetailsRecord.parentStep;
-        let commonLayerPlan: LayerPlan | null = firstDetailsRecord.layerPlan;
-        for (let i = 1; i < detailsRecordList.length; i++) {
-          const details = detailsRecordList[i];
-          if (details.parentStep !== $original) {
-            $original = null;
-          }
-          if (details.layerPlan !== commonLayerPlan) {
-            commonLayerPlan = null;
-          }
-          if (combinedPolymorphicPaths !== null) {
-            for (const path of details.polymorphicPaths!) {
-              combinedPolymorphicPaths.add(path);
-            }
-          }
-        }
-
-        if ($original === null || commonLayerPlan === null) {
-          commonLayerPlan = this.getCombinedLayerPlanForLayerPlans(
-            detailsRecordList,
-            combinedPolymorphicPaths!,
-          );
-        }
-
+        let commonLayerPlan: LayerPlan;
+        let $original: Step | null;
         let commonStep: Step;
-        if ($original === null) {
-          const toCombine: CombinationSource[] = [];
+        const steps = new Set(detailsRecordList.map((t) => t.parentStep));
+        if (steps.size > 1) {
+          $original = null;
+          // Make combined
+          const layerPlans = new Set(detailsRecordList.map((t) => t.layerPlan));
+          const combinedLayerPlan =
+            this.getCombinedLayerPlanForLayerPlans(layerPlans);
+          const toCombine: { step: Step; layerPlan: LayerPlan }[] = [];
+          let isUnary = true;
           for (const detailsRecord of detailsRecordList) {
             const parentStep = detailsRecord.parentStep;
             const polymorphicPaths = detailsRecord.polymorphicPaths;
             const layerPlan = detailsRecord.layerPlan;
+            if (!parentStep._isUnary) {
+              isUnary = false;
+            }
+            if (polymorphicPaths) {
+              for (const path of polymorphicPaths) {
+                combinedPolymorphicPaths!.add(path);
+              }
+            }
             const $data = graphqlType.extensions?.grafast?.toSpecifier
               ? withGlobalLayerPlan(
                   layerPlan,
@@ -1955,16 +1920,12 @@ export class OperationPlan {
                       parentStep,
                     )
                   : parentStep;
-            toCombine.push({
-              step: $data,
-              layerPlan,
-              polymorphicPaths: polymorphicPaths!,
-            });
+            toCombine.push({ step: $data, layerPlan });
           }
           // Create a __ValueStep in the new combined layer plan that
           // represents all of these values
           const $combined = withGlobalLayerPlan(
-            commonLayerPlan,
+            combinedLayerPlan,
             combinedPolymorphicPaths,
             planningPath,
             null,
@@ -1972,18 +1933,32 @@ export class OperationPlan {
             null,
             false,
           );
-          // Even if every source is unary, different parent types can
-          // select different sources.
-          this.stepTracker.setNonUnary($combined, []);
+          if (!isUnary) {
+            this.stepTracker.setNonUnary($combined, []);
+          }
           // Tell it to populate the __ValuePlan $combined with the combination
           // of all the values from toCombine.
-          commonLayerPlan.addCombo(toCombine, $combined);
+          combinedLayerPlan.addCombo(toCombine, $combined);
+
+          commonLayerPlan = combinedLayerPlan;
           commonStep = $combined;
         } else {
+          $original = [...steps][0];
+          const layerPlans = new Set<LayerPlan>();
+          for (const tuple of detailsRecordList) {
+            layerPlans.add(tuple.layerPlan);
+          }
+          if (layerPlans.size === 1) {
+            commonLayerPlan = [...layerPlans][0];
+          } else {
+            commonLayerPlan =
+              this.getCombinedLayerPlanForLayerPlans(layerPlans);
+          }
+
           commonStep = graphqlType.extensions?.grafast?.toSpecifier
             ? withGlobalLayerPlan(
                 commonLayerPlan,
-                combinedPolymorphicPaths,
+                polymorphicPaths,
                 planningPath,
                 null,
                 graphqlType.extensions.grafast.toSpecifier,
@@ -1993,7 +1968,7 @@ export class OperationPlan {
             : stepHasToSpecifier($original)
               ? withGlobalLayerPlan(
                   commonLayerPlan,
-                  combinedPolymorphicPaths,
+                  polymorphicPaths,
                   planningPath,
                   null,
                   $original.toSpecifier,
@@ -2002,7 +1977,7 @@ export class OperationPlan {
               : stepHasToRecord($original)
                 ? withGlobalLayerPlan(
                     commonLayerPlan,
-                    combinedPolymorphicPaths,
+                    polymorphicPaths,
                     planningPath,
                     null,
                     $original.toRecord,
@@ -2014,13 +1989,23 @@ export class OperationPlan {
           // we need to explicitly inhibit nulls
           commonStep = withGlobalLayerPlan(
             commonLayerPlan,
-            combinedPolymorphicPaths,
+            polymorphicPaths,
             planningPath,
             null,
             inhibitOnNull,
             null,
             commonStep,
           );
+
+          for (const detailsRecord of detailsRecordList) {
+            detailsRecord.layerPlan = commonLayerPlan;
+            const polymorphicPaths = detailsRecord.polymorphicPaths;
+            if (polymorphicPaths) {
+              for (const path of polymorphicPaths) {
+                combinedPolymorphicPaths!.add(path);
+              }
+            }
+          }
         }
 
         // Call planTypes and plan each of the types?
@@ -2266,7 +2251,7 @@ export class OperationPlan {
             ? `#${streamDetails.initialCount.id}|${streamDetails.if.id}|${streamDetails.label.id}`
             : ""
         }]`;
-      let $list = withGlobalLayerPlan(
+      const $list = withGlobalLayerPlan(
         parentLayerPlan,
         polymorphicPaths,
         listItemPlanningPath,
@@ -2275,38 +2260,7 @@ export class OperationPlan {
         null,
         $step,
       );
-      if ($list !== $step) {
-        $list._stepOptions.stream = $step._stepOptions.stream;
-      }
-
-      // Clone the stream
-      if ($list._stepOptions.stream != null) {
-        $list = withGlobalLayerPlan(
-          parentLayerPlan,
-          polymorphicPaths,
-          listItemPlanningPath,
-          null,
-          __cloneStream,
-          null,
-          $list,
-        );
-        $list._stepOptions.stream = $step._stepOptions.stream;
-      }
-
-      $list._stepOptions.walkIterable = true;
-      const listOutputPlan = new OutputPlan(
-        parentLayerPlan,
-        $list,
-        { mode: "array", listItemLayerPlan: null, childIsNonNull: false },
-        locationDetails,
-      );
-      parentOutputPlan.addChild(parentObjectType, responseKey, {
-        type: "outputPlan",
-        outputPlan: listOutputPlan,
-        isNonNull,
-        locationDetails,
-      });
-
+      const $rows = isSkippableEach($list) ? $list.getListStep() : $list;
       const stream: LayerPlanReasonListItemStream | undefined = streamDetails
         ? {
             // These are already marked as internal dependencies
@@ -2315,6 +2269,36 @@ export class OperationPlan {
             labelStepId: streamDetails.label.id,
           }
         : undefined;
+
+      const $delivery = withGlobalLayerPlan(
+        parentLayerPlan,
+        polymorphicPaths,
+        listItemPlanningPath,
+        null,
+        () =>
+          this.cacheStep(
+            $rows,
+            "list delivery",
+            null,
+            () => new __ListDeliveryStep($rows),
+          ),
+      );
+      $delivery.demands.push(stream ?? null);
+      if (streamDetails != null)
+        $rows._recordListStream(streamDetails.condition ?? true);
+      const listOutputPlan = new OutputPlan(
+        parentLayerPlan,
+        $delivery,
+        OUTPUT_PLAN_TYPE_ARRAY,
+        locationDetails,
+      );
+      listOutputPlan.stream = stream;
+      parentOutputPlan.addChild(parentObjectType, responseKey, {
+        type: "outputPlan",
+        outputPlan: listOutputPlan,
+        isNonNull,
+        locationDetails,
+      });
 
       this.queueNextLayer(this.planListItem, {
         outputPlan: listOutputPlan,
@@ -2577,33 +2561,20 @@ export class OperationPlan {
       resolverEmulation,
     } = details;
 
-    // "see through" a list transform step that's only doing `each(...)` (and
-    // no stream), and deduplicate so we only get one layer plan and one
-    // `__Item` step.
-    // IMPORTANT: we still need to use $list below otherwise we won't get the
-    // right mapped items.
-    const $listForItem =
-      stream == null && isSkippableEach($list) ? $list.getListStep() : $list;
-
     const $__item = this.itemStepForListStep(
       parentLayerPlan,
       listItemPlanningPath,
-      polymorphicPaths,
-      $listForItem,
+      listOutputPlan.rootStep,
       listDepth,
       stream,
     );
-    listOutputPlan.type.listItemLayerPlan =
-      $__item.layerPlan as LayerPlan<LayerPlanReasonListItem>;
     const $sideEffect = $__item.layerPlan.latestSideEffectStep;
     try {
       let $item: Step;
       if (isListCapableStep($list)) {
-        // The item layer may be shared, but this field's listItem
-        // transformation only applies to the paths selecting this field.
         $item = withGlobalLayerPlan(
           $__item.layerPlan,
-          polymorphicPaths,
+          $__item.polymorphicPaths,
           listItemPlanningPath,
           null,
           $list.listItem,
@@ -2625,17 +2596,7 @@ export class OperationPlan {
         polymorphicPaths: newPolymorphicPaths,
         parentStep: $item,
         positionType: nullableFieldType.ofType,
-        // If listItem() returns an ancestor's step, rather than one dependent
-        // on `$__item`, read the value copied into the item bucket to ensure
-        // each list item gets its own output. In other words: use the deeper of
-        // `$__item.layerPlan` and `$item.layerPlan`.
-        layerPlan:
-          // If `$item.layerPlan` exists in
-          // `$__item.layerPlan`'s ancestry, then `$__item.layerPlan` is
-          // deeper, so use that.
-          $__item.layerPlan.ancestry[$item.layerPlan.depth] === $item.layerPlan
-            ? $__item.layerPlan
-            : $item.layerPlan,
+        layerPlan: $item.layerPlan,
         selections,
         parentObjectType: null,
         responseKey: null,
@@ -3540,26 +3501,7 @@ export class OperationPlan {
       return EMPTY_ARRAY;
     }
 
-    // NOTE: Streams have no peers - we cannot reference the stream more than
-    // once (and we aim to not cache the stream because we want its entries to
-    // be garbage collected) - however if we're already fetching the list then
-    // we shouldn't fetch it again via stream... We should deduplicate a stream
-    // to return a non-stream.
-
-    if (step._stepOptions.stream != null) {
-      // Streams have no peers - we cannot reference the stream more
-      // than once (and we aim to not cache the stream because we want its
-      // entries to be garbage collected).
-      //
-      // HOWEVER! There may be lifecycle parts that need to be called... So
-      // call the function with an empty array; ignore the result.
-
-      // TODO: remove this if block when we implement the new stream/defer -
-      // deduplicating a stream should be fine. (Not subscriptions though - may
-      // need a check for that!)
-
-      return EMPTY_ARRAY;
-    }
+    if (step._stepOptions.stream === true) return EMPTY_ARRAY;
 
     if (this.stepTracker.internalDependencies.has(step)) {
       // PERF: we need to set up correct tracking, then internal deps can be deduped
@@ -3576,7 +3518,6 @@ export class OperationPlan {
       constructor: stepConstructor,
       peerKey,
       isSyncAndSafe,
-      cloneStreams,
       implicitSideEffectStep,
     } = sstep;
     // const streamInitialCount = sstep._stepOptions.stream?.initialCount;
@@ -3593,10 +3534,9 @@ export class OperationPlan {
           possiblyPeer !== step &&
           !possiblyPeer.hasSideEffects &&
           possiblyPeer.implicitSideEffectStep === implicitSideEffectStep &&
-          possiblyPeer.cloneStreams === cloneStreams &&
           possiblyPeer.isSyncAndSafe === isSyncAndSafe &&
           isPeerLayerPlan(possiblyPeer.layerPlan, layerPlan) &&
-          possiblyPeer._stepOptions.stream == null &&
+          possiblyPeer._stepOptions.stream !== true &&
           possiblyPeer.peerKey === peerKey
           // && possiblyPeer._stepOptions.stream?.initialCount === streamInitialCount
         ) {
@@ -3635,9 +3575,8 @@ export class OperationPlan {
           rawPossiblyPeer === step ||
           rawPossiblyPeer.hasSideEffects ||
           rawPossiblyPeer.implicitSideEffectStep !== implicitSideEffectStep ||
-          rawPossiblyPeer.cloneStreams !== cloneStreams ||
           rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-          rawPossiblyPeer._stepOptions.stream != null ||
+          rawPossiblyPeer._stepOptions.stream === true ||
           rawPossiblyPeer.constructor !== stepConstructor ||
           rawPossiblyPeer.peerKey !== peerKey
           // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
@@ -3707,9 +3646,8 @@ export class OperationPlan {
               rawPossiblyPeer.hasSideEffects ||
               rawPossiblyPeer.implicitSideEffectStep !==
                 implicitSideEffectStep ||
-              rawPossiblyPeer.cloneStreams !== cloneStreams ||
               rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-              rawPossiblyPeer._stepOptions.stream != null ||
+              rawPossiblyPeer._stepOptions.stream === true ||
               rawPossiblyPeer.constructor !== stepConstructor ||
               rawPossiblyPeer.peerKey !== peerKey
               // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
@@ -3797,6 +3735,8 @@ export class OperationPlan {
    * deduplication.
    */
   private hoistStep(step: Step) {
+    if (step instanceof __ListDeliveryStep || step instanceof __RowsStep)
+      return;
     if (this.isImmoveable(step)) {
       return;
     }
@@ -4586,19 +4526,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         }
         const $flagDep = sudo($flag).dependencies[0];
         this.stepTracker.replaceStep($flag, $flagDep);
-      } else if ($step instanceof __CloneStreamStep) {
-        const $clone = sudo($step);
-        const $dep = $clone.dependencies[0];
-        if (
-          $dep.dependents.length === 1 &&
-          $dep.layerPlan.ancestry[$dep.layerPlan.deferBoundaryDepth] ===
-            $clone.layerPlan.ancestry[$clone.layerPlan.deferBoundaryDepth]
-        ) {
-          $dep.cloneStreams = false;
-          $dep._stepOptions.walkIterable ||= $clone._stepOptions.walkIterable;
-          $dep._stepOptions.stream ||= $clone._stepOptions.stream;
-          this.stepTracker.replaceStep($clone, $dep);
-        }
       }
     }
   }
@@ -4766,7 +4693,11 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         layerPlan.reason.type === "root"
           ? EMPTY_SET
           : layerPlan.reason.type === "combined"
-            ? layerPlan.reason.polymorphicPaths
+            ? new Set(
+                layerPlan.reason.parentLayerPlans.flatMap((p) => [
+                  ...processPolymorphicPathsInLayerPlan(p),
+                ]),
+              )
             : processPolymorphicPathsInLayerPlan(
                 layerPlan.reason.parentLayerPlan,
               );
@@ -4799,9 +4730,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
                   otherSource.layerPlanId === layerPlanId &&
                   otherSource.stepId === stepId
                 ) {
-                  for (const path of source.polymorphicPaths) {
-                    otherSource.polymorphicPaths.push(path);
-                  }
                   if (!newSources) newSources = [...sources];
                   // Duplicate! Remove it!
                   newSources.splice(i, 1);
@@ -4814,23 +4742,48 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
             }
           }
 
-          polyPaths = parentPolyPaths;
+          // Populate our final polyPaths
+          const newPolyPaths = new Set<string>();
+          for (const lp of reason.parentLayerPlans) {
+            const paths = processPolymorphicPathsInLayerPlan(lp);
+            for (const p of paths) {
+              newPolyPaths.add(p);
+            }
+          }
+          polyPaths = newPolyPaths;
 
-          // Check that each source is valid for its polymorphic paths.
+          // Check that everything is sensible
           if (isDev) {
+            // Let's check we're being sensible - each poly path should only be
+            // sourceable from one step, and these steps should only have poly
+            // paths that we understand
             for (const { sources } of layerPlan.combinations) {
+              const overlapCheck = new Map<string, (typeof sources)[number]>();
               for (const source of sources) {
                 const { layerPlanId, stepId } = source;
                 const step = this.stepTracker.getStepById(stepId);
-                for (const p of source.polymorphicPaths) {
-                  if (
-                    reason.parentByPolymorphicPath.get(p)?.id !== layerPlanId ||
-                    !stepIsValidInPolyPath(step, p)
-                  ) {
+                const paths = step.polymorphicPaths;
+                if (paths === null) {
+                  throw new Error(
+                    `GrafastInternalError<170ac297-e7b2-4d15-bf3b-1c0c50a0da40>: Step ${step} shouldn't be used in a combo because it's valid in all polymorphic paths`,
+                  );
+                }
+                for (const p of paths) {
+                  if (overlapCheck.has(p)) {
+                    const sourceLp = this.stepTracker.layerPlans[layerPlanId];
+                    const dup = overlapCheck.get(p)!;
+                    const dupStep = this.stepTracker.getStepById(dup.stepId);
+                    const dupLp = this.stepTracker.layerPlans[dup.layerPlanId];
+                    throw new Error(
+                      `GrafastInternalError<f2d906fe-7f52-4234-a172-42691613f733>: Overlapping path ${p} in ${layerPlan} found; sourced from both ${step} in ${sourceLp} and ${dupStep} in ${dupLp}`,
+                    );
+                  }
+                  if (!newPolyPaths.has(p)) {
                     throw new Error(
                       `GrafastInternalError<c697df8f-e194-42f0-9f73-c510bc2e9b74>: path ${p} in ${layerPlan} not expected; sourced from ${step}`,
                     );
                   }
+                  overlapCheck.set(p, source);
                 }
               }
             }
@@ -5153,8 +5106,47 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       }
     }
 
+    for (const step of this.stepTracker.activeSteps) {
+      if (!(step instanceof __ListDeliveryStep)) continue;
+      const source = sudo(step).dependencies[0];
+      for (const demand of step.demands) {
+        if (demand === null) continue;
+        for (const id of [
+          demand.ifStepId,
+          demand.initialCountStepId,
+          demand.labelStepId,
+        ]) {
+          if (id == null) continue;
+          const input = this.stepTracker.getStepById(id);
+          ensurePlanAvailableInLayer(input, step.layerPlan, null);
+          if (
+            source instanceof __RowsStep &&
+            source.dependents.length === 1 &&
+            input.layerPlan.depth <= source.layerPlan.depth
+          ) {
+            ensurePlanAvailableInLayer(input, source.layerPlan, null);
+          }
+        }
+      }
+    }
+
     // Populate copyPlanIds for output plans' rootStepId
     this.stepTracker.allOutputPlans.forEach((outputPlan) => {
+      const stream = outputPlan.stream;
+      if (stream !== undefined) {
+        for (const id of [
+          stream.ifStepId,
+          stream.initialCountStepId,
+          stream.labelStepId,
+        ]) {
+          if (id != null)
+            ensurePlanAvailableInLayer(
+              this.stepTracker.getStepById(id),
+              outputPlan.layerPlan,
+              null,
+            );
+        }
+      }
       ensurePlanAvailableInLayer(
         outputPlan.rootStep,
         outputPlan.layerPlan,
@@ -5165,119 +5157,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     for (const layerPlan of this.stepTracker.layerPlans) {
       if (layerPlan !== null) {
         layerPlan.finalize();
-      }
-    }
-  }
-
-  private finalize(): void {
-    // processRoot groups continuations within one payload. A list used
-    // below another list or a deferred fragment has a different owner.
-    const canShareOutput = (step: Step) => {
-      const outputs = this.stepTracker.outputPlansByRootStep.get(step);
-      if (outputs === undefined) {
-        return true;
-      }
-      for (const output of outputs) {
-        if (!output.layerPlan.canShareListWith(step.layerPlan)) {
-          return false;
-        }
-      }
-      return true;
-    };
-    for (const step of this.stepTracker.activeSteps) {
-      const stream = step._stepOptions.stream;
-      if (stream !== null && stream !== true) {
-        step._recordListStream(stream.condition ?? true);
-        if (step instanceof __CloneStreamStep) {
-          sudo(step).dependencies[0]._recordListStream(
-            stream.condition ?? true,
-          );
-        }
-      }
-      if (
-        !step.cloneStreams &&
-        !step._stepOptions.walkIterable &&
-        !step.dependents.some(({ step }) => step instanceof __CloneStreamStep)
-      ) {
-        continue;
-      }
-      const projections: Step[] = [];
-      let incompatible = false;
-      const outputs = this.stepTracker.outputPlansByRootStep.get(step);
-      const hasOutput = (outputs?.size ?? 0) > 0;
-      const layerUses = this.stepTracker.layerPlansByParentStep.get(step);
-      const hasLayerUse =
-        (layerUses?.size ?? 0) > 0 ||
-        (this.stepTracker.layerPlansByDependentStep.get(step)?.size ?? 0) > 0 ||
-        (this.stepTracker.layerPlansByRootStep.get(step)?.size ?? 0) > 0;
-      for (const { step: consumer } of step.dependents) {
-        if (
-          consumer instanceof __CloneStreamStep &&
-          (projections.length === 0 ||
-            consumer.layerPlan === projections[0].layerPlan) &&
-          consumer.implicitSideEffectStep === step.implicitSideEffectStep &&
-          consumer._stepOptions.walkIterable &&
-          consumer._stepOptions.stream != null &&
-          consumer.layerPlan.canShareListWith(step.layerPlan) &&
-          consumer.dependents.every(({ step }) => step instanceof __ItemStep) &&
-          canShareOutput(consumer)
-        ) {
-          projections.push(consumer);
-        } else if (consumer instanceof FirstStep) {
-          step._needsFirstItem = true;
-        } else if (
-          consumer instanceof LastStep &&
-          !consumer.isSyncAndSafe &&
-          consumer.layerPlan.deferBoundaryDepth >
-            step.layerPlan.deferBoundaryDepth &&
-          consumer.layerPlan.canShareListWith(step.layerPlan, true)
-        ) {
-          step._needsLastItem = true;
-        } else {
-          incompatible = true;
-        }
-      }
-      if (
-        !incompatible &&
-        projections.length > 0 &&
-        !step._stepOptions.walkIterable &&
-        !hasOutput &&
-        !hasLayerUse
-      ) {
-        step._streamProjections = projections;
-      } else {
-        // A consumer in a descendant layer can run more than once for an entry.
-        const consumers = step.dependents.filter(
-          ({ step }) => !(step instanceof __ItemStep),
-        );
-        const walked = step._stepOptions.walkIterable;
-        step._materializeIterable =
-          consumers.length + (walked || hasOutput || hasLayerUse ? 1 : 0) > 1 ||
-          (walked && !canShareOutput(step)) ||
-          (!walked && hasLayerUse && !hasOutput && consumers.length === 0) ||
-          consumers.some(
-            ({ step: consumer }) =>
-              consumer.layerPlan !== step.layerPlan &&
-              consumer.layerPlan.ancestry
-                .slice(step.layerPlan.depth + 1)
-                .some(
-                  (layer) =>
-                    layer.reason.type !== "nullableBoundary" &&
-                    layer.reason.type !== "defer" &&
-                    layer.reason.type !== "polymorphic",
-                ),
-          );
-        step._lazyMaterialization =
-          step._materializeIterable &&
-          !walked &&
-          !hasOutput &&
-          !hasLayerUse &&
-          consumers.every(
-            ({ step }) =>
-              step instanceof __CloneStreamStep ||
-              (!step.isSyncAndSafe &&
-                (step instanceof FirstStep || step instanceof LastStep)),
-          );
       }
     }
   }
@@ -5763,7 +5642,7 @@ type QueueTuple<T extends CommonPlanningDetails> = [
 function isSafeForUnbatched(step: UnbatchedExecutableStep): boolean {
   // Never run (potential) stream steps as unbatched, otherwise they won't be
   // able to stream!
-  if (step._stepOptions.stream != null) return false;
+  if (step._stepOptions.walkIterable || step._stepOptions.stream != null) return false;
   // Non-unary steps are safe for unbatched execution
   if (step._isUnary === false) return true;
   // Unary steps are only safe for unbatched execution _if_ their polymorphic
@@ -5791,9 +5670,17 @@ function polymorphicPathsForLayer(
 ): ReadonlySet<string> | null {
   switch (layer.reason.type) {
     case "polymorphic":
-    case "combined":
     case "polymorphicPartition": {
       return layer.reason.polymorphicPaths;
+    }
+    case "combined": {
+      const set = new Set<string>();
+      for (const lp of layer.reason.parentLayerPlans) {
+        for (const p of polymorphicPathsForLayer(lp)!) {
+          set.add(p);
+        }
+      }
+      return set;
     }
     case "root": {
       return null;
