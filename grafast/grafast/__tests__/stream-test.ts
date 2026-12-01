@@ -752,3 +752,35 @@ it("retains every introspection subfield when deferred selections overlap", asyn
     data: { t: { name: "Query", kind: "OBJECT" } },
   });
 });
+
+it("preserves incremental selections inside an introspection fragment", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { id: Int }",
+    enableDeferStream: true,
+  });
+  const result = await grafast({
+    schema,
+    source: `{
+    t: __type(name:"Query") { ...TypeInfo }
+  }
+  fragment TypeInfo on __Type {
+    fields { name ... @defer(label:"types") { type { kind } } }
+  }`,
+  });
+  if (!(Symbol.asyncIterator in result))
+    throw new Error("Expected a deferred field type");
+  const packets = [];
+  for await (const packet of result) packets.push(packet);
+  expect(packets).to.deep.equal([
+    {
+      data: { t: { fields: [{ name: "id" }] } },
+      pending: [{ id: "0", path: ["t", "fields", 0], label: "types" }],
+      hasNext: true,
+    },
+    {
+      incremental: [{ id: "0", data: { type: { kind: "SCALAR" } } }],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    },
+  ]);
+});
