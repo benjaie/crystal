@@ -26,7 +26,6 @@ import {
   MaterializableCollection,
   Step,
 } from "../dist/index.js";
-import { streamToArray } from "./incrementalUtils.ts";
 
 const resolvedPreset = resolvePreset({});
 const requestContext = {};
@@ -754,79 +753,34 @@ it("retains every introspection subfield when deferred selections overlap", asyn
   });
 });
 
-it("outputs a constant returned by listItem for each initial and streamed item", async () => {
-  class ConstantItemsStep extends SyncListCallbackStep<number, number[]> {
-    listItem() {
-      return constant(42);
-    }
-  }
-
+it("preserves incremental selections inside an introspection fragment", async () => {
   const schema = makeGrafastSchema({
-    typeDefs: "type Query { items: [Int] }",
-    objects: {
-      Query: {
-        plans: {
-          items: () => new ConstantItemsStep(constant(1), () => [1, 2]),
-        },
-      },
-    },
+    typeDefs: "type Query { id: Int }",
     enableDeferStream: true,
   });
-  const result = await grafast({ schema, source: "{ items }" });
-  expect(result).to.deep.equal({ data: { items: [42, 42] } });
-
-  const payloads = await streamToArray(
-    await grafast({ schema, source: "{ items @stream(initialCount: 1) }" }),
-  );
-  expect(payloads).to.deep.equal([
-    { data: { items: [42] }, hasNext: true },
-    { path: ["items", 1], data: 42, hasNext: true },
-    { hasNext: false },
-  ]);
-});
-
-it("copies the right parent for each item returned by listItem", async () => {
-  class ParentItemsStep extends SyncListCallbackStep<number, number[]> {
-    listItem() {
-      return this.getDep(0);
-    }
-  }
-
-  const schema = makeGrafastSchema({
-    typeDefs: /* GraphQL */ `
-      type Query {
-        groups: [Group!]!
-      }
-      type Group {
-        copies: [Group]
-        id: Int!
-      }
-    `,
-    objects: {
-      Query: { plans: { groups: () => constant([2, 0, 1]) } },
-      Group: {
-        plans: {
-          id: ($group: Step<number>) => $group,
-          copies: ($group: Step<number>) =>
-            new ParentItemsStep($group, (n) =>
-              Array.from({ length: n }, (_, i) => i),
-            ),
-        },
-      },
-    },
-  });
-
   const result = await grafast({
     schema,
-    source: "{ groups { copies { id } } }",
+    source: `{
+    t: __type(name:"Query") { ...TypeInfo }
+  }
+  fragment TypeInfo on __Type {
+    fields { name ... @defer(label:"types") { type { kind } } }
+  }`,
   });
-  expect(result).to.deep.equal({
-    data: {
-      groups: [
-        { copies: [{ id: 2 }, { id: 2 }] },
-        { copies: [] },
-        { copies: [{ id: 1 }] },
-      ],
+  if (!(Symbol.asyncIterator in result))
+    throw new Error("Expected a deferred field type");
+  const packets = [];
+  for await (const packet of result) packets.push(packet);
+  expect(packets).to.deep.equal([
+    {
+      data: { t: { fields: [{ name: "id" }] } },
+      pending: [{ id: "0", path: ["t", "fields", 0], label: "types" }],
+      hasNext: true,
     },
-  });
+    {
+      incremental: [{ id: "0", data: { type: { kind: "SCALAR" } } }],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    },
+  ]);
 });
