@@ -10,7 +10,7 @@ graph TD
     subgraph "Buckets for queries/polymorphic/zero-implementations"
     Bucket0("Bucket 0 (root)<br /><br />1: PgUnionAll[7]<br />2: Connection[8]<br />3: ConnectionItems[9]"):::bucket
     Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 8, 9<br /><br />ROOT Connectionᐸ7ᐳ[8]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br /><br />ROOT __Item{3}ᐸ9ᐳ[12]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br /><br />ROOT __Item{3}ᐸ9ᐳ[13]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket3
@@ -21,8 +21,8 @@ graph TD
     PgUnionAll7 --> Connection8
     ConnectionItems9[["ConnectionItems[9∈0] ➊"]]:::plan
     Connection8 --> ConnectionItems9
-    __Item12[/"__Item[12∈3]<br />ᐸ9ᐳ"\]:::itemplan
-    ConnectionItems9 ==> __Item12
+    __Item13[/"__Item[13∈3]<br />ᐸ9ᐳ"\]:::itemplan
+    ConnectionItems9 ==> __Item13
 
     %% define steps
     classDef bucket0 stroke:#696969
@@ -30,5 +30,5 @@ graph TD
     classDef bucket1 stroke:#00bfff
     class Bucket1 bucket1
     classDef bucket3 stroke:#ffa500
-    class Bucket3,__Item12 bucket3
+    class Bucket3,__Item13 bucket3
 

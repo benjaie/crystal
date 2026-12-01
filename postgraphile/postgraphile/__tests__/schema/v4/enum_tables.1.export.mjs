@@ -2240,7 +2240,7 @@ export const objects = {
           const selectArgs = makeArgs_referencing_table_mutation(args, ["input"]);
           const $result = resource_referencing_table_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {

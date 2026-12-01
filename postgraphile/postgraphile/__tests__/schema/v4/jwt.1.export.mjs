@@ -4286,7 +4286,7 @@ export const objects = {
           const selectArgs = makeArgs_authenticate(args, ["input"]);
           const $result = resource_authenticatePgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4298,7 +4298,7 @@ export const objects = {
           const selectArgs = makeArgs_type_function_connection(args, ["input"]);
           const $result = resource_authenticate_failPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4310,7 +4310,7 @@ export const objects = {
           const selectArgs = makeArgs_authenticate_many(args, ["input"]);
           const $result = resource_authenticate_manyPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4322,7 +4322,7 @@ export const objects = {
           const selectArgs = makeArgs_authenticate_payload(args, ["input"]);
           const $result = resource_authenticate_payloadPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4334,7 +4334,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_array_mutation(args, ["input"]);
           const $result = resource_compound_type_array_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4346,7 +4346,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_mutation(args, ["input"]);
           const $result = resource_compound_type_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4358,7 +4358,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_set_mutation(args, ["input"]);
           const $result = resource_compound_type_set_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4458,7 +4458,7 @@ export const objects = {
           const selectArgs = makeArgs_guid_fn(args, ["input"]);
           const $result = resource_guid_fnPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4470,7 +4470,7 @@ export const objects = {
           const selectArgs = makeArgs_list_bde_mutation(args, ["input"]);
           const $result = resource_list_bde_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4482,7 +4482,7 @@ export const objects = {
           const selectArgs = makeArgs_mult_1(args, ["input"]);
           const $result = resource_mult_1PgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4494,7 +4494,7 @@ export const objects = {
           const selectArgs = makeArgs_mult_2(args, ["input"]);
           const $result = resource_mult_2PgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4506,7 +4506,7 @@ export const objects = {
           const selectArgs = makeArgs_mult_3(args, ["input"]);
           const $result = resource_mult_3PgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4518,7 +4518,7 @@ export const objects = {
           const selectArgs = makeArgs_mult_4(args, ["input"]);
           const $result = resource_mult_4PgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4530,7 +4530,7 @@ export const objects = {
           const selectArgs = makeArgs_type_function_connection(args, ["input"]);
           const $result = resource_type_function_connection_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4542,7 +4542,7 @@ export const objects = {
           const selectArgs = makeArgs_type_function_connection(args, ["input"]);
           const $result = resource_type_function_list_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -4554,7 +4554,7 @@ export const objects = {
           const selectArgs = makeArgs_type_function_mutation(args, ["input"]);
           const $result = resource_type_function_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {

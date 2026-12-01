@@ -11,24 +11,6 @@ where (
 );
 
 select
-  __left_arm__."id"::text as "0",
-  __left_arm__."person_id"::text as "1",
-  __left_arm__."length_in_metres"::text as "2",
-  __left_arm__."mood" as "3"
-from "c"."left_arm" as __left_arm__
-where (
-  __left_arm__."id" = $1::"int4"
-);
-
-select
-  __left_arm__."id"::text as "0",
-  __left_arm__."person_id"::text as "1",
-  __left_arm__."length_in_metres"::text as "2",
-  __left_arm__."mood" as "3"
-from "c"."left_arm" as __left_arm__
-order by __left_arm__."id" asc;
-
-select
   __person__."id"::text as "0",
   __left_arm__."id"::text as "1",
   __left_arm__."person_id"::text as "2",
@@ -53,14 +35,6 @@ from "a"."post" as __post__
 where (
   __post__."id" = $1::"int4"
 );
-
-select
-  __post__."id"::text as "0",
-  __post__."headline" as "1",
-  __post__."body" as "2",
-  __post__."author_id"::text as "3"
-from "a"."post" as __post__
-order by __post__."id" asc;
 
 select
   __person__."id"::text as "0",
@@ -94,6 +68,56 @@ begin; /*fake*/
 select set_config(key, value, true) from unnest($1::text[], $2::text[]) as settings(key, value)
 
 select
+  __person__."id"::text as "0",
+  __person_secret__."person_id"::text as "1",
+  __person_secret__."sekrit" as "2"
+from "c"."person" as __person__
+left outer join "c"."person_secret" as __person_secret__
+on (
+/* WHERE becoming ON */ (
+  __person_secret__."person_id" = __person__."id"
+))
+where (
+  __person__."id" = $1::"int4"
+);
+
+select
+  __person__."id"::text as "0",
+  __person_secret__."person_id"::text as "1",
+  __person_secret__."sekrit" as "2"
+from "c"."person" as __person__
+left outer join "c"."person_secret" as __person_secret__
+on (
+/* WHERE becoming ON */ (
+  __person_secret__."person_id" = __person__."id"
+))
+where (
+  __person__."id" = $1::"int4"
+);
+
+commit; /*fake*/
+
+begin; /*fake*/
+
+select set_config(key, value, true) from unnest($1::text[], $2::text[]) as settings(key, value)
+
+select
+  __left_arm__."id"::text as "0",
+  __left_arm__."person_id"::text as "1",
+  __left_arm__."length_in_metres"::text as "2",
+  __left_arm__."mood" as "3"
+from "c"."left_arm" as __left_arm__
+where (
+  __left_arm__."id" = $1::"int4"
+);
+
+commit; /*fake*/
+
+begin; /*fake*/
+
+select set_config(key, value, true) from unnest($1::text[], $2::text[]) as settings(key, value)
+
+select
   __person_secret__."person_id"::text as "0",
   __person_secret__."sekrit" as "1"
 from "c"."person_secret" as __person_secret__
@@ -106,31 +130,25 @@ begin; /*fake*/
 select set_config(key, value, true) from unnest($1::text[], $2::text[]) as settings(key, value)
 
 select
-  __person__."id"::text as "0",
-  __person_secret__."person_id"::text as "1",
-  __person_secret__."sekrit" as "2"
-from "c"."person" as __person__
-left outer join "c"."person_secret" as __person_secret__
-on (
-/* WHERE becoming ON */ (
-  __person_secret__."person_id" = __person__."id"
-))
-where (
-  __person__."id" = $1::"int4"
-);
+  __left_arm__."id"::text as "0",
+  __left_arm__."person_id"::text as "1",
+  __left_arm__."length_in_metres"::text as "2",
+  __left_arm__."mood" as "3"
+from "c"."left_arm" as __left_arm__
+order by __left_arm__."id" asc;
+
+commit; /*fake*/
+
+begin; /*fake*/
+
+select set_config(key, value, true) from unnest($1::text[], $2::text[]) as settings(key, value)
 
 select
-  __person__."id"::text as "0",
-  __person_secret__."person_id"::text as "1",
-  __person_secret__."sekrit" as "2"
-from "c"."person" as __person__
-left outer join "c"."person_secret" as __person_secret__
-on (
-/* WHERE becoming ON */ (
-  __person_secret__."person_id" = __person__."id"
-))
-where (
-  __person__."id" = $1::"int4"
-);
+  __post__."id"::text as "0",
+  __post__."headline" as "1",
+  __post__."body" as "2",
+  __post__."author_id"::text as "3"
+from "a"."post" as __post__
+order by __post__."id" asc;
 
 commit; /*fake*/

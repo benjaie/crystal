@@ -8,35 +8,35 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/polymorphic/vulns.deep"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 11, 12, 14, 20, 62, 67, 112, 117, 392, 393, 394, 395, 13<br />2: PgUnionAll[10]<br />ᐳ: Access[385]"):::bucket
-    Bucket1("Bucket 1 (listItem)<br />Deps: 20, 13, 392, 394, 62, 67, 112, 117, 395<br /><br />ROOT __Item{1}ᐸ385ᐳ[16]"):::bucket
-    Bucket2("Bucket 2 (polymorphic)<br />__typename: Access[24]<br />Deps: 24, 13, 25, 392, 394, 62, 67, 112, 117, 395"):::bucket
-    Bucket3("Bucket 3 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 25, 392, 394, 62, 112, 117, 395, 67<br />ᐳFirstPartyVulnerability<br /><br />1: PgSelect[26]<br />2: PgSelectRows[31]<br />ᐳ: 30, 32, 41, 44<br />3: PgUnionAll[45]<br />ᐳ: Access[383]"):::bucket
-    Bucket4("Bucket 4 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 25, 392, 394, 67, 112, 117, 395, 62<br />ᐳThirdPartyVulnerability<br /><br />1: PgSelect[34]<br />2: PgSelectRows[39]<br />ᐳ: 38, 40, 42, 49<br />3: PgUnionAll[50]<br />ᐳ: Access[384]"):::bucket
-    Bucket5("Bucket 5 (listItem)<br />Deps: 62, 13, 392, 112, 117, 395, 67, 394<br /><br />ROOT __Item{5}ᐸ383ᐳ[56]"):::bucket
-    Bucket6("Bucket 6 (listItem)<br />Deps: 67, 13, 392, 112, 117, 395, 62, 394<br /><br />ROOT __Item{6}ᐸ384ᐳ[58]"):::bucket
-    Bucket7("Bucket 7 (combined)<br />Deps: 13, 392, 112, 117, 395, 62, 67, 394"):::bucket
-    Bucket8("Bucket 8 (polymorphic)<br />__typename: Access[71]<br />Deps: 71, 13, 72, 392, 112, 117, 395, 62, 67, 394"):::bucket
-    Bucket9("Bucket 9 (polymorphicPartition)<br />|AwsApplication<br />Deps: 13, 72, 392, 112, 395, 62, 67, 394, 117<br />(2) ...ᐳAwsApplication<br /><br />1: PgSelect[73]<br />2: PgSelectRows[78]<br />ᐳ: 77, 79, 88, 90<br />3: PgUnionAll[91]<br />ᐳ: Access[386]"):::bucket
-    Bucket10("Bucket 10 (polymorphicPartition)<br />|GcpApplication<br />Deps: 13, 72, 392, 117, 395, 62, 67, 394, 112<br />(2) ...ᐳGcpApplication<br /><br />1: PgSelect[81]<br />2: PgSelectRows[86]<br />ᐳ: 85, 87, 89, 95<br />3: PgUnionAll[96]<br />ᐳ: Access[387]"):::bucket
-    Bucket11("Bucket 11 (listItem)<br />Deps: 112, 13, 392, 395, 62, 67, 394, 117<br /><br />ROOT __Item{11}ᐸ386ᐳ[104]"):::bucket
-    Bucket12("Bucket 12 (listItem)<br />Deps: 117, 13, 392, 395, 62, 67, 394, 112<br /><br />ROOT __Item{12}ᐸ387ᐳ[106]"):::bucket
-    Bucket13("Bucket 13 (combined)<br />Deps: 13, 392, 395, 62, 67, 394, 112, 117"):::bucket
-    Bucket14("Bucket 14 (polymorphic)<br />__typename: Access[131]<br />Deps: 131, 13, 132, 392, 395, 62, 67, 394, 112, 117"):::bucket
-    Bucket15("Bucket 15 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 132, 392, 395, 62, 394, 112, 117<br />(4) ...ᐳFirstPartyVulnerability<br /><br />1: PgSelect[133]<br />2: PgSelectRows[138]<br />ᐳ: 137, 139, 148, 151<br />3: PgUnionAll[152]<br />ᐳ: Access[388]"):::bucket
-    Bucket16("Bucket 16 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 132, 392, 395, 67, 394, 112, 117<br />(4) ...ᐳThirdPartyVulnerability<br /><br />1: PgSelect[141]<br />2: PgSelectRows[146]<br />ᐳ: 145, 147, 149, 156<br />3: PgUnionAll[157]<br />ᐳ: Access[389]"):::bucket
-    Bucket17("Bucket 17 (listItem)<br />Deps: 62, 13, 392, 394, 112, 117<br /><br />ROOT __Item{17}ᐸ388ᐳ[169]"):::bucket
-    Bucket18("Bucket 18 (listItem)<br />Deps: 67, 13, 392, 394, 112, 117<br /><br />ROOT __Item{18}ᐸ389ᐳ[171]"):::bucket
-    Bucket19("Bucket 19 (combined)<br />Deps: 13, 392, 394, 112, 117"):::bucket
-    Bucket20("Bucket 20 (polymorphic)<br />__typename: Access[220]<br />Deps: 220, 13, 221, 392, 394, 112, 117"):::bucket
-    Bucket21("Bucket 21 (polymorphicPartition)<br />|AwsApplication<br />Deps: 13, 221, 392, 112<br />(8) ...ᐳAwsApplication<br /><br />1: PgSelect[222]<br />2: PgSelectRows[227]<br />ᐳ: 226, 228, 237, 239<br />3: PgUnionAll[240]<br />ᐳ: Access[390]"):::bucket
-    Bucket22("Bucket 22 (polymorphicPartition)<br />|GcpApplication<br />Deps: 13, 221, 394, 117<br />(8) ...ᐳGcpApplication<br /><br />1: PgSelect[230]<br />2: PgSelectRows[235]<br />ᐳ: 234, 236, 238, 244<br />3: PgUnionAll[245]<br />ᐳ: Access[391]"):::bucket
-    Bucket23("Bucket 23 (listItem)<br />Deps: 112, 13<br /><br />ROOT __Item{23}ᐸ390ᐳ[265]"):::bucket
-    Bucket24("Bucket 24 (listItem)<br />Deps: 117, 13<br /><br />ROOT __Item{24}ᐸ391ᐳ[267]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 11, 12, 14, 21, 65, 70, 119, 124, 423, 424, 425, 426, 13<br />2: PgUnionAll[10]<br />ᐳ: Access[416]"):::bucket
+    Bucket1("Bucket 1 (listItem)<br />Deps: 21, 13, 423, 425, 65, 70, 119, 124, 426<br /><br />ROOT __Item{1}ᐸ416ᐳ[17]"):::bucket
+    Bucket2("Bucket 2 (polymorphic)<br />__typename: Access[25]<br />Deps: 25, 13, 26, 423, 425, 65, 70, 119, 124, 426"):::bucket
+    Bucket3("Bucket 3 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 26, 423, 425, 65, 119, 124, 426, 70<br />ᐳFirstPartyVulnerability<br /><br />1: PgSelect[27]<br />2: PgSelectRows[32]<br />ᐳ: 31, 33, 42, 45<br />3: PgUnionAll[46]<br />ᐳ: Access[414]"):::bucket
+    Bucket4("Bucket 4 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 26, 423, 425, 70, 119, 124, 426, 65<br />ᐳThirdPartyVulnerability<br /><br />1: PgSelect[35]<br />2: PgSelectRows[40]<br />ᐳ: 39, 41, 43, 50<br />3: PgUnionAll[51]<br />ᐳ: Access[415]"):::bucket
+    Bucket5("Bucket 5 (listItem)<br />Deps: 65, 13, 423, 119, 124, 426, 70, 425<br /><br />ROOT __Item{5}ᐸ414ᐳ[59]"):::bucket
+    Bucket6("Bucket 6 (listItem)<br />Deps: 70, 13, 423, 119, 124, 426, 65, 425<br /><br />ROOT __Item{6}ᐸ415ᐳ[61]"):::bucket
+    Bucket7("Bucket 7 (combined)<br />Deps: 13, 423, 119, 124, 426, 65, 70, 425"):::bucket
+    Bucket8("Bucket 8 (polymorphic)<br />__typename: Access[74]<br />Deps: 74, 13, 75, 423, 119, 124, 426, 65, 70, 425"):::bucket
+    Bucket9("Bucket 9 (polymorphicPartition)<br />|AwsApplication<br />Deps: 13, 75, 423, 119, 426, 65, 70, 425, 124<br />(2) ...ᐳAwsApplication<br /><br />1: PgSelect[76]<br />2: PgSelectRows[81]<br />ᐳ: 80, 82, 91, 93<br />3: PgUnionAll[94]<br />ᐳ: Access[417]"):::bucket
+    Bucket10("Bucket 10 (polymorphicPartition)<br />|GcpApplication<br />Deps: 13, 75, 423, 124, 426, 65, 70, 425, 119<br />(2) ...ᐳGcpApplication<br /><br />1: PgSelect[84]<br />2: PgSelectRows[89]<br />ᐳ: 88, 90, 92, 98<br />3: PgUnionAll[99]<br />ᐳ: Access[418]"):::bucket
+    Bucket11("Bucket 11 (listItem)<br />Deps: 119, 13, 423, 426, 65, 70, 425, 124<br /><br />ROOT __Item{11}ᐸ417ᐳ[111]"):::bucket
+    Bucket12("Bucket 12 (listItem)<br />Deps: 124, 13, 423, 426, 65, 70, 425, 119<br /><br />ROOT __Item{12}ᐸ418ᐳ[113]"):::bucket
+    Bucket13("Bucket 13 (combined)<br />Deps: 13, 423, 426, 65, 70, 425, 119, 124"):::bucket
+    Bucket14("Bucket 14 (polymorphic)<br />__typename: Access[138]<br />Deps: 138, 13, 139, 423, 426, 65, 70, 425, 119, 124"):::bucket
+    Bucket15("Bucket 15 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 139, 423, 426, 65, 425, 119, 124<br />(4) ...ᐳFirstPartyVulnerability<br /><br />1: PgSelect[140]<br />2: PgSelectRows[145]<br />ᐳ: 144, 146, 155, 158<br />3: PgUnionAll[159]<br />ᐳ: Access[419]"):::bucket
+    Bucket16("Bucket 16 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 139, 423, 426, 70, 425, 119, 124<br />(4) ...ᐳThirdPartyVulnerability<br /><br />1: PgSelect[148]<br />2: PgSelectRows[153]<br />ᐳ: 152, 154, 156, 163<br />3: PgUnionAll[164]<br />ᐳ: Access[420]"):::bucket
+    Bucket17("Bucket 17 (listItem)<br />Deps: 65, 13, 423, 425, 119, 124<br /><br />ROOT __Item{17}ᐸ419ᐳ[184]"):::bucket
+    Bucket18("Bucket 18 (listItem)<br />Deps: 70, 13, 423, 425, 119, 124<br /><br />ROOT __Item{18}ᐸ420ᐳ[186]"):::bucket
+    Bucket19("Bucket 19 (combined)<br />Deps: 13, 423, 425, 119, 124"):::bucket
+    Bucket20("Bucket 20 (polymorphic)<br />__typename: Access[235]<br />Deps: 235, 13, 236, 423, 425, 119, 124"):::bucket
+    Bucket21("Bucket 21 (polymorphicPartition)<br />|AwsApplication<br />Deps: 13, 236, 423, 119<br />(8) ...ᐳAwsApplication<br /><br />1: PgSelect[237]<br />2: PgSelectRows[242]<br />ᐳ: 241, 243, 252, 254<br />3: PgUnionAll[255]<br />ᐳ: Access[421]"):::bucket
+    Bucket22("Bucket 22 (polymorphicPartition)<br />|GcpApplication<br />Deps: 13, 236, 425, 124<br />(8) ...ᐳGcpApplication<br /><br />1: PgSelect[245]<br />2: PgSelectRows[250]<br />ᐳ: 249, 251, 253, 259<br />3: PgUnionAll[260]<br />ᐳ: Access[422]"):::bucket
+    Bucket23("Bucket 23 (listItem)<br />Deps: 119, 13<br /><br />ROOT __Item{23}ᐸ421ᐳ[296]"):::bucket
+    Bucket24("Bucket 24 (listItem)<br />Deps: 124, 13<br /><br />ROOT __Item{24}ᐸ422ᐳ[298]"):::bucket
     Bucket25("Bucket 25 (combined)<br />Deps: 13"):::bucket
-    Bucket26("Bucket 26 (polymorphic)<br />__typename: Access[364]<br />Deps: 364, 13, 365"):::bucket
-    Bucket27("Bucket 27 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 365<br />(16) ...ᐳFirstPartyVulnerability<br /><br />1: PgSelect[366]<br />2: PgSelectRows[371]<br />ᐳ: 370, 372, 381"):::bucket
-    Bucket28("Bucket 28 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 365<br />(16) ...ᐳThirdPartyVulnerability<br /><br />1: PgSelect[374]<br />2: PgSelectRows[379]<br />ᐳ: 378, 380, 382"):::bucket
+    Bucket26("Bucket 26 (polymorphic)<br />__typename: Access[395]<br />Deps: 395, 13, 396"):::bucket
+    Bucket27("Bucket 27 (polymorphicPartition)<br />|FirstPartyVulnerability<br />Deps: 13, 396<br />(16) ...ᐳFirstPartyVulnerability<br /><br />1: PgSelect[397]<br />2: PgSelectRows[402]<br />ᐳ: 401, 403, 412"):::bucket
+    Bucket28("Bucket 28 (polymorphicPartition)<br />|ThirdPartyVulnerability<br />Deps: 13, 396<br />(16) ...ᐳThirdPartyVulnerability<br /><br />1: PgSelect[405]<br />2: PgSelectRows[410]<br />ᐳ: 409, 411, 413"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket2
@@ -67,7 +67,7 @@ graph TD
     Bucket26 --> Bucket27 & Bucket28
 
     %% plan dependencies
-    PgUnionAll10[["PgUnionAll[10∈0] ➊<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]<br />- Constantᐸ1ᐳ[393]<br />- Constantᐸ[Function: applyInputConstant]ᐳ[14]"]]:::plan
+    PgUnionAll10[["PgUnionAll[10∈0] ➊<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]<br />- Constantᐸ1ᐳ[424]<br />- Constantᐸ[Function: applyInputConstant]ᐳ[14]"]]:::plan
     Object13{{"Object[13∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ<br />Dependents: 19"}}:::plan
     Access11{{"Access[11∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access12{{"Access[12∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
@@ -75,336 +75,336 @@ graph TD
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ"]:::plan
     __Value2 --> Access11
     __Value2 --> Access12
-    Access385{{"Access[385∈0] ➊<br />ᐸ10.itemsᐳ"}}:::plan
-    PgUnionAll10 --> Access385
-    List21{{"List[21∈1]<br />ᐸ18,19,20ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[20]"}}:::plan
-    Access18{{"Access[18∈1]<br />ᐸ16.0ᐳ"}}:::plan
-    Access19{{"Access[19∈1]<br />ᐸ16.1ᐳ"}}:::plan
-    Access18 & Access19 --> List21
-    __Item16[/"__Item[16∈1]<br />ᐸ385ᐳ"\]:::itemplan
-    Access385 ==> __Item16
-    __Item16 --> Access18
-    __Item16 --> Access19
-    Lambda22{{"Lambda[22∈1]<br />ᐸtoSpecifierᐳ"}}:::plan
-    List21 --> Lambda22
-    Access24{{"Access[24∈1]<br />ᐸ22.__typenameᐳ"}}:::plan
-    Lambda22 -->|rejectNull| Access24
-    Access25{{"Access[25∈1]<br />ᐸ22.idᐳ"}}:::plan
-    Lambda22 -->|rejectNull| Access25
-    PgUnionAll45[["PgUnionAll[45∈3]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]<br />- Constantᐸ3ᐳ[394]"]]:::plan
-    PgClassExpression44{{"PgClassExpression[44∈3]^<br />ᐸ__first_pa...ies__.”id”ᐳ"}}:::plan
-    PgClassExpression44 --> PgUnionAll45
-    PgSelect26[["PgSelect[26∈3]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access25 --> PgSelect26
-    First30{{"First[30∈3]^"}}:::plan
-    PgSelectRows31[["PgSelectRows[31∈3]^"]]:::plan
-    PgSelectRows31 --> First30
-    PgSelect26 --> PgSelectRows31
-    PgSelectSingle32{{"PgSelectSingle[32∈3]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
-    First30 --> PgSelectSingle32
-    PgClassExpression41{{"PgClassExpression[41∈3]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle32 --> PgClassExpression41
-    PgSelectSingle32 --> PgClassExpression44
-    Access383{{"Access[383∈3]^<br />ᐸ45.itemsᐳ"}}:::plan
-    PgUnionAll45 --> Access383
-    PgUnionAll50[["PgUnionAll[50∈4]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]<br />- Constantᐸ3ᐳ[394]"]]:::plan
-    PgClassExpression49{{"PgClassExpression[49∈4]^<br />ᐸ__third_pa...ies__.”id”ᐳ"}}:::plan
-    PgClassExpression49 --> PgUnionAll50
-    PgSelect34[["PgSelect[34∈4]<br />ᐸthird_party_vulnerabilitiesᐳ<br />ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access25 --> PgSelect34
-    First38{{"First[38∈4]^"}}:::plan
-    PgSelectRows39[["PgSelectRows[39∈4]^"]]:::plan
-    PgSelectRows39 --> First38
-    PgSelect34 --> PgSelectRows39
-    PgSelectSingle40{{"PgSelectSingle[40∈4]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
-    First38 --> PgSelectSingle40
-    PgClassExpression42{{"PgClassExpression[42∈4]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle40 --> PgClassExpression42
-    PgSelectSingle40 --> PgClassExpression49
-    Access384{{"Access[384∈4]^<br />ᐸ50.itemsᐳ"}}:::plan
-    PgUnionAll50 --> Access384
-    List63{{"List[63∈5]^<br />ᐸ60,61,62ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[62]"}}:::plan
-    Access60{{"Access[60∈5]^<br />ᐸ56.0ᐳ"}}:::plan
-    Access61{{"Access[61∈5]^<br />ᐸ56.1ᐳ"}}:::plan
-    Access60 & Access61 --> List63
-    __Item56[/"__Item[56∈5]<br />ᐸ383ᐳ<br />ᐳFirstPartyVulnerability"\]:::itemplan
-    Access383 ==> __Item56
-    __Item56 --> Access60
-    __Item56 --> Access61
-    Lambda64{{"Lambda[64∈5]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List63 --> Lambda64
-    List68{{"List[68∈6]^<br />ᐸ65,66,67ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[67]"}}:::plan
-    Access65{{"Access[65∈6]^<br />ᐸ58.0ᐳ"}}:::plan
-    Access66{{"Access[66∈6]^<br />ᐸ58.1ᐳ"}}:::plan
-    Access65 & Access66 --> List68
-    __Item58[/"__Item[58∈6]<br />ᐸ384ᐳ<br />ᐳThirdPartyVulnerability"\]:::itemplan
-    Access384 ==> __Item58
-    __Item58 --> Access65
-    __Item58 --> Access66
-    Lambda69{{"Lambda[69∈6]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List68 --> Lambda69
-    Access71{{"Access[71∈7]^<br />ᐸ70.__typenameᐳ"}}:::plan
-    __Value70:::plan@{shape: docs, label: "__Combined[70∈7]<br />ᐳFirstPartyVulnerability<br />ᐳThirdPartyVulnerability"}
-    __Value70 --> Access71
-    Access72{{"Access[72∈7]^<br />ᐸ70.idᐳ"}}:::plan
-    __Value70 --> Access72
-    PgUnionAll91[["PgUnionAll[91∈9]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]"]]:::plan
-    PgClassExpression90{{"PgClassExpression[90∈9]^<br />ᐸ__aws_appl...ons__.”id”ᐳ"}}:::plan
-    PgClassExpression90 --> PgUnionAll91
-    PgSelect73[["PgSelect[73∈9]<br />ᐸaws_applicationsᐳ<br />(2) ...ᐳAwsApplication<br />More deps:<br />- Object[13]"]]:::plan
-    Access72 --> PgSelect73
-    First77{{"First[77∈9]^"}}:::plan
-    PgSelectRows78[["PgSelectRows[78∈9]^"]]:::plan
-    PgSelectRows78 --> First77
-    PgSelect73 --> PgSelectRows78
-    PgSelectSingle79{{"PgSelectSingle[79∈9]^<br />ᐸaws_applicationsᐳ"}}:::plan
-    First77 --> PgSelectSingle79
-    PgClassExpression88{{"PgClassExpression[88∈9]^<br />ᐸ__aws_appl...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle79 --> PgClassExpression88
-    PgSelectSingle79 --> PgClassExpression90
-    Access386{{"Access[386∈9]^<br />ᐸ91.itemsᐳ"}}:::plan
-    PgUnionAll91 --> Access386
-    PgUnionAll96[["PgUnionAll[96∈10]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]"]]:::plan
-    PgClassExpression95{{"PgClassExpression[95∈10]^<br />ᐸ__gcp_appl...ons__.”id”ᐳ"}}:::plan
-    PgClassExpression95 --> PgUnionAll96
-    PgSelect81[["PgSelect[81∈10]<br />ᐸgcp_applicationsᐳ<br />(2) ...ᐳGcpApplication<br />More deps:<br />- Object[13]"]]:::plan
-    Access72 --> PgSelect81
-    First85{{"First[85∈10]^"}}:::plan
-    PgSelectRows86[["PgSelectRows[86∈10]^"]]:::plan
-    PgSelectRows86 --> First85
-    PgSelect81 --> PgSelectRows86
-    PgSelectSingle87{{"PgSelectSingle[87∈10]^<br />ᐸgcp_applicationsᐳ"}}:::plan
-    First85 --> PgSelectSingle87
-    PgClassExpression89{{"PgClassExpression[89∈10]^<br />ᐸ__gcp_appl...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle87 --> PgClassExpression89
-    PgSelectSingle87 --> PgClassExpression95
-    Access387{{"Access[387∈10]^<br />ᐸ96.itemsᐳ"}}:::plan
-    PgUnionAll96 --> Access387
-    List113{{"List[113∈11]^<br />ᐸ110,111,112ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[112]"}}:::plan
-    Access110{{"Access[110∈11]^<br />ᐸ104.0ᐳ"}}:::plan
-    Access111{{"Access[111∈11]^<br />ᐸ104.1ᐳ"}}:::plan
-    Access110 & Access111 --> List113
-    __Item104[/"__Item[104∈11]<br />ᐸ386ᐳ<br />(2) ...ᐳAwsApplication"\]:::itemplan
-    Access386 ==> __Item104
-    __Item104 --> Access110
-    __Item104 --> Access111
-    Lambda114{{"Lambda[114∈11]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List113 --> Lambda114
-    List118{{"List[118∈12]^<br />ᐸ115,116,117ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[117]"}}:::plan
-    Access115{{"Access[115∈12]^<br />ᐸ106.0ᐳ"}}:::plan
-    Access116{{"Access[116∈12]^<br />ᐸ106.1ᐳ"}}:::plan
-    Access115 & Access116 --> List118
-    __Item106[/"__Item[106∈12]<br />ᐸ387ᐳ<br />(2) ...ᐳGcpApplication"\]:::itemplan
-    Access387 ==> __Item106
-    __Item106 --> Access115
-    __Item106 --> Access116
-    Lambda119{{"Lambda[119∈12]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List118 --> Lambda119
-    Access131{{"Access[131∈13]^<br />ᐸ130.__typenameᐳ"}}:::plan
-    __Value130:::plan@{shape: docs, label: "__Combined[130∈13]<br />(2) ...ᐳAwsApplication<br />(2) ...ᐳGcpApplication"}
-    __Value130 --> Access131
-    Access132{{"Access[132∈13]^<br />ᐸ130.idᐳ"}}:::plan
-    __Value130 --> Access132
-    PgUnionAll152[["PgUnionAll[152∈15]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]<br />- Constantᐸ4ᐳ[395]"]]:::plan
-    PgClassExpression151{{"PgClassExpression[151∈15]^<br />ᐸ__first_pa...ies__.”id”ᐳ"}}:::plan
-    PgClassExpression151 --> PgUnionAll152
-    PgSelect133[["PgSelect[133∈15]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />(4) ...ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access132 --> PgSelect133
-    First137{{"First[137∈15]^"}}:::plan
-    PgSelectRows138[["PgSelectRows[138∈15]^"]]:::plan
-    PgSelectRows138 --> First137
-    PgSelect133 --> PgSelectRows138
-    PgSelectSingle139{{"PgSelectSingle[139∈15]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
-    First137 --> PgSelectSingle139
-    PgClassExpression148{{"PgClassExpression[148∈15]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle139 --> PgClassExpression148
-    PgSelectSingle139 --> PgClassExpression151
-    Access388{{"Access[388∈15]^<br />ᐸ152.itemsᐳ"}}:::plan
-    PgUnionAll152 --> Access388
-    PgUnionAll157[["PgUnionAll[157∈16]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]<br />- Constantᐸ4ᐳ[395]"]]:::plan
-    PgClassExpression156{{"PgClassExpression[156∈16]^<br />ᐸ__third_pa...ies__.”id”ᐳ"}}:::plan
-    PgClassExpression156 --> PgUnionAll157
-    PgSelect141[["PgSelect[141∈16]<br />ᐸthird_party_vulnerabilitiesᐳ<br />(4) ...ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access132 --> PgSelect141
-    First145{{"First[145∈16]^"}}:::plan
-    PgSelectRows146[["PgSelectRows[146∈16]^"]]:::plan
-    PgSelectRows146 --> First145
-    PgSelect141 --> PgSelectRows146
-    PgSelectSingle147{{"PgSelectSingle[147∈16]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
-    First145 --> PgSelectSingle147
-    PgClassExpression149{{"PgClassExpression[149∈16]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle147 --> PgClassExpression149
-    PgSelectSingle147 --> PgClassExpression156
-    Access389{{"Access[389∈16]^<br />ᐸ157.itemsᐳ"}}:::plan
-    PgUnionAll157 --> Access389
-    List182{{"List[182∈17]^<br />ᐸ179,180,62ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[62]"}}:::plan
-    Access179{{"Access[179∈17]^<br />ᐸ169.0ᐳ"}}:::plan
-    Access180{{"Access[180∈17]^<br />ᐸ169.1ᐳ"}}:::plan
-    Access179 & Access180 --> List182
-    __Item169[/"__Item[169∈17]<br />ᐸ388ᐳ<br />(4) ...ᐳFirstPartyVulnerability"\]:::itemplan
-    Access388 ==> __Item169
-    __Item169 --> Access179
-    __Item169 --> Access180
-    Lambda183{{"Lambda[183∈17]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List182 --> Lambda183
-    List187{{"List[187∈18]^<br />ᐸ184,185,67ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[67]"}}:::plan
-    Access184{{"Access[184∈18]^<br />ᐸ171.0ᐳ"}}:::plan
-    Access185{{"Access[185∈18]^<br />ᐸ171.1ᐳ"}}:::plan
-    Access184 & Access185 --> List187
-    __Item171[/"__Item[171∈18]<br />ᐸ389ᐳ<br />(4) ...ᐳThirdPartyVulnerability"\]:::itemplan
-    Access389 ==> __Item171
-    __Item171 --> Access184
-    __Item171 --> Access185
-    Lambda188{{"Lambda[188∈18]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List187 --> Lambda188
-    Access220{{"Access[220∈19]^<br />ᐸ219.__typenameᐳ"}}:::plan
-    __Value219:::plan@{shape: docs, label: "__Combined[219∈19]<br />(4) ...ᐳFirstPartyVulnerability<br />(4) ...ᐳThirdPartyVulnerability"}
-    __Value219 --> Access220
-    Access221{{"Access[221∈19]^<br />ᐸ219.idᐳ"}}:::plan
-    __Value219 --> Access221
-    PgUnionAll240[["PgUnionAll[240∈21]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[392]"]]:::plan
-    PgClassExpression239{{"PgClassExpression[239∈21]^<br />ᐸ__aws_appl...ons__.”id”ᐳ"}}:::plan
-    PgClassExpression239 --> PgUnionAll240
-    PgSelect222[["PgSelect[222∈21]<br />ᐸaws_applicationsᐳ<br />(8) ...ᐳAwsApplication<br />More deps:<br />- Object[13]"]]:::plan
-    Access221 --> PgSelect222
-    First226{{"First[226∈21]^"}}:::plan
-    PgSelectRows227[["PgSelectRows[227∈21]^"]]:::plan
-    PgSelectRows227 --> First226
-    PgSelect222 --> PgSelectRows227
-    PgSelectSingle228{{"PgSelectSingle[228∈21]^<br />ᐸaws_applicationsᐳ"}}:::plan
-    First226 --> PgSelectSingle228
-    PgClassExpression237{{"PgClassExpression[237∈21]^<br />ᐸ__aws_appl...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle228 --> PgClassExpression237
-    PgSelectSingle228 --> PgClassExpression239
-    Access390{{"Access[390∈21]^<br />ᐸ240.itemsᐳ"}}:::plan
-    PgUnionAll240 --> Access390
-    PgUnionAll245[["PgUnionAll[245∈22]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ3ᐳ[394]"]]:::plan
-    PgClassExpression244{{"PgClassExpression[244∈22]^<br />ᐸ__gcp_appl...ons__.”id”ᐳ"}}:::plan
-    PgClassExpression244 --> PgUnionAll245
-    PgSelect230[["PgSelect[230∈22]<br />ᐸgcp_applicationsᐳ<br />(8) ...ᐳGcpApplication<br />More deps:<br />- Object[13]"]]:::plan
-    Access221 --> PgSelect230
-    First234{{"First[234∈22]^"}}:::plan
-    PgSelectRows235[["PgSelectRows[235∈22]^"]]:::plan
-    PgSelectRows235 --> First234
-    PgSelect230 --> PgSelectRows235
-    PgSelectSingle236{{"PgSelectSingle[236∈22]^<br />ᐸgcp_applicationsᐳ"}}:::plan
-    First234 --> PgSelectSingle236
-    PgClassExpression238{{"PgClassExpression[238∈22]^<br />ᐸ__gcp_appl...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle236 --> PgClassExpression238
-    PgSelectSingle236 --> PgClassExpression244
-    Access391{{"Access[391∈22]^<br />ᐸ245.itemsᐳ"}}:::plan
-    PgUnionAll245 --> Access391
-    List286{{"List[286∈23]^<br />ᐸ283,284,112ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[112]"}}:::plan
-    Access283{{"Access[283∈23]^<br />ᐸ265.0ᐳ"}}:::plan
-    Access284{{"Access[284∈23]^<br />ᐸ265.1ᐳ"}}:::plan
-    Access283 & Access284 --> List286
-    __Item265[/"__Item[265∈23]<br />ᐸ390ᐳ<br />(8) ...ᐳAwsApplication"\]:::itemplan
-    Access390 ==> __Item265
-    __Item265 --> Access283
-    __Item265 --> Access284
-    Lambda287{{"Lambda[287∈23]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List286 --> Lambda287
-    List291{{"List[291∈24]^<br />ᐸ288,289,117ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[117]"}}:::plan
-    Access288{{"Access[288∈24]^<br />ᐸ267.0ᐳ"}}:::plan
-    Access289{{"Access[289∈24]^<br />ᐸ267.1ᐳ"}}:::plan
-    Access288 & Access289 --> List291
-    __Item267[/"__Item[267∈24]<br />ᐸ391ᐳ<br />(8) ...ᐳGcpApplication"\]:::itemplan
-    Access391 ==> __Item267
-    __Item267 --> Access288
-    __Item267 --> Access289
-    Lambda292{{"Lambda[292∈24]^<br />ᐸtoSpecifierᐳ"}}:::plan
-    List291 --> Lambda292
-    Access364{{"Access[364∈25]^<br />ᐸ363.__typenameᐳ"}}:::plan
-    __Value363:::plan@{shape: docs, label: "__Combined[363∈25]<br />(8) ...ᐳAwsApplication<br />(8) ...ᐳGcpApplication"}
-    __Value363 --> Access364
-    Access365{{"Access[365∈25]^<br />ᐸ363.idᐳ"}}:::plan
-    __Value363 --> Access365
-    PgSelect366[["PgSelect[366∈27]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />(16) ...ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access365 --> PgSelect366
-    First370{{"First[370∈27]^"}}:::plan
-    PgSelectRows371[["PgSelectRows[371∈27]^"]]:::plan
-    PgSelectRows371 --> First370
-    PgSelect366 --> PgSelectRows371
-    PgSelectSingle372{{"PgSelectSingle[372∈27]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
-    First370 --> PgSelectSingle372
-    PgClassExpression381{{"PgClassExpression[381∈27]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle372 --> PgClassExpression381
-    PgSelect374[["PgSelect[374∈28]<br />ᐸthird_party_vulnerabilitiesᐳ<br />(16) ...ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
-    Access365 --> PgSelect374
-    First378{{"First[378∈28]^"}}:::plan
-    PgSelectRows379[["PgSelectRows[379∈28]^"]]:::plan
-    PgSelectRows379 --> First378
-    PgSelect374 --> PgSelectRows379
-    PgSelectSingle380{{"PgSelectSingle[380∈28]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
-    First378 --> PgSelectSingle380
-    PgClassExpression382{{"PgClassExpression[382∈28]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
-    PgSelectSingle380 --> PgClassExpression382
+    Access416{{"Access[416∈0] ➊<br />ᐸ10.itemsᐳ"}}:::plan
+    PgUnionAll10 --> Access416
+    List22{{"List[22∈1]<br />ᐸ19,20,21ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[21]"}}:::plan
+    Access19{{"Access[19∈1]<br />ᐸ17.0ᐳ"}}:::plan
+    Access20{{"Access[20∈1]<br />ᐸ17.1ᐳ"}}:::plan
+    Access19 & Access20 --> List22
+    __Item17[/"__Item[17∈1]<br />ᐸ416ᐳ"\]:::itemplan
+    Access416 ==> __Item17
+    __Item17 --> Access19
+    __Item17 --> Access20
+    Lambda23{{"Lambda[23∈1]<br />ᐸtoSpecifierᐳ"}}:::plan
+    List22 --> Lambda23
+    Access25{{"Access[25∈1]<br />ᐸ23.__typenameᐳ"}}:::plan
+    Lambda23 -->|rejectNull| Access25
+    Access26{{"Access[26∈1]<br />ᐸ23.idᐳ"}}:::plan
+    Lambda23 -->|rejectNull| Access26
+    PgUnionAll46[["PgUnionAll[46∈3]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]<br />- Constantᐸ3ᐳ[425]"]]:::plan
+    PgClassExpression45{{"PgClassExpression[45∈3]^<br />ᐸ__first_pa...ies__.”id”ᐳ"}}:::plan
+    PgClassExpression45 --> PgUnionAll46
+    PgSelect27[["PgSelect[27∈3]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access26 --> PgSelect27
+    First31{{"First[31∈3]^"}}:::plan
+    PgSelectRows32[["PgSelectRows[32∈3]^"]]:::plan
+    PgSelectRows32 --> First31
+    PgSelect27 --> PgSelectRows32
+    PgSelectSingle33{{"PgSelectSingle[33∈3]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
+    First31 --> PgSelectSingle33
+    PgClassExpression42{{"PgClassExpression[42∈3]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle33 --> PgClassExpression42
+    PgSelectSingle33 --> PgClassExpression45
+    Access414{{"Access[414∈3]^<br />ᐸ46.itemsᐳ"}}:::plan
+    PgUnionAll46 --> Access414
+    PgUnionAll51[["PgUnionAll[51∈4]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]<br />- Constantᐸ3ᐳ[425]"]]:::plan
+    PgClassExpression50{{"PgClassExpression[50∈4]^<br />ᐸ__third_pa...ies__.”id”ᐳ"}}:::plan
+    PgClassExpression50 --> PgUnionAll51
+    PgSelect35[["PgSelect[35∈4]<br />ᐸthird_party_vulnerabilitiesᐳ<br />ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access26 --> PgSelect35
+    First39{{"First[39∈4]^"}}:::plan
+    PgSelectRows40[["PgSelectRows[40∈4]^"]]:::plan
+    PgSelectRows40 --> First39
+    PgSelect35 --> PgSelectRows40
+    PgSelectSingle41{{"PgSelectSingle[41∈4]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
+    First39 --> PgSelectSingle41
+    PgClassExpression43{{"PgClassExpression[43∈4]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle41 --> PgClassExpression43
+    PgSelectSingle41 --> PgClassExpression50
+    Access415{{"Access[415∈4]^<br />ᐸ51.itemsᐳ"}}:::plan
+    PgUnionAll51 --> Access415
+    List66{{"List[66∈5]^<br />ᐸ63,64,65ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[65]"}}:::plan
+    Access63{{"Access[63∈5]^<br />ᐸ59.0ᐳ"}}:::plan
+    Access64{{"Access[64∈5]^<br />ᐸ59.1ᐳ"}}:::plan
+    Access63 & Access64 --> List66
+    __Item59[/"__Item[59∈5]<br />ᐸ414ᐳ<br />ᐳFirstPartyVulnerability"\]:::itemplan
+    Access414 ==> __Item59
+    __Item59 --> Access63
+    __Item59 --> Access64
+    Lambda67{{"Lambda[67∈5]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List66 --> Lambda67
+    List71{{"List[71∈6]^<br />ᐸ68,69,70ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[70]"}}:::plan
+    Access68{{"Access[68∈6]^<br />ᐸ61.0ᐳ"}}:::plan
+    Access69{{"Access[69∈6]^<br />ᐸ61.1ᐳ"}}:::plan
+    Access68 & Access69 --> List71
+    __Item61[/"__Item[61∈6]<br />ᐸ415ᐳ<br />ᐳThirdPartyVulnerability"\]:::itemplan
+    Access415 ==> __Item61
+    __Item61 --> Access68
+    __Item61 --> Access69
+    Lambda72{{"Lambda[72∈6]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List71 --> Lambda72
+    Access74{{"Access[74∈7]^<br />ᐸ73.__typenameᐳ"}}:::plan
+    __Value73:::plan@{shape: docs, label: "__Combined[73∈7]<br />ᐳFirstPartyVulnerability<br />ᐳThirdPartyVulnerability"}
+    __Value73 --> Access74
+    Access75{{"Access[75∈7]^<br />ᐸ73.idᐳ"}}:::plan
+    __Value73 --> Access75
+    PgUnionAll94[["PgUnionAll[94∈9]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]"]]:::plan
+    PgClassExpression93{{"PgClassExpression[93∈9]^<br />ᐸ__aws_appl...ons__.”id”ᐳ"}}:::plan
+    PgClassExpression93 --> PgUnionAll94
+    PgSelect76[["PgSelect[76∈9]<br />ᐸaws_applicationsᐳ<br />(2) ...ᐳAwsApplication<br />More deps:<br />- Object[13]"]]:::plan
+    Access75 --> PgSelect76
+    First80{{"First[80∈9]^"}}:::plan
+    PgSelectRows81[["PgSelectRows[81∈9]^"]]:::plan
+    PgSelectRows81 --> First80
+    PgSelect76 --> PgSelectRows81
+    PgSelectSingle82{{"PgSelectSingle[82∈9]^<br />ᐸaws_applicationsᐳ"}}:::plan
+    First80 --> PgSelectSingle82
+    PgClassExpression91{{"PgClassExpression[91∈9]^<br />ᐸ__aws_appl...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle82 --> PgClassExpression91
+    PgSelectSingle82 --> PgClassExpression93
+    Access417{{"Access[417∈9]^<br />ᐸ94.itemsᐳ"}}:::plan
+    PgUnionAll94 --> Access417
+    PgUnionAll99[["PgUnionAll[99∈10]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]"]]:::plan
+    PgClassExpression98{{"PgClassExpression[98∈10]^<br />ᐸ__gcp_appl...ons__.”id”ᐳ"}}:::plan
+    PgClassExpression98 --> PgUnionAll99
+    PgSelect84[["PgSelect[84∈10]<br />ᐸgcp_applicationsᐳ<br />(2) ...ᐳGcpApplication<br />More deps:<br />- Object[13]"]]:::plan
+    Access75 --> PgSelect84
+    First88{{"First[88∈10]^"}}:::plan
+    PgSelectRows89[["PgSelectRows[89∈10]^"]]:::plan
+    PgSelectRows89 --> First88
+    PgSelect84 --> PgSelectRows89
+    PgSelectSingle90{{"PgSelectSingle[90∈10]^<br />ᐸgcp_applicationsᐳ"}}:::plan
+    First88 --> PgSelectSingle90
+    PgClassExpression92{{"PgClassExpression[92∈10]^<br />ᐸ__gcp_appl...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle90 --> PgClassExpression92
+    PgSelectSingle90 --> PgClassExpression98
+    Access418{{"Access[418∈10]^<br />ᐸ99.itemsᐳ"}}:::plan
+    PgUnionAll99 --> Access418
+    List120{{"List[120∈11]^<br />ᐸ117,118,119ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[119]"}}:::plan
+    Access117{{"Access[117∈11]^<br />ᐸ111.0ᐳ"}}:::plan
+    Access118{{"Access[118∈11]^<br />ᐸ111.1ᐳ"}}:::plan
+    Access117 & Access118 --> List120
+    __Item111[/"__Item[111∈11]<br />ᐸ417ᐳ<br />(2) ...ᐳAwsApplication"\]:::itemplan
+    Access417 ==> __Item111
+    __Item111 --> Access117
+    __Item111 --> Access118
+    Lambda121{{"Lambda[121∈11]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List120 --> Lambda121
+    List125{{"List[125∈12]^<br />ᐸ122,123,124ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[124]"}}:::plan
+    Access122{{"Access[122∈12]^<br />ᐸ113.0ᐳ"}}:::plan
+    Access123{{"Access[123∈12]^<br />ᐸ113.1ᐳ"}}:::plan
+    Access122 & Access123 --> List125
+    __Item113[/"__Item[113∈12]<br />ᐸ418ᐳ<br />(2) ...ᐳGcpApplication"\]:::itemplan
+    Access418 ==> __Item113
+    __Item113 --> Access122
+    __Item113 --> Access123
+    Lambda126{{"Lambda[126∈12]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List125 --> Lambda126
+    Access138{{"Access[138∈13]^<br />ᐸ137.__typenameᐳ"}}:::plan
+    __Value137:::plan@{shape: docs, label: "__Combined[137∈13]<br />(2) ...ᐳAwsApplication<br />(2) ...ᐳGcpApplication"}
+    __Value137 --> Access138
+    Access139{{"Access[139∈13]^<br />ᐸ137.idᐳ"}}:::plan
+    __Value137 --> Access139
+    PgUnionAll159[["PgUnionAll[159∈15]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]<br />- Constantᐸ4ᐳ[426]"]]:::plan
+    PgClassExpression158{{"PgClassExpression[158∈15]^<br />ᐸ__first_pa...ies__.”id”ᐳ"}}:::plan
+    PgClassExpression158 --> PgUnionAll159
+    PgSelect140[["PgSelect[140∈15]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />(4) ...ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access139 --> PgSelect140
+    First144{{"First[144∈15]^"}}:::plan
+    PgSelectRows145[["PgSelectRows[145∈15]^"]]:::plan
+    PgSelectRows145 --> First144
+    PgSelect140 --> PgSelectRows145
+    PgSelectSingle146{{"PgSelectSingle[146∈15]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
+    First144 --> PgSelectSingle146
+    PgClassExpression155{{"PgClassExpression[155∈15]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle146 --> PgClassExpression155
+    PgSelectSingle146 --> PgClassExpression158
+    Access419{{"Access[419∈15]^<br />ᐸ159.itemsᐳ"}}:::plan
+    PgUnionAll159 --> Access419
+    PgUnionAll164[["PgUnionAll[164∈16]^<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]<br />- Constantᐸ4ᐳ[426]"]]:::plan
+    PgClassExpression163{{"PgClassExpression[163∈16]^<br />ᐸ__third_pa...ies__.”id”ᐳ"}}:::plan
+    PgClassExpression163 --> PgUnionAll164
+    PgSelect148[["PgSelect[148∈16]<br />ᐸthird_party_vulnerabilitiesᐳ<br />(4) ...ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access139 --> PgSelect148
+    First152{{"First[152∈16]^"}}:::plan
+    PgSelectRows153[["PgSelectRows[153∈16]^"]]:::plan
+    PgSelectRows153 --> First152
+    PgSelect148 --> PgSelectRows153
+    PgSelectSingle154{{"PgSelectSingle[154∈16]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
+    First152 --> PgSelectSingle154
+    PgClassExpression156{{"PgClassExpression[156∈16]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle154 --> PgClassExpression156
+    PgSelectSingle154 --> PgClassExpression163
+    Access420{{"Access[420∈16]^<br />ᐸ164.itemsᐳ"}}:::plan
+    PgUnionAll164 --> Access420
+    List197{{"List[197∈17]^<br />ᐸ194,195,65ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[65]"}}:::plan
+    Access194{{"Access[194∈17]^<br />ᐸ184.0ᐳ"}}:::plan
+    Access195{{"Access[195∈17]^<br />ᐸ184.1ᐳ"}}:::plan
+    Access194 & Access195 --> List197
+    __Item184[/"__Item[184∈17]<br />ᐸ419ᐳ<br />(4) ...ᐳFirstPartyVulnerability"\]:::itemplan
+    Access419 ==> __Item184
+    __Item184 --> Access194
+    __Item184 --> Access195
+    Lambda198{{"Lambda[198∈17]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List197 --> Lambda198
+    List202{{"List[202∈18]^<br />ᐸ199,200,70ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[70]"}}:::plan
+    Access199{{"Access[199∈18]^<br />ᐸ186.0ᐳ"}}:::plan
+    Access200{{"Access[200∈18]^<br />ᐸ186.1ᐳ"}}:::plan
+    Access199 & Access200 --> List202
+    __Item186[/"__Item[186∈18]<br />ᐸ420ᐳ<br />(4) ...ᐳThirdPartyVulnerability"\]:::itemplan
+    Access420 ==> __Item186
+    __Item186 --> Access199
+    __Item186 --> Access200
+    Lambda203{{"Lambda[203∈18]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List202 --> Lambda203
+    Access235{{"Access[235∈19]^<br />ᐸ234.__typenameᐳ"}}:::plan
+    __Value234:::plan@{shape: docs, label: "__Combined[234∈19]<br />(4) ...ᐳFirstPartyVulnerability<br />(4) ...ᐳThirdPartyVulnerability"}
+    __Value234 --> Access235
+    Access236{{"Access[236∈19]^<br />ᐸ234.idᐳ"}}:::plan
+    __Value234 --> Access236
+    PgUnionAll255[["PgUnionAll[255∈21]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ2ᐳ[423]"]]:::plan
+    PgClassExpression254{{"PgClassExpression[254∈21]^<br />ᐸ__aws_appl...ons__.”id”ᐳ"}}:::plan
+    PgClassExpression254 --> PgUnionAll255
+    PgSelect237[["PgSelect[237∈21]<br />ᐸaws_applicationsᐳ<br />(8) ...ᐳAwsApplication<br />More deps:<br />- Object[13]"]]:::plan
+    Access236 --> PgSelect237
+    First241{{"First[241∈21]^"}}:::plan
+    PgSelectRows242[["PgSelectRows[242∈21]^"]]:::plan
+    PgSelectRows242 --> First241
+    PgSelect237 --> PgSelectRows242
+    PgSelectSingle243{{"PgSelectSingle[243∈21]^<br />ᐸaws_applicationsᐳ"}}:::plan
+    First241 --> PgSelectSingle243
+    PgClassExpression252{{"PgClassExpression[252∈21]^<br />ᐸ__aws_appl...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle243 --> PgClassExpression252
+    PgSelectSingle243 --> PgClassExpression254
+    Access421{{"Access[421∈21]^<br />ᐸ255.itemsᐳ"}}:::plan
+    PgUnionAll255 --> Access421
+    PgUnionAll260[["PgUnionAll[260∈22]^<br />ᐸFirstPartyVulnerability,ThirdPartyVulnerabilityᐳ<br />More deps:<br />- Object[13]<br />- Constantᐸ3ᐳ[425]"]]:::plan
+    PgClassExpression259{{"PgClassExpression[259∈22]^<br />ᐸ__gcp_appl...ons__.”id”ᐳ"}}:::plan
+    PgClassExpression259 --> PgUnionAll260
+    PgSelect245[["PgSelect[245∈22]<br />ᐸgcp_applicationsᐳ<br />(8) ...ᐳGcpApplication<br />More deps:<br />- Object[13]"]]:::plan
+    Access236 --> PgSelect245
+    First249{{"First[249∈22]^"}}:::plan
+    PgSelectRows250[["PgSelectRows[250∈22]^"]]:::plan
+    PgSelectRows250 --> First249
+    PgSelect245 --> PgSelectRows250
+    PgSelectSingle251{{"PgSelectSingle[251∈22]^<br />ᐸgcp_applicationsᐳ"}}:::plan
+    First249 --> PgSelectSingle251
+    PgClassExpression253{{"PgClassExpression[253∈22]^<br />ᐸ__gcp_appl...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle251 --> PgClassExpression253
+    PgSelectSingle251 --> PgClassExpression259
+    Access422{{"Access[422∈22]^<br />ᐸ260.itemsᐳ"}}:::plan
+    PgUnionAll260 --> Access422
+    List317{{"List[317∈23]^<br />ᐸ314,315,119ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[119]"}}:::plan
+    Access314{{"Access[314∈23]^<br />ᐸ296.0ᐳ"}}:::plan
+    Access315{{"Access[315∈23]^<br />ᐸ296.1ᐳ"}}:::plan
+    Access314 & Access315 --> List317
+    __Item296[/"__Item[296∈23]<br />ᐸ421ᐳ<br />(8) ...ᐳAwsApplication"\]:::itemplan
+    Access421 ==> __Item296
+    __Item296 --> Access314
+    __Item296 --> Access315
+    Lambda318{{"Lambda[318∈23]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List317 --> Lambda318
+    List322{{"List[322∈24]^<br />ᐸ319,320,124ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[124]"}}:::plan
+    Access319{{"Access[319∈24]^<br />ᐸ298.0ᐳ"}}:::plan
+    Access320{{"Access[320∈24]^<br />ᐸ298.1ᐳ"}}:::plan
+    Access319 & Access320 --> List322
+    __Item298[/"__Item[298∈24]<br />ᐸ422ᐳ<br />(8) ...ᐳGcpApplication"\]:::itemplan
+    Access422 ==> __Item298
+    __Item298 --> Access319
+    __Item298 --> Access320
+    Lambda323{{"Lambda[323∈24]^<br />ᐸtoSpecifierᐳ"}}:::plan
+    List322 --> Lambda323
+    Access395{{"Access[395∈25]^<br />ᐸ394.__typenameᐳ"}}:::plan
+    __Value394:::plan@{shape: docs, label: "__Combined[394∈25]<br />(8) ...ᐳAwsApplication<br />(8) ...ᐳGcpApplication"}
+    __Value394 --> Access395
+    Access396{{"Access[396∈25]^<br />ᐸ394.idᐳ"}}:::plan
+    __Value394 --> Access396
+    PgSelect397[["PgSelect[397∈27]<br />ᐸfirst_party_vulnerabilitiesᐳ<br />(16) ...ᐳFirstPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access396 --> PgSelect397
+    First401{{"First[401∈27]^"}}:::plan
+    PgSelectRows402[["PgSelectRows[402∈27]^"]]:::plan
+    PgSelectRows402 --> First401
+    PgSelect397 --> PgSelectRows402
+    PgSelectSingle403{{"PgSelectSingle[403∈27]^<br />ᐸfirst_party_vulnerabilitiesᐳ"}}:::plan
+    First401 --> PgSelectSingle403
+    PgClassExpression412{{"PgClassExpression[412∈27]^<br />ᐸ__first_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle403 --> PgClassExpression412
+    PgSelect405[["PgSelect[405∈28]<br />ᐸthird_party_vulnerabilitiesᐳ<br />(16) ...ᐳThirdPartyVulnerability<br />More deps:<br />- Object[13]"]]:::plan
+    Access396 --> PgSelect405
+    First409{{"First[409∈28]^"}}:::plan
+    PgSelectRows410[["PgSelectRows[410∈28]^"]]:::plan
+    PgSelectRows410 --> First409
+    PgSelect405 --> PgSelectRows410
+    PgSelectSingle411{{"PgSelectSingle[411∈28]^<br />ᐸthird_party_vulnerabilitiesᐳ"}}:::plan
+    First409 --> PgSelectSingle411
+    PgClassExpression413{{"PgClassExpression[413∈28]^<br />ᐸ__third_pa...s__.”name”ᐳ"}}:::plan
+    PgSelectSingle411 --> PgClassExpression413
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgUnionAll10,Access11,Access12,Object13,Access385 bucket0
+    class Bucket0,__Value2,PgUnionAll10,Access11,Access12,Object13,Access416 bucket0
     classDef bucket1 stroke:#00bfff
-    class Bucket1,__Item16,Access18,Access19,List21,Lambda22,Access24,Access25 bucket1
+    class Bucket1,__Item17,Access19,Access20,List22,Lambda23,Access25,Access26 bucket1
     classDef bucket2 stroke:#7f007f
     class Bucket2 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,PgSelect26,First30,PgSelectRows31,PgSelectSingle32,PgClassExpression41,PgClassExpression44,PgUnionAll45,Access383 bucket3
+    class Bucket3,PgSelect27,First31,PgSelectRows32,PgSelectSingle33,PgClassExpression42,PgClassExpression45,PgUnionAll46,Access414 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,PgSelect34,First38,PgSelectRows39,PgSelectSingle40,PgClassExpression42,PgClassExpression49,PgUnionAll50,Access384 bucket4
+    class Bucket4,PgSelect35,First39,PgSelectRows40,PgSelectSingle41,PgClassExpression43,PgClassExpression50,PgUnionAll51,Access415 bucket4
     classDef bucket5 stroke:#7fff00
-    class Bucket5,__Item56,Access60,Access61,List63,Lambda64 bucket5
+    class Bucket5,__Item59,Access63,Access64,List66,Lambda67 bucket5
     classDef bucket6 stroke:#ff1493
-    class Bucket6,__Item58,Access65,Access66,List68,Lambda69 bucket6
+    class Bucket6,__Item61,Access68,Access69,List71,Lambda72 bucket6
     classDef bucket7 stroke:#808000
-    class Bucket7,__Value70,Access71,Access72 bucket7
+    class Bucket7,__Value73,Access74,Access75 bucket7
     classDef bucket8 stroke:#dda0dd
     class Bucket8 bucket8
     classDef bucket9 stroke:#ff0000
-    class Bucket9,PgSelect73,First77,PgSelectRows78,PgSelectSingle79,PgClassExpression88,PgClassExpression90,PgUnionAll91,Access386 bucket9
+    class Bucket9,PgSelect76,First80,PgSelectRows81,PgSelectSingle82,PgClassExpression91,PgClassExpression93,PgUnionAll94,Access417 bucket9
     classDef bucket10 stroke:#ffff00
-    class Bucket10,PgSelect81,First85,PgSelectRows86,PgSelectSingle87,PgClassExpression89,PgClassExpression95,PgUnionAll96,Access387 bucket10
+    class Bucket10,PgSelect84,First88,PgSelectRows89,PgSelectSingle90,PgClassExpression92,PgClassExpression98,PgUnionAll99,Access418 bucket10
     classDef bucket11 stroke:#00ffff
-    class Bucket11,__Item104,Access110,Access111,List113,Lambda114 bucket11
+    class Bucket11,__Item111,Access117,Access118,List120,Lambda121 bucket11
     classDef bucket12 stroke:#4169e1
-    class Bucket12,__Item106,Access115,Access116,List118,Lambda119 bucket12
+    class Bucket12,__Item113,Access122,Access123,List125,Lambda126 bucket12
     classDef bucket13 stroke:#3cb371
-    class Bucket13,__Value130,Access131,Access132 bucket13
+    class Bucket13,__Value137,Access138,Access139 bucket13
     classDef bucket14 stroke:#a52a2a
     class Bucket14 bucket14
     classDef bucket15 stroke:#ff00ff
-    class Bucket15,PgSelect133,First137,PgSelectRows138,PgSelectSingle139,PgClassExpression148,PgClassExpression151,PgUnionAll152,Access388 bucket15
+    class Bucket15,PgSelect140,First144,PgSelectRows145,PgSelectSingle146,PgClassExpression155,PgClassExpression158,PgUnionAll159,Access419 bucket15
     classDef bucket16 stroke:#f5deb3
-    class Bucket16,PgSelect141,First145,PgSelectRows146,PgSelectSingle147,PgClassExpression149,PgClassExpression156,PgUnionAll157,Access389 bucket16
+    class Bucket16,PgSelect148,First152,PgSelectRows153,PgSelectSingle154,PgClassExpression156,PgClassExpression163,PgUnionAll164,Access420 bucket16
     classDef bucket17 stroke:#696969
-    class Bucket17,__Item169,Access179,Access180,List182,Lambda183 bucket17
+    class Bucket17,__Item184,Access194,Access195,List197,Lambda198 bucket17
     classDef bucket18 stroke:#00bfff
-    class Bucket18,__Item171,Access184,Access185,List187,Lambda188 bucket18
+    class Bucket18,__Item186,Access199,Access200,List202,Lambda203 bucket18
     classDef bucket19 stroke:#7f007f
-    class Bucket19,__Value219,Access220,Access221 bucket19
+    class Bucket19,__Value234,Access235,Access236 bucket19
     classDef bucket20 stroke:#ffa500
     class Bucket20 bucket20
     classDef bucket21 stroke:#0000ff
-    class Bucket21,PgSelect222,First226,PgSelectRows227,PgSelectSingle228,PgClassExpression237,PgClassExpression239,PgUnionAll240,Access390 bucket21
+    class Bucket21,PgSelect237,First241,PgSelectRows242,PgSelectSingle243,PgClassExpression252,PgClassExpression254,PgUnionAll255,Access421 bucket21
     classDef bucket22 stroke:#7fff00
-    class Bucket22,PgSelect230,First234,PgSelectRows235,PgSelectSingle236,PgClassExpression238,PgClassExpression244,PgUnionAll245,Access391 bucket22
+    class Bucket22,PgSelect245,First249,PgSelectRows250,PgSelectSingle251,PgClassExpression253,PgClassExpression259,PgUnionAll260,Access422 bucket22
     classDef bucket23 stroke:#ff1493
-    class Bucket23,__Item265,Access283,Access284,List286,Lambda287 bucket23
+    class Bucket23,__Item296,Access314,Access315,List317,Lambda318 bucket23
     classDef bucket24 stroke:#808000
-    class Bucket24,__Item267,Access288,Access289,List291,Lambda292 bucket24
+    class Bucket24,__Item298,Access319,Access320,List322,Lambda323 bucket24
     classDef bucket25 stroke:#dda0dd
-    class Bucket25,__Value363,Access364,Access365 bucket25
+    class Bucket25,__Value394,Access395,Access396 bucket25
     classDef bucket26 stroke:#ff0000
     class Bucket26 bucket26
     classDef bucket27 stroke:#ffff00
-    class Bucket27,PgSelect366,First370,PgSelectRows371,PgSelectSingle372,PgClassExpression381 bucket27
+    class Bucket27,PgSelect397,First401,PgSelectRows402,PgSelectSingle403,PgClassExpression412 bucket27
     classDef bucket28 stroke:#00ffff
-    class Bucket28,PgSelect374,First378,PgSelectRows379,PgSelectSingle380,PgClassExpression382 bucket28
+    class Bucket28,PgSelect405,First409,PgSelectRows410,PgSelectSingle411,PgClassExpression413 bucket28
 
-    Lambda64 -.-x __Value70
-    Lambda69 -.-x __Value70
-    Lambda114 -.-x __Value130
-    Lambda119 -.-x __Value130
-    Lambda183 -.-x __Value219
-    Lambda188 -.-x __Value219
-    Lambda287 -.-x __Value363
-    Lambda292 -.-x __Value363
+    Lambda67 -.-x __Value73
+    Lambda72 -.-x __Value73
+    Lambda121 -.-x __Value137
+    Lambda126 -.-x __Value137
+    Lambda198 -.-x __Value234
+    Lambda203 -.-x __Value234
+    Lambda318 -.-x __Value394
+    Lambda323 -.-x __Value394
