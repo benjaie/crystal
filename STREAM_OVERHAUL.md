@@ -47,6 +47,12 @@ between calls. Each page fetch finishes its database work and releases its
 client and any transaction it acquired before waiting for another page,
 downstream projection or client demand.
 
+When `@dataplan/pg` cannot safely resume a query, for example because its
+ordering is non-unique, the GMC materializes the requested lists internally.
+It applies the query's pagination bounds and shares that result across
+readers. Each reader can return all remaining rows in one
+`{ size: Infinity, items }` page. Gra*fast* uses its usual exhaustion rule.
+
 A slow or stalled consumer holding a database client between payloads can
 exhaust the pool and deny service to other requests. To verify release, use
 a one-client pool, pause delivery between pages, and run an unrelated query
@@ -330,7 +336,8 @@ parent's rows leaves the GMC live while another parent can still use it.
 
 Each `getNextPage(options)` result has the shape `{ size, items }`. The page
 size (`size`) is the maximum number of items per parent in this read. The
-producer chooses an integer size for each read. Gra*fast* accepts a returned
+producer chooses a non-negative integer or `Infinity` for each read.
+Gra*fast* accepts a returned
 `size: 0` only in response to `sizeHint: 0`. It rejects a zero-size page for
 any other hint, even when every list is empty.
 The execution batch size
@@ -340,6 +347,11 @@ first read, `null` at an index yields a null list and closes that index. An
 array means the list exists. Gra*fast* marks an open list exhausted when its
 length is less than `size`. Thus an empty array closes an open list on a
 positive-size page and leaves it open on a zero-size page.
+
+With `size: Infinity`, the page contains every remaining item for each open
+list. Every array has finite length, so the same comparison closes every
+list and the reader needs no further fetch. Streamed output can still
+deliver the initial prefix and retain the surplus for later payloads.
 
 Once an array has established that a list exists, a later `null` closes the
 list and preserves all items received so far. For example, if a presence check
@@ -403,7 +415,8 @@ indexed error path. See the response rules in the [draft][incremental-spec].
 
 The `sizeHint` option indicates how many additional rows Gra*fast* would like
 per parent. All parents share one hint. With `sizeHint: null`, the producer
-chooses any positive integer page size.
+chooses a positive integer page size or returns a complete page with
+`size: Infinity`.
 The producer can choose a smaller or larger `size`. Gra*fast* uses the
 returned `size` to determine exhaustion.
 
