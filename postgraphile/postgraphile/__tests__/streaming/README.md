@@ -28,5 +28,6 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 The SQL assertions distinguish a page shared by two streamed lists from a page
 whose edges are needed upfront. They also check the fetch size, batching of
 small sibling pages, and which rows are read when only page metadata is needed.
-The [archived forum fixture](../../../../grafast/dataplan-pg/__tests__/queries/conditions/archived-forum-inherited-messages.stream-6.test.graphql)
+The
+[archived forum fixture](../../../../grafast/dataplan-pg/__tests__/queries/conditions/archived-forum-inherited-messages.stream-6.test.graphql)
 covers a deferred count independent of the streamed page.
