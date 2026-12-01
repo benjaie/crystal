@@ -203,6 +203,62 @@ export function newSelectionSetDigest(resolverEmulation: boolean) {
   };
 }
 
+/**
+ * Deliver each response key from one output plan. Overlapping selections use
+ * their nearest common delivery group so a patch never replaces a previously
+ * delivered object or list. Other fields retain their original defer groups.
+ */
+export function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
+  const parents = new Map<SelectionSetDigest, SelectionSetDigest>();
+  const owners = new Map<string, SelectionSetDigest>();
+  function visit(group: SelectionSetDigest) {
+    for (const [key, nodes] of group.fields) {
+      const previous = owners.get(key);
+      if (previous === undefined) {
+        owners.set(key, group);
+      } else {
+        let common = group;
+        const ancestors = new Set<SelectionSetDigest>();
+        for (
+          let ancestor: SelectionSetDigest | undefined = previous;
+          ancestor;
+          ancestor = parents.get(ancestor)
+        ) {
+          ancestors.add(ancestor);
+        }
+        while (!ancestors.has(common)) {
+          common = parents.get(common)!;
+        }
+        const merged = previous.fields.get(key)!;
+        for (const node of nodes) {
+          merged.push(node);
+        }
+        group.fields.delete(key);
+        if (common !== previous) {
+          previous.fields.delete(key);
+          common.fields.set(key, merged);
+          owners.set(key, common);
+        }
+      }
+    }
+    if (group.deferred !== undefined) {
+      for (const child of group.deferred) {
+        parents.set(child, group);
+        visit(child);
+      }
+    }
+  }
+  visit(root);
+  function hasWork(group: SelectionSetDigest): boolean {
+    if (group.deferred !== undefined) {
+      group.deferred = group.deferred.filter(hasWork);
+      if (group.deferred.length === 0) group.deferred = undefined;
+    }
+    return group.fields.size > 0 || group.deferred !== undefined;
+  }
+  hasWork(root);
+}
+
 export function selectionIsSkipped(
   operationPlan: OperationPlan,
   selection: SelectionNode,

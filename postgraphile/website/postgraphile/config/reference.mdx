@@ -361,9 +361,6 @@ Type: `boolean | undefined`
   timeouts?: GrafastTimeouts;
 
   // Advanced
-  distributorPauseDuration?: number;
-  distributorTargetBufferSize?: number;
-  distributorTargetBufferSizeIncrement?: number;
 }
 ```
 
@@ -418,15 +415,6 @@ Type: `number | undefined`
 Limits the total number of rows that streaming fallbacks can materialize in a
 request. The default is 100,000. Set a non-negative integer to change the
 limit or `Infinity` to disable it.
-
-#### grafast.distributorTargetBufferSize
-
-Deprecated. When configured, lists with an `initialCount` at or above this
-threshold are delivered in full.
-
-#### grafast.distributorPauseDuration and grafast.distributorTargetBufferSizeIncrement
-
-Deprecated. These options have no effect.
 
 <!-- END:OPTIONS:postgraphile_grafast -->
 

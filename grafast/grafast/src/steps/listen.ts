@@ -1,8 +1,8 @@
 import { isDev } from "../dev.ts";
 import { SafeError } from "../index.ts";
 import type {
+  AwaitedExecutionResults,
   ExecutionDetails,
-  GrafastResultStreamList,
   GrafastSubscriber,
 } from "../interfaces.ts";
 import { isStep, Step } from "../step.ts";
@@ -69,7 +69,7 @@ export class ListenStep<
     stream,
   }: ExecutionDetails<
     readonly [GrafastSubscriber<TTopics>, TTopic]
-  >): GrafastResultStreamList<TTopics[TTopic]> {
+  >): AwaitedExecutionResults<TTopics[TTopic][]> {
     if (!stream) {
       throw new Error("ListenStep must be streamed, never merely executed");
     }

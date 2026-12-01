@@ -32,7 +32,6 @@ import type { Bucket, RequestTools } from "./bucket.ts";
 import type {
   $$eventEmitter,
   $$extensions,
-  $$streamMore,
   $$timeout,
   $$ts,
   ExecutionEntryFlags,
@@ -41,6 +40,7 @@ import type { Constraint } from "./constraints.ts";
 import type { LayerPlanReasonListItemStream } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import type { FlaggedValue, SafeError } from "./error.ts";
+import type { MaterializableCollection } from "./materializableCollection.ts";
 import type { GrafastOperationOptions } from "./prepare.ts";
 import type { Step } from "./step.ts";
 import type { __InputDefaultStep } from "./steps/__inputDefault.ts";
@@ -149,26 +149,21 @@ export type ExecutionResultValue<T> =
 export type GrafastResultsList<TData> = ReadonlyArray<
   PromiseOrDirect<ExecutionResultValue<TData>>
 >;
-export type GrafastResultStreamList<TStreamItem> = ReadonlyArray<
-  | PromiseOrDirect<
-      AsyncIterable<PromiseOrDirect<ExecutionResultValue<TStreamItem>>>
-    >
-  | PromiseLike<never>
+type ListItemValue<TData> = ExecutionResultValue<
+  TData extends readonly (infer TItem)[] ? TItem : never
 >;
 export type AwaitedExecutionResults<TData> = ReadonlyArray<
   PromiseOrDirect<
     | ExecutionResultValue<TData>
-    | AsyncIterable<
-        PromiseOrDirect<
-          ExecutionResultValue<
-            TData extends ReadonlyArray<infer UStreamItem> ? UStreamItem : never
-          >
-        >
-      >
+    | AsyncIterable<ListItemValue<TData>>
+    | Iterable<ListItemValue<TData>>
   >
 >;
 export type ExecutionResults<TData> =
-  | PromiseOrDirect<AwaitedExecutionResults<TData>>
+  | PromiseOrDirect<
+      | AwaitedExecutionResults<TData>
+      | Extract<TData, MaterializableCollection<any, any, any>>
+    >
   | PromiseLike<never>;
 
 /** @internal */
@@ -790,6 +785,8 @@ export interface ExecutionDetailsStream {
 export interface ExecutionDetails<
   TDeps extends readonly [...any[]] = readonly [...any[]],
 > {
+  readonly abortSignal: AbortSignal;
+
   /** The size of the batch being processed */
   count: number;
 
@@ -845,14 +842,9 @@ export type UnwrapPlanTuple</* const */ TIn extends readonly Step[]> = {
 
 export type NotVariableValueNode = Exclude<ValueNode, VariableNode>;
 
-export type StreamMaybeMoreableArray<T = any> = Array<T> & {
-  [$$streamMore]?: AsyncIterator<any, any, any> | Iterator<any, any, any>;
-};
-export type StreamMoreableArray<T = any> = Array<T> & {
-  [$$streamMore]: AsyncIterator<any, any, any> | Iterator<any, any, any>;
-};
-
 export interface GrafastArgs extends GraphQLArgs {
+  /** Cancels execution, including collection setup before the initial result. */
+  abortSignal?: AbortSignal;
   // This should ultimately come from graphql
   onError?: ErrorBehavior;
 
@@ -893,10 +885,11 @@ export interface DependencyOptions<TStep extends Step = Step> {
   dataOnly: boolean;
 }
 
-export type DataFromStep<TStep extends Step> =
-  TStep extends Step<infer TData> ? TData : never;
+export type DataFromStep<TStep extends Step> = TStep["_dataType"];
 
 export interface GrafastExecutionArgs extends ExecutionArgs {
+  /** Cancels execution, including collection setup before the initial result. */
+  abortSignal?: AbortSignal;
   // This should ultimately come from graphql
   onError?: ErrorBehavior;
 

@@ -1,5 +1,6 @@
 // import type { GraphQLScalarType } from "graphql";
 
+import type { CollectionScope } from "./engine/CollectionExecution.ts";
 import type { LayerPlan } from "./engine/LayerPlan.ts";
 import type { MetaByMetaKey } from "./engine/OperationPlan.ts";
 import type { ErrorBehavior, Step } from "./index.ts";
@@ -48,6 +49,7 @@ export interface RequestTools {
 
 /** @internal */
 export interface SharedBucketState {
+  readonly collectionScope: CollectionScope;
   _retainedBuckets: Map<LayerPlan["id"], Bucket>;
   _doneBucketIds: Set<LayerPlan["id"]>;
 
@@ -108,17 +110,6 @@ export interface Bucket {
    * containing the matched typeName for each item, otherwise null.
    */
   polymorphicType: null | readonly string[];
-
-  // PERF: this is only required when stream is enabled (and only for buckets
-  // that may contain streamed things, directly or indirectly) - we should only
-  // set it in those cases.
-  /**
-   * These are the iterators the bucket (or its descendents, without crossing a
-   * stream/defer boundary) have created (if any). Each of these must either be
-   * processed via `processRoot`, or must be manually released (via
-   * `releaseUnusedIterators`) otherwise a memory leak could occur.
-   */
-  iterators: Array<Set<AsyncIterator<any> | Iterator<any>>>;
 
   /**
    * `metaByMetaKey` belongs to the bucket rather than the request context

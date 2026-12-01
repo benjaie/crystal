@@ -1,11 +1,7 @@
 import { EventEmitter } from "node:stream";
 
-import { execute, isAsyncIterable } from "grafast";
-import type {
-  ExecutionPatchResult,
-  ExecutionResult,
-  GraphQLSchema,
-} from "grafast/graphql";
+import { type AsyncExecutionResult, execute, isAsyncIterable } from "grafast";
+import type { GraphQLSchema } from "grafast/graphql";
 import { parse, validate } from "grafast/graphql";
 import JSON5 from "json5";
 
@@ -66,12 +62,18 @@ export async function bench(
         const variableValues = variableValuesMatch
           ? JSON5.parse(variableValuesMatch[1])
           : Object.create(null);
-        const checkForErrors = (
-          result: ExecutionResult | ExecutionPatchResult,
-        ) => {
-          if (result.errors !== undefined) {
-            throw new Error(result.errors[0].message);
-          }
+        const checkForErrors = (result: AsyncExecutionResult) => {
+          const failure =
+            result.errors?.[0] ??
+            ("incremental" in result
+              ? result.incremental?.find((entry) => entry.errors?.length)
+                  ?.errors?.[0]
+              : undefined) ??
+            ("completed" in result
+              ? result.completed?.find((entry) => entry.errors?.length)
+                  ?.errors?.[0]
+              : undefined);
+          if (failure !== undefined) throw new Error(failure.message);
         };
         const timing: Timing = {
           run: i,
@@ -93,7 +95,7 @@ export async function bench(
           },
           variableValues,
         });
-        const payloads: Array<ExecutionResult | ExecutionPatchResult> = [];
+        const payloads: Array<AsyncExecutionResult> = [];
         if (isAsyncIterable(result)) {
           for await (const payload of result) {
             if (!errorsAllowed) checkForErrors(payload);

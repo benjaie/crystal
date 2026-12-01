@@ -1,0 +1,281 @@
+import type { CollectionPosition } from "../engine/CollectionExecution.ts";
+import { CollectionExecution } from "../engine/CollectionExecution.ts";
+import {
+  $$listContinuation,
+  type InitialList,
+} from "../engine/ListDelivery.ts";
+import type {
+  ExecutionDetails,
+  ExecutionResultValue,
+  PromiseOrDirect,
+} from "../interfaces.ts";
+import {
+  $$materializableCollection,
+  type CollectionDataHint,
+  type CollectionDataKey,
+  type CollectionPageEntry,
+  type CollectionPreparation,
+  type MaterializableCollection,
+} from "../materializableCollection.ts";
+import { Step } from "../step.ts";
+import { arrayOfLength, isPromiseLike } from "../utils.ts";
+import { __ListDeliveryStep } from "./__listDelivery.ts";
+
+/** Plan-time opt-in for steps that yield a single batch-wide collection. */
+export class CollectionPlan<TItem, TData, TMeta> {
+  readonly producer: Step & {
+    dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
+  };
+  private preparation!: CollectionPreparation<TData>;
+  private positions!: readonly number[];
+
+  constructor(producer: Step) {
+    this.producer = producer;
+  }
+
+  items(): __RowsStep<TItem> {
+    const producer = this.producer;
+    return producer.operationPlan.cacheStep(
+      producer,
+      "collection.items",
+      null,
+      () => new __RowsStep<TItem>(producer),
+    );
+  }
+
+  getData<TKey extends CollectionDataKey<TData>>(key: TKey): Step<TData[TKey]> {
+    const producer = this.producer;
+    return producer.operationPlan.cacheStep(
+      producer,
+      "collection.data",
+      key,
+      () => new __DataStep<TData[TKey]>(producer, key),
+    );
+  }
+
+  getMeta(): Step<TMeta> {
+    const producer = this.producer;
+    return producer.operationPlan.cacheStep(
+      producer,
+      "collection.meta",
+      null,
+      () => new __MetaStep<TMeta>(producer),
+    );
+  }
+
+  /** @internal */
+  finalize() {
+    const dataKeys = new Set<CollectionDataKey<TData>>();
+    const positions = [];
+    let readers = 0;
+    for (const { step } of this.producer.dependents) {
+      if (step instanceof __RowsStep) {
+        const repeats = step.layerPlan.ancestry
+          .slice(this.producer.layerPlan.depth + 1)
+          .some(
+            (layer) =>
+              layer.reason.type === "subscription" ||
+              (layer.reason.type === "listItem" &&
+                layer.reason.stream !== undefined),
+          );
+        readers += repeats ? 2 : 1;
+      } else if (step instanceof __DataStep) {
+        const key = step.key as CollectionDataKey<TData>;
+        dataKeys.add(key);
+        step.hint = this.producer.dataHint?.(key) ?? "complete";
+      } else if (!(step instanceof __MetaStep)) {
+        throw new Error(
+          `${step} depends directly on ${this.producer}; select its rows, data or meta instead`,
+        );
+      }
+      positions.push(step.id);
+    }
+    this.preparation = {
+      pageReaders: readers === 0 ? "none" : readers === 1 ? "one" : "many",
+      dataKeys,
+    };
+    this.positions = positions;
+  }
+
+  /** @internal */
+  receive(
+    source: MaterializableCollection<TItem, TData, TMeta>,
+    details: ExecutionDetails,
+  ) {
+    if (source == null || source[$$materializableCollection] !== true) {
+      throw new Error(
+        `${this.producer} must yield one MaterializableCollection per invocation`,
+      );
+    }
+    const execution = new CollectionExecution(
+      source,
+      details.count,
+      details.abortSignal,
+      this.preparation,
+      this.positions,
+      details.extra._bucket.sharedState.collectionScope,
+    );
+    return details.indexMap((index) => ({ execution, index }));
+  }
+}
+
+export abstract class CollectionStep<
+  TItem,
+  TData = object,
+  TMeta = undefined,
+> extends Step<MaterializableCollection<TItem, TData, TMeta>> {
+  static $$export = { moduleName: "grafast", exportName: "CollectionStep" };
+
+  readonly collectionPlan: CollectionPlan<TItem, TData, TMeta> =
+    new CollectionPlan(this);
+  isSyncAndSafe = false;
+
+  items() {
+    return this.collectionPlan.items();
+  }
+  getMeta() {
+    return this.collectionPlan.getMeta();
+  }
+  getData<TKey extends CollectionDataKey<TData>>(key: TKey) {
+    return this.collectionPlan.getData(key);
+  }
+  dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
+  abstract override execute(
+    details: ExecutionDetails,
+  ): PromiseOrDirect<MaterializableCollection<TItem, TData, TMeta>>;
+}
+
+// Internal base for the system-created projection steps.
+// eslint-disable-next-line graphile-export/export-subclasses
+abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
+  isSyncAndSafe = false;
+  constructor(producer: Step) {
+    super();
+    this.addStrongDependency(producer);
+  }
+  deduplicate(peers: this[]) {
+    return peers;
+  }
+
+  protected abstract select(
+    execution: CollectionExecution,
+    details: ExecutionDetails,
+  ): PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
+
+  execute(details: ExecutionDetails<[CollectionPosition]>) {
+    const positions = details.values[0];
+    const first = positions.at(0).execution;
+    const finishHere = this.layerPlan === this.getDepOptions(0).step.layerPlan;
+    const read = (execution: CollectionExecution) => {
+      try {
+        const values = this.select(execution, details);
+        if (isPromiseLike(values)) {
+          return Promise.resolve(values).finally(() => {
+            if (finishHere) execution.finish(this.id);
+          });
+        }
+        if (finishHere) execution.finish(this.id);
+        return values;
+      } catch (error) {
+        if (finishHere) execution.finish(this.id);
+        throw error;
+      }
+    };
+    // Normally all positions came from the same producer invocation.
+    let direct = true;
+    let homogeneous = true;
+    for (let i = 0; i < details.count; i++) {
+      const pos = positions.at(i);
+      if (pos.execution !== first) {
+        homogeneous = false;
+        break;
+      }
+      if (pos.index !== i) direct = false;
+    }
+    if (homogeneous) {
+      const values = read(first);
+      if (direct && first.count === details.count) return values;
+      const project = (rows: readonly ExecutionResultValue<TValue>[]) =>
+        details.indexMap((i) => rows[positions.at(i).index]);
+      return isPromiseLike(values) ? values.then(project) : project(values);
+    }
+    const reads = new Map<
+      CollectionExecution,
+      readonly ExecutionResultValue<TValue>[]
+    >();
+    const pending: PromiseLike<void>[] = [];
+    details.indexForEach((i) => {
+      const { execution } = positions.at(i);
+      if (reads.has(execution)) return;
+      const values = read(execution);
+      if (isPromiseLike(values)) {
+        reads.set(execution, []);
+        pending.push(
+          values.then((rows) => {
+            reads.set(execution, rows);
+          }),
+        );
+      } else {
+        reads.set(execution, values);
+      }
+    });
+    const project = () =>
+      details.indexMap((i) => {
+        const pos = positions.at(i);
+        return reads.get(pos.execution)![pos.index];
+      });
+    return pending.length > 0 ? Promise.all(pending).then(project) : project();
+  }
+}
+
+export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
+  protected select(execution: CollectionExecution) {
+    return arrayOfLength(execution.count, execution.meta);
+  }
+}
+
+export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
+  hint: CollectionDataHint = "complete";
+  readonly key: string;
+  constructor(producer: Step, key: string) {
+    super(producer);
+    this.key = key;
+  }
+  toStringMeta() {
+    return this.key;
+  }
+  deduplicate(peers: this[]) {
+    return peers.filter((peer) => peer.key === this.key);
+  }
+  protected select(execution: CollectionExecution) {
+    return execution.readData(this.key, this.hint) as PromiseOrDirect<
+      readonly ExecutionResultValue<TValue>[]
+    >;
+  }
+}
+
+export class __RowsStep<TItem> extends CollectionSelectionStep<
+  readonly TItem[] | null
+> {
+  protected select(execution: CollectionExecution, details: ExecutionDetails) {
+    const reader = execution.openReader(
+      details.extra._bucket.sharedState.collectionScope,
+    );
+    const owner =
+      this.dependents.length === 1 ? this.dependents[0].step : undefined;
+    const limit =
+      owner instanceof __ListDeliveryStep
+        ? owner.initialCount(details.extra._bucket)
+        : Infinity;
+    const rows = reader.take(limit);
+    if (limit === Infinity) return rows;
+    const prefix = (batch: readonly CollectionPageEntry<any>[]) =>
+      batch.map((entry, index) => {
+        if (!Array.isArray(entry) || !reader.hasMore(index)) return entry;
+        const list: InitialList = entry.slice();
+        list[$$listContinuation] = { delivery: reader, index };
+        return list;
+      });
+    return isPromiseLike(rows) ? rows.then(prefix) : prefix(rows);
+  }
+}

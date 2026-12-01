@@ -38,6 +38,7 @@ import type {
   StepOptions,
   UnbatchedExecutionExtra,
 } from "./interfaces.ts";
+import type { CollectionPlan } from "./steps/collection.ts";
 import type { __FlagStep, __ItemStep } from "./steps/index.ts";
 import { buildOptimizedExecute } from "./unbatchedStepExecute.ts";
 import { stepADependsOnStepB, stepAMayDependOnStepB, sudo } from "./utils.ts";
@@ -133,7 +134,10 @@ export /* abstract */ class Step<TData = any> {
    * @internal
    */
   public _isImmutable = false;
+  /** @internal Type witness for the value represented at plan time. */
+  declare readonly _dataType: TData;
   public debug: boolean;
+  readonly collectionPlan?: CollectionPlan<any, any, any>;
 
   // Explicitly we do not add $$export here because we want children to set it
   static $$export: any;
@@ -283,14 +287,7 @@ export /* abstract */ class Step<TData = any> {
   /** Backing field for `hasSideEffects`. */
   private _hasSideEffects: boolean;
 
-  /**
-   * Set this to `true` if this step might return an iterable or async iterable
-   * that cannot be consumed more than once. Gra*fast* materializes it if
-   * independent consumers need to traverse it.
-   */
-  public cloneStreams: boolean;
-
-  /** @internal Conditions of streams consuming this list, including clones. */
+  /** @internal Conditions of list selections that requested `@stream`. */
   public _listStreamConditions: true | string[] | null = null;
   /** @internal */
   public _recordListStream(condition: boolean | string) {
@@ -305,17 +302,6 @@ export /* abstract */ class Step<TData = any> {
       this._listStreamConditions.push(condition);
     }
   }
-
-  /** @internal Consumers of a single list prefix in the same delivery group. */
-  public _streamProjections: readonly Step[] | null = null;
-  /** @internal */
-  public _materializeIterable = false;
-  /** @internal */
-  public _lazyMaterialization = false;
-  /** @internal */
-  public _needsFirstItem = false;
-  /** @internal */
-  public _needsLastItem = false;
 
   /**
    * DO NOT USE! (Specifically exists so that very VERY special steps could
@@ -341,7 +327,6 @@ export /* abstract */ class Step<TData = any> {
 
     this.implicitSideEffectStep = layerPlan.latestSideEffectStep;
     this._hasSideEffects = false;
-    this.cloneStreams = false;
     this.dependencies = [];
     this.dependencyForbiddenFlags = [];
     this.dependencyOnReject = [];
@@ -773,6 +758,7 @@ ${printDeps(step, 1)}
   public optimize?(_options: StepOptimizeOptions): Step;
 
   public finalize() {
+    this.collectionPlan?.finalize();
     if (typeof (this as any).isSyncAndSafe !== "boolean") {
       // Take a guess
       if (!isDev) {

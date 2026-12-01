@@ -5,15 +5,13 @@ import * as assert from "../assert.ts";
 import type { Bucket, RequestTools } from "../bucket.ts";
 import { isDev } from "../dev.ts";
 import type { ErrorBehavior, JSONValue } from "../interfaces.ts";
+import type { ListContinuation } from "./ListDelivery.ts";
 import type { OutputPlan } from "./OutputPlan.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
 const debugVerbose = debug.extend("verbose");
 
 export type OutputPath = Array<string | number>;
-export interface OutputStream {
-  asyncIterable: AsyncIterableIterator<any>;
-}
 
 /**
  * PayloadRoot handles the root-level of a payload, it's ultimately responsible
@@ -89,7 +87,8 @@ export interface SubsequentStreamSpec {
   bucketIndex: number;
   outputPlan: OutputPlan;
   label: string | undefined;
-  stream: AsyncIterator<any> | Iterator<any>;
+  continuation: ListContinuation;
+  nonNullItem: boolean;
   startIndex: number;
 }
 

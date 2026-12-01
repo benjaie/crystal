@@ -21,23 +21,13 @@ export type UnwrapMultistep<TMultistepSpec extends Multistep> =
     ? null
     : TMultistepSpec extends undefined
       ? undefined
-      : TMultistepSpec extends Step<infer U>
-        ? U
-        : TMultistepSpec extends readonly [...(readonly any[])]
-          ? {
-              [index in keyof TMultistepSpec]: TMultistepSpec[index] extends Step<
-                infer V
-              >
-                ? V
-                : never;
-            }
-          : {
-              [key in keyof TMultistepSpec]: TMultistepSpec[key] extends Step<
-                infer V
-              >
-                ? V
-                : never;
-            };
+      : TMultistepSpec extends Step
+        ? TMultistepSpec["_dataType"]
+        : {
+            [K in keyof TMultistepSpec]: TMultistepSpec[K] extends Step
+              ? TMultistepSpec[K]["_dataType"]
+              : never;
+          };
 
 interface MultistepCacheConfig {
   identifier: string;
