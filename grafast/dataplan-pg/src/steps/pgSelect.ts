@@ -1405,22 +1405,29 @@ export class PgSelectStep<
         eventEmitter,
         useTransaction: isMutation,
       };
-      const executionResult =
-        keysets.length === 0
-          ? null
-          : isMutation || limitQuery || pageOffset !== undefined
-            ? await this.resource.executeWithoutCache(inputs, common)
-            : {
-                values: await executionDetails.batch(
-                  pgStepBatchExecutor,
-                  keysets,
-                  pgStepBatchOptions(this.resource.executor, context, common),
-                ),
-              };
+      const values =
+        isMutation || limitQuery || pageOffset !== undefined
+          ? (await this.resource.executeWithoutCache(inputs, common)).values
+          : await executionDetails.batch(
+              pgStepBatchExecutor,
+              keysets,
+              pgStepBatchOptions(this.resource.executor, context, common),
+            );
+      // Observe each keyset failure even if cancellation or the row budget
+      // prevents us from publishing this batch.
+      const rowsByKey = values.some(isPromiseLike)
+        ? await Promise.all(
+            values.map((value) =>
+              isPromiseLike(value)
+                ? Promise.resolve(value).catch(flagError)
+                : value,
+            ),
+          )
+        : values;
+      executionDetails.abortSignal.throwIfAborted();
       if (
         maxRows !== undefined &&
-        executionResult != null &&
-        executionResult.values.reduce(
+        rowsByKey.reduce(
           (count, rows) => count + (Array.isArray(rows) ? rows.length : 0),
           0,
         ) >= maxRows
@@ -1428,9 +1435,9 @@ export class PgSelectStep<
         throw new SafeError("Materialized stream row limit exceeded");
       }
 
-      if (keys !== undefined && executionResult !== null) {
-        for (let i = 0; i < executionResult.values.length; i++) {
-          const rows = executionResult.values[i];
+      if (keys !== undefined) {
+        for (let i = 0; i < rowsByKey.length; i++) {
+          const rows = rowsByKey[i];
           keys[i] = null;
           if (!Array.isArray(rows) || rows.length === 0) continue;
           const last = rows[rows.length - 1] as unknown[];
@@ -1442,23 +1449,9 @@ export class PgSelectStep<
           }
         }
       }
-      const rows = indexMap((i) =>
-        resultIndexes[i] === null
-          ? EMPTY_ARRAY
-          : executionResult!.values[resultIndexes[i]!],
-      );
-      // The executor can report a separate failure for one keyset. Observe all
-      // those promises before publishing any row or data result.
-      if (rows.some(isPromiseLike)) {
-        return Promise.all(
-          rows.map((value) =>
-            isPromiseLike(value)
-              ? Promise.resolve(value).catch(flagError)
-              : value,
-          ),
-        ) as Promise<CollectionPageEntry<unknown[]>[]>;
-      }
-      return rows as CollectionPageEntry<unknown[]>[];
+      return indexMap((i) =>
+        resultIndexes[i] === null ? EMPTY_ARRAY : rowsByKey[resultIndexes[i]!],
+      ) as CollectionPageEntry<unknown[]>[];
     };
 
     const metadata = { m: meta, cursorDetails, groupDetails };
