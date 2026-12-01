@@ -526,12 +526,16 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
   also be expensive, so the optimiser keeps them inside that ragged defer
   boundary. Applying the same restriction to every defer prevented existing
   PostgreSQL plans from sharing inputs and added SQL queries. Limit the new
-  restriction to directives with overlapping fields.
+  restriction to directives with overlapping fields and their stream tails.
 - Sibling deferred fragments can share the work that produces a list or object.
   The first successful fragment that needs it publishes its shape once. Each
   fragment collects its contributions across paths before publishing. A non-null
   error completes that fragment with errors and discards its partial data. A
   directive inside a list item has a distinct ID per parent.
+- Later streamed items include subfields inherited from a defer outside the
+  list. When those selections differ from the initial prefix, plan a separate
+  list-item layer for the stream continuation. Both layers read the same list
+  delivery. Defers declared inside an item still run independently.
 - Collect selections on each concrete object type before assigning fields to
   defer layers. Flattening abstract-type fragments first erased their
   directives. Deferred layers that run independently also need distinct planning

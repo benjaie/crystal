@@ -78,6 +78,7 @@ export interface PlanSelectionSetDetails
 
 export interface PlanListItemDetails
   extends CommonPlanningDetails<GraphQLList<GraphQLOutputType>> {
+  streamTail: boolean;
   resolverEmulation: boolean;
   selections: FieldSelections | undefined;
   listDepth: number;
