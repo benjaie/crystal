@@ -1189,14 +1189,18 @@ function modFields(
           : isRootMutation
             ? // Mutation uses 'args.input' rather than 'args'
               EXPORTABLE(
-                (makeArgs, object, resource) => ($root, args, _info) => {
-                  const selectArgs = makeArgs(args, ["input"]);
-                  const $result = resource.execute(selectArgs, "mutation");
-                  return object({
-                    result: $result,
-                  });
-                },
-                [makeArgs, object, resource],
+                (PgSelectStep, makeArgs, object, resource) =>
+                  ($root, args, _info) => {
+                    const selectArgs = makeArgs(args, ["input"]);
+                    const $result = resource.execute(selectArgs, "mutation");
+                    return object({
+                      result:
+                        $result instanceof PgSelectStep
+                          ? $result.items()
+                          : $result,
+                    });
+                  },
+                [PgSelectStep, makeArgs, object, resource],
                 `${resource.name}_getSelectPlanFromParentAndArgs`,
               )
             : // Otherwise computed:

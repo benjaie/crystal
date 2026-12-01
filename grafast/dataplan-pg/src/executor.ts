@@ -8,42 +8,20 @@ import type {
   PromiseOrDirect,
   Step,
 } from "grafast";
-import {
-  asyncIteratorWithCleanup,
-  exportAs,
-  inspect,
-  isAsyncIterable,
-  isDev,
-  noop,
-  promiseWithResolve,
-} from "grafast";
+import { exportAs, inspect, isDev, noop } from "grafast";
 import type { SQLRawValue } from "pg-sql2";
 
 import { formatSQLForDebugging } from "./formatSQLForDebugging.ts";
 import { setFind } from "./utils.ts";
 
 const DEFAULT_MAX_CLIENT_QUEUES = 3;
-/** @internal Maximum rows in one cursor fetch. */
-export const CURSOR_BATCH_SIZE = 100;
 
 const LOOK_DOWN = "👇".repeat(30);
 const LOOK_UP = "👆".repeat(30);
 
-const $$FINISHED: unique symbol = Symbol("finished");
-
 type TextAndValues = string & { brand?: "TextAndValues" };
 type IdentifiersJSON = string & { brand?: "IdentifiersJSON" };
 type CacheForQuery = Map<IdentifiersJSON, PromiseWithResolvers<any[]>>;
-
-class Wrapped<T extends Error | typeof $$FINISHED = Error | typeof $$FINISHED> {
-  public originalValue: T;
-
-  constructor(originalValue: T) {
-    this.originalValue = originalValue;
-  }
-}
-
-let cursorCount = 0;
 
 const debug = debugFactory("@dataplan/pg:PgExecutor");
 const debugVerbose = debug.extend("verbose");
@@ -54,25 +32,6 @@ type PublishFunction = (
   name: string | undefined,
   explain: string | undefined,
 ) => void;
-
-type ExecuteFunction = <TData>(
-  text: string,
-  values: ReadonlyArray<SQLRawValue>,
-) => Promise<PgClientResult<TData>>;
-
-interface CursorSession {
-  canPin: boolean;
-  execute: ExecuteFunction;
-  read: GraphileConfig.DataplanPgClient["withTransaction"];
-  holders: number;
-  release: (failed: boolean, error?: unknown) => Promise<void>;
-}
-
-interface CursorContext {
-  session: CursorSession | null;
-  // Reads already submitted for a separate pool lease.
-  pendingReads: Set<Promise<unknown>>;
-}
 
 export interface PgClientQuery {
   /** The query string */
@@ -139,9 +98,6 @@ export interface PgClientResult<TData> {
  * different Postgres drivers.
  */
 export interface PgClient {
-  /** Reserve capacity to keep this client between pulls. The adaptor must
-   * leave capacity for independent work. Release when the transaction ends. */
-  tryReserveCursor?(): (() => void) | null;
   query<TData>(opts: PgClientQuery): Promise<PgClientResult<TData>>;
   withTransaction<T>(callback: (client: this) => Promise<T>): Promise<T>;
 }
@@ -187,21 +143,9 @@ export type PgExecutorInput<TInput> = {
   queryValues: ReadonlyArray<TInput>;
 };
 
-interface CursorPage {
-  /** Maximum rows in the statement, including any hidden lookahead. */
-  rowCount: number;
-  visibleCount: number;
-  retainRows(count: number): void;
-  signal: AbortSignal;
-}
-
 export type PgExecutorOptions = {
   /** Execution-local cache scope; defaults to context-scoped caching. */
   store?: object;
-  /** @internal Identifies the request owning a streaming cursor. */
-  cursorScope?: object;
-  /** @internal */
-  cursorPage?: CursorPage;
   text: string;
   rawSqlValues: Array<SQLRawValue>;
   identifierIndex?: number | null;
@@ -337,10 +281,6 @@ export type PgExecutorSubscribeOptions = {
  * caching.
  */
 export class PgExecutor<const TName extends string = string, TSettings = any> {
-  private readonly cursorContexts = new WeakMap<
-    object,
-    WeakMap<PgExecutorContext, CursorContext>
-  >();
   private readonly batchCacheTokens = new WeakMap<PgExecutorContext, object>();
 
   /** Identifies the current read cache generation for cross-step batching. */
@@ -695,26 +635,6 @@ ${duration}
     }
   }
 
-  private withCursorTransaction<T>(
-    context: PgExecutorContext,
-    callback: (
-      client: GraphileConfig.DataplanPgClient,
-      canPin: boolean,
-    ) => Promise<T>,
-  ): Promise<T> {
-    return context.withPgClient<T>(context.pgSettings, (baseClient) =>
-      baseClient.withTransaction(async (transactionClient) => {
-        await transactionClient.query({ text: "set transaction read only" });
-        const release = transactionClient.tryReserveCursor?.();
-        try {
-          return await callback(transactionClient, release != null);
-        } finally {
-          release?.();
-        }
-      }),
-    );
-  }
-
   public async executeWithCache<TInput = any, TOutput = any>(
     values: GrafastValuesList<PgExecutorInput<TInput>>,
     common: PgExecutorOptions,
@@ -881,11 +801,6 @@ ${duration}
               // PERF: we could probably make this more efficient by grouping the
               // deferreds further, DataLoader-style, and running one SQL query for
               // everything.
-              const cursorContext =
-                common.cursorScope === undefined || common.useTransaction
-                  ? undefined
-                  : this.getCursorContext(context, common.cursorScope);
-              const readOnCursor = cursorContext?.session?.read;
               const query = common.useTransaction
                 ? this.executeMutation<PgClientResult<TOutput>>(
                     { context, store, useTransaction: common.useTransaction },
@@ -899,44 +814,23 @@ ${duration}
                         true,
                       ),
                   )
-                : readOnCursor !== undefined
-                  ? readOnCursor((client) =>
-                      this._executeWithClient<TOutput>(
-                        client,
-                        text,
-                        sqlValues,
-                        name,
-                        publishExecute,
-                        false,
-                      ),
+                : useCache
+                  ? this._executeQueued<TOutput>(
+                      context,
+                      text,
+                      sqlValues,
+                      name,
+                      publishExecute,
+                      common.affinity,
                     )
-                  : useCache
-                    ? this._executeQueued<TOutput>(
-                        context,
-                        text,
-                        sqlValues,
-                        name,
-                        publishExecute,
-                        common.affinity,
-                      )
-                    : this._execute<TOutput>(
-                        context,
-                        text,
-                        sqlValues,
-                        name,
-                        publishExecute,
-                      );
-              const pendingReads =
-                readOnCursor === undefined
-                  ? cursorContext?.pendingReads
-                  : undefined;
-              pendingReads?.add(query);
-              let rows: readonly TOutput[];
-              try {
-                ({ rows } = await query);
-              } finally {
-                pendingReads?.delete(query);
-              }
+                  : this._execute<TOutput>(
+                      context,
+                      text,
+                      sqlValues,
+                      name,
+                      publishExecute,
+                    );
+              const { rows } = await query;
               const groups: { [valueIndex: number]: any[] } =
                 Object.create(null);
               for (let i = 0, l = rows.length; i < l; i++) {
@@ -986,519 +880,6 @@ ${duration}
         : never,
     );
     return { values: finalResults };
-  }
-
-  /**
-   * Returns a list of streams (async iterables), one for each entry in
-   * `values`, for the results from the cursor defined by running the query
-   * `common.text` with the given variables.
-   */
-  public async executeStream<TInput = any, TOutput = any>(
-    values: GrafastValuesList<PgExecutorInput<TInput>>,
-    common: PgExecutorOptions,
-  ): Promise<{
-    streams: Array<AsyncIterable<TOutput> | PromiseLike<never>>;
-  }> {
-    const { text, rawSqlValues, identifierIndex } = common;
-
-    const valuesCount = values.length;
-    const streams: Array<AsyncIterable<TOutput> | Promise<never> | null> = [];
-
-    if (valuesCount === 1 || common.cursorScope !== undefined) {
-      // Each parent pulls its own prefix and continuation. Its portal shares a
-      // transaction and client with the other portals in this request/context.
-      const scope = common.cursorScope ?? {};
-      return {
-        streams: values.map(({ context, queryValues }) =>
-          this.singleCursor<TOutput>(
-            context,
-            text,
-            identifierIndex == null
-              ? rawSqlValues
-              : [...rawSqlValues, JSON.stringify([queryValues])],
-            scope,
-            common.cursorPage,
-          ),
-        ),
-      };
-    }
-
-    // Group by context
-    const groupMap = new Map<
-      PgExecutorContext,
-      Array<{
-        queryValues: readonly any[];
-        resultIndex: number;
-      }>
-    >();
-    for (let resultIndex = 0, l = valuesCount; resultIndex < l; resultIndex++) {
-      streams[resultIndex] = null;
-      const { context, queryValues } = values[resultIndex];
-
-      let entry = groupMap.get(context);
-      if (!entry) {
-        entry = [];
-        groupMap.set(context, entry);
-      }
-      entry.push({ queryValues, resultIndex });
-    }
-
-    // For each context, run the relevant fetches
-    const promises: Promise<void>[] = [];
-    for (const [context, batch] of groupMap.entries()) {
-      // ENHANCE: this is a mess, we should refactor and simplify it significantly
-      const { resolve: resolveTx, promise: tx } = promiseWithResolve<void>();
-      let txResolved = false;
-      let cursorOpen = false;
-      const promise = (async () => {
-        const batchIndexesByIdentifiersJSON = new Map<string, number[]>();
-
-        // Concurrent requests to the same queryValues should result in the same value/execution.
-        const batchSize = batch.length;
-        for (let batchIndex = 0; batchIndex < batchSize; batchIndex++) {
-          const { queryValues } = batch[batchIndex];
-          const identifiersJSON = JSON.stringify(queryValues); // Perf: Canonical? Manual for perf?
-          const existing = batchIndexesByIdentifiersJSON.get(identifiersJSON);
-          if (existing !== undefined) {
-            existing.push(batchIndex);
-            if (debugVerbose.enabled) {
-              debugVerbose(
-                "%s served %o again (%o)",
-                this,
-                identifiersJSON,
-                existing,
-              );
-            }
-            //results[resultIndex] = existingResult;
-          } else {
-            if (debugVerbose.enabled) {
-              debugVerbose(
-                "%s no entry for %o, allocating",
-                this,
-                identifiersJSON,
-              );
-            }
-            batchIndexesByIdentifiersJSON.set(identifiersJSON, [batchIndex]);
-          }
-        }
-
-        if (batchIndexesByIdentifiersJSON.size <= 0) {
-          throw new Error(
-            "GrafastInternalError<98699a62-cd44-4372-8e92-d730b116a51d>: empty batch doesn't make sense in this context.",
-          );
-        }
-
-        const remaining = [...batchIndexesByIdentifiersJSON.keys()];
-        const batchIndexesByValueIndex = [
-          ...batchIndexesByIdentifiersJSON.values(),
-        ];
-
-        // PERF: batchIndexesByIdentifiersJSON = null;
-
-        const sqlValues =
-          identifierIndex == null
-            ? rawSqlValues
-            : [
-                ...rawSqlValues,
-                // Manual JSON-ing
-                "[" + remaining.join(",") + "]",
-              ];
-
-        // Maximum PostgreSQL identifier length is typically 63 bytes.
-        // Minus the `__cursor___` text, this leaves 52 characters for this
-        // counter. JS's largest safe integer is 2^53-1 which is 16 digits
-        // long - well under the 52 character limit. Assuming we used 1000
-        // cursors per second every second, it would take us 285k years to
-        // exhaust this. Because this is a cursor we control and know is
-        // PostgreSQL safe we don't need to escape it.
-        const cursorIdentifier = `__cursor_${cursorCount++}__`;
-
-        const batchFetchSize = CURSOR_BATCH_SIZE;
-
-        const declareCursorSQL = `declare ${cursorIdentifier} insensitive no scroll cursor without hold for\n${text}`;
-        const pullViaCursorSQL = `fetch forward ${batchFetchSize} from ${cursorIdentifier}`;
-        const releaseCursorSQL = `close ${cursorIdentifier}`;
-
-        let _deferredStreams = 0;
-        let valuesPending = 0;
-
-        const pending: Array<any[]> = batch.map(() => []);
-        const waiting: Array<PromiseWithResolvers<any> | null> = batch.map(
-          () => null,
-        );
-        let finished = false;
-
-        // eslint-disable-next-line no-inner-declarations
-        function getNext(batchIndex: number): PromiseLike<any> {
-          if (pending[batchIndex].length > 0) {
-            const value = pending[batchIndex].shift();
-            valuesPending--;
-            if (valuesPending < batchFetchSize && !fetching) {
-              fetchNextBatch().then(null, handleFetchError);
-            }
-            if (value instanceof Wrapped) {
-              return Promise.reject(value.originalValue);
-            } else {
-              return value;
-            }
-          } else {
-            if (finished) {
-              throw $$FINISHED;
-            }
-            _deferredStreams++;
-            if (isDev && waiting[batchIndex]) {
-              throw new Error(`Waiting on more than one record! Forbidden!`);
-            }
-            const deferred = Promise.withResolvers<any>();
-            deferred.promise.catch(noop); // Guard against unhandledPromiseRejection
-            waiting[batchIndex] = deferred;
-            return deferred.promise;
-          }
-        }
-
-        // eslint-disable-next-line no-inner-declarations
-        function supplyValue(batchIndex: number, value: any | Wrapped): void {
-          const deferred = waiting[batchIndex];
-          if (deferred !== null) {
-            waiting[batchIndex] = null;
-            _deferredStreams--;
-            if (value instanceof Wrapped) {
-              deferred.reject(value.originalValue);
-            } else {
-              deferred.resolve(value);
-            }
-          } else {
-            valuesPending++;
-            pending[batchIndex].push(value);
-          }
-        }
-
-        const {
-          reject: rejectExecute,
-          resolve: resolveExecute,
-          promise: executePromise,
-        } = Promise.withResolvers<ExecuteFunction>();
-        executePromise.catch(noop); // Guard against unhandledPromiseRejection
-        const handleFetchError = (error: Error) => {
-          if (finished) {
-            console.error(
-              `GraphileInternalError<2a6a34e4-a172-4c9a-b74e-b87ccf1b6d47>: Received an error when stream was already finished: ${error}`,
-            );
-            return;
-          }
-          finished = true;
-          resolveTx();
-          txResolved = true;
-          cursorOpen = false;
-          rejectExecute(error);
-          console.error("Error occurred:");
-          console.error(error);
-          for (let i = 0, l = batch.length; i < l; i++) {
-            supplyValue(i, new Wrapped(error));
-          }
-        };
-
-        let canPin = false;
-        this.withCursorTransaction(context, (client, reserved) => {
-          canPin = reserved;
-          resolveExecute((text, values) =>
-            this._executeWithClient(
-              client,
-              text,
-              values,
-              undefined,
-              undefined,
-              false,
-            ),
-          );
-          return tx;
-        }).then(null, handleFetchError);
-        const execute = await executePromise;
-
-        // eslint-disable-next-line no-inner-declarations
-        let fetching = false;
-        const fetchNextBatch = async (): Promise<void> => {
-          if (fetching) {
-            return;
-          }
-          if (finished) {
-            return;
-          }
-          fetching = true;
-          const queryResult = await execute<TOutput>(pullViaCursorSQL, []);
-          const { rows } = queryResult;
-          if (rows.length < batchFetchSize) {
-            releaseCursor();
-          }
-          for (let i = 0, l = rows.length; i < l; i++) {
-            const result = rows[i];
-            const valueIndex =
-              identifierIndex != null
-                ? (result as number[])[identifierIndex]
-                : 0;
-            const batchIndexes = batchIndexesByValueIndex[valueIndex];
-            if (!batchIndexes) {
-              throw new Error(
-                `GrafastInternalError<8f513ceb-a3dc-4ec7-9ca1-0f0d4576a22d>: could not determine the identifier JSON for value index '${valueIndex}'`,
-              );
-            }
-            for (let i = 0, l = batchIndexes.length; i < l; i++) {
-              supplyValue(batchIndexes[i], result);
-            }
-          }
-          fetching = false;
-          if (finished) {
-            // We've hit the end of the road
-            for (let i = 0, l = batch.length; i < l; i++) {
-              supplyValue(i, new Wrapped($$FINISHED));
-            }
-          } else {
-            if (!canPin || valuesPending < batchFetchSize) {
-              fetchNextBatch().then(null, handleFetchError);
-            }
-          }
-        };
-
-        // Registers the cursor
-        cursorOpen = true;
-        await execute<TOutput>(declareCursorSQL, sqlValues);
-
-        // Ensure we release the cursor now we've registered it.
-        fetchNextBatch().then(null, handleFetchError);
-        function releaseCursor() {
-          finished = true;
-          if (cursorOpen) {
-            cursorOpen = false;
-            // Release the cursor
-            (async () => {
-              // This also closes the cursor
-              try {
-                await execute(releaseCursorSQL, []);
-              } finally {
-                if (!txResolved) {
-                  resolveTx();
-                  txResolved = true;
-                  cursorOpen = false;
-                }
-              }
-            })().catch((e) => {
-              console.error(`Error occurred whilst closing cursor: ${e}`);
-            });
-          }
-        }
-        // IMPORTANT: must *NOT* throw between here and the try block in the callback below
-        let remainingBatches = batch.length;
-        batch.forEach(({ resultIndex }, batchIndex) => {
-          streams[resultIndex] = asyncIteratorWithCleanup(
-            (async function* () {
-              try {
-                for (;;) {
-                  yield await getNext(batchIndex);
-                }
-              } catch (e) {
-                if (e === $$FINISHED) {
-                  return;
-                } else {
-                  throw e;
-                }
-              }
-            })(),
-            () => {
-              remainingBatches--;
-              if (remainingBatches === 0) {
-                releaseCursor();
-              }
-            },
-          );
-        });
-      })();
-      promise.then(null, (e) => {
-        console.error("UNEXPECTED ERROR!");
-        console.error(e);
-        resolveTx();
-        txResolved = true;
-        cursorOpen = false;
-        batch.forEach(({ resultIndex }) => {
-          const stream = streams[resultIndex];
-          if (isAsyncIterable(stream)) {
-            stream[Symbol.asyncIterator]().throw?.(e)?.then(null, noop);
-          }
-          const ep = Promise.reject(e);
-          // Avoid unhandled promise rejection errors
-          ep.then(null, noop);
-          streams[resultIndex] = ep;
-        });
-      });
-      promises.push(promise);
-    }
-
-    // Avoids UnhandledPromiseRejection error.
-    await Promise.allSettled(promises);
-
-    return {
-      streams: streams as Array<AsyncIterable<TOutput> | PromiseLike<never>>,
-    };
-  }
-
-  private getCursorContext(
-    context: PgExecutorContext,
-    scope: object,
-  ): CursorContext {
-    let contexts = this.cursorContexts.get(scope);
-    if (contexts === undefined) {
-      contexts = new WeakMap();
-      this.cursorContexts.set(scope, contexts);
-    }
-    let state = contexts.get(context);
-    if (state === undefined) {
-      state = { session: null, pendingReads: new Set() };
-      contexts.set(context, state);
-    }
-    return state;
-  }
-
-  private acquireCursorSession(context: PgExecutorContext, scope: object) {
-    const state = this.getCursorContext(context, scope);
-    const existing = state.session;
-    if (existing !== null) {
-      existing.holders++;
-      return existing;
-    }
-
-    const ready = Promise.withResolvers<GraphileConfig.DataplanPgClient>();
-    const finished = Promise.withResolvers<void>();
-    const pendingReads = new Set<Promise<unknown>>();
-    // An earlier read may still be queued for the only client. Let those
-    // reads finish before pinning it. Later reads join the session below.
-    const transaction = Promise.allSettled(state.pendingReads).then(() =>
-      this.withCursorTransaction(context, async (tx, canPin) => {
-        session.canPin = canPin;
-        ready.resolve(tx);
-        try {
-          await finished.promise;
-        } finally {
-          await Promise.allSettled(pendingReads);
-        }
-      }),
-    );
-    transaction.catch(ready.reject);
-    let queue = Promise.resolve();
-    let failed = false;
-    let failure: unknown;
-    const session: CursorSession = {
-      canPin: false,
-      execute: <T>(text: string, values: ReadonlyArray<SQLRawValue>) => {
-        const result = queue.then(async () => {
-          if (failed) throw failure;
-          return this._executeWithClient<T>(
-            await ready.promise,
-            text,
-            values,
-            undefined,
-            undefined,
-            false,
-          );
-        });
-        queue = result.then(noop, noop);
-        return result;
-      },
-      read: (callback) => {
-        const read = ready.promise.then((tx) => tx.withTransaction(callback));
-        pendingReads.add(read);
-        const release = () => pendingReads.delete(read);
-        read.then(release, release);
-        return read;
-      },
-      holders: 1,
-      release: async (didFail, error) => {
-        if (didFail && !failed) {
-          failed = true;
-          failure = error;
-        }
-        if (--session.holders === 0) {
-          state.session = null;
-          if (failed) {
-            finished.promise.catch(noop);
-            finished.reject(failure);
-          } else {
-            finished.resolve();
-          }
-          await transaction;
-        }
-      },
-    };
-    state.session = session;
-    return session;
-  }
-
-  private async *singleCursor<T>(
-    context: PgExecutorContext,
-    text: string,
-    values: ReadonlyArray<SQLRawValue>,
-    scope: object,
-    page: CursorPage | undefined,
-  ): AsyncGenerator<T> {
-    const name = `__cursor_${cursorCount++}__`;
-    const session = this.acquireCursorSession(context, scope);
-    const { execute, release } = session;
-    let failed = false;
-    let failure: unknown;
-    let finalRows: readonly T[];
-    try {
-      await execute(
-        `declare ${name} insensitive no scroll cursor without hold for
-${text}`,
-        values,
-      );
-      let fetchFailed = false;
-      try {
-        let remaining = page?.rowCount ?? Infinity;
-        let visible = page?.visibleCount ?? Infinity;
-        let buffered: T[] | null = null;
-        for (;;) {
-          page?.signal.throwIfAborted();
-          const fetchSize = Math.min(CURSOR_BATCH_SIZE, remaining);
-          const { rows } = await execute<T>(
-            `fetch forward ${fetchSize} from ${name}`,
-            [],
-          );
-          remaining -= rows.length;
-          const done = rows.length < fetchSize || remaining === 0;
-          if (done && buffered === null) {
-            finalRows = rows;
-            break;
-          } else if (session.canPin) {
-            yield* rows;
-          } else {
-            // Finish the read and release the transaction before any child
-            // resolver can ask the same pool for another client.
-            const count = Math.min(visible, rows.length);
-            page?.retainRows(count);
-            visible -= count;
-            (buffered ??= []).push(...rows);
-            if (done) {
-              finalRows = buffered;
-              break;
-            }
-          }
-        }
-      } catch (e) {
-        fetchFailed = true;
-        throw e;
-      } finally {
-        // A failed fetch aborts the transaction. Rollback closes the cursor.
-        if (!fetchFailed) {
-          await execute(`close ${name}`, []);
-        }
-      }
-    } catch (e) {
-      failed = true;
-      failure = e;
-      throw e;
-    } finally {
-      await release(failed, failure);
-    }
-    yield* finalRows;
   }
 
   public executeMutation<T>(

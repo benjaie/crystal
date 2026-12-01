@@ -1,6 +1,5 @@
 import type {
   __InputStaticLeafStep,
-  ConnectionHandlingResult,
   ConnectionHandlingStep,
   ExecutionDetails,
   Maybe,
@@ -57,8 +56,8 @@ export type PgStmtDeferredSQL = {
 const UNHANDLED_PLACEHOLDER = sql`(1/0) /* ERROR! Unhandled placeholder! */`;
 const UNHANDLED_DEFERRED = sql`(1/0) /* ERROR! Unhandled deferred! */`;
 
-export abstract class PgStmtBaseStep<T>
-  extends Step<Maybe<ConnectionHandlingResult<T>>>
+export abstract class PgStmtBaseStep<T = any>
+  extends Step<T>
   implements
     PgQueryRootStep,
     ConnectionHandlingStep<
