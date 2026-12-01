@@ -31,7 +31,6 @@ import {
   mergeOverlappingDeferredFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
-import { fieldSelectionsForType } from "../graphqlMergeSelectionSets.ts";
 import type {
   ErrorBehavior,
   GrafastPlanJSON,
@@ -1545,7 +1544,8 @@ export class OperationPlan {
           this.queueNextLayer(this.processGroupedFieldSet, {
             outputPlan: deferredOutputPlan,
             path,
-            planningPath: planningPath + "#",
+            // Independently scheduled defers cannot share a combined polymorphic bucket.
+            planningPath: planningPath + "#" + deferredLayerPlan.id + ".",
             polymorphicPaths,
             parentStep,
             positionType: objectType,
@@ -2736,18 +2736,6 @@ export class OperationPlan {
           return;
         }
 
-        // find all selections compatible with `type`
-        const fieldNodes = withGlobalLayerPlan(
-          layerPlan,
-          newPolymorphicPaths,
-          polymorphicPlanningPath,
-          null,
-          fieldSelectionsForType,
-          null,
-          this,
-          type,
-          selections,
-        );
         this.queueNextLayer(this.polymorphicPlanObjectType, {
           outputPlan: polymorphicOutputPlan,
           path,
@@ -2756,7 +2744,7 @@ export class OperationPlan {
           parentStep: $root,
           positionType: type,
           layerPlan,
-          fieldNodes,
+          selections,
           locationDetails,
           isNonNull,
           resolverEmulation,
@@ -2780,7 +2768,7 @@ export class OperationPlan {
       parentStep: $root,
       positionType: type,
       layerPlan: polymorphicLayerPlan,
-      fieldNodes,
+      selections,
       locationDetails,
       isNonNull,
       resolverEmulation,
@@ -2826,7 +2814,7 @@ export class OperationPlan {
         parentStep: $root,
         positionType: type,
         layerPlan: polymorphicLayerPlan,
-        selections: fieldNodes,
+        selections,
         resolverEmulation,
       });
       polymorphicOutputPlan.addChild(type, null, {
