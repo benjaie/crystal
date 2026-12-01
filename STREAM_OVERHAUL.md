@@ -15,28 +15,45 @@ Compatibility with the existing `16.1.0-*` snapshot is not required.
 
 ## Materializable collections
 
-A step can yield a `MaterializableCollection` (GMC) directly from `execute()`
-or fulfil its execution promise with one. A single GMC represents all the
-logical collections for that invocation. For example, a posts step executed for
-12 authors yields one GMC. A later invocation of the same step yields its own
-GMC.
+A step opts in to producing a `MaterializableCollection` (GMC) at plan time.
+Every successful invocation of that step's `execute()` yields one GMC,
+directly or through a promise. The same contract applies to streamed and
+unstreamed executions. Ordinary steps keep their existing result contract.
+A single GMC represents all the logical collections for that invocation. For
+example, a posts step executed for 12 authors yields one GMC. A later
+invocation of the same step yields its own GMC.
 
 The producer constructs the GMC with `new MaterializableCollection({...})`.
 The constructor sets the `$$materializableCollection` symbol so Gra*fast* can
-recognise the result. The instance has two public methods:
+recognise the result. Ordinary steps cannot depend directly on a GMC step.
+Gra*fast* provides four internal step types for accessing its results:
 
-- `pages()` opens a fresh reader at the beginning of the collection. Its
-  `getNextPage(options)` can fetch posts for all 12 authors in one query.
-  Each author's page occupies the same index as that author in the inputs.
-- `getMeta(key)` reads one metadata key across the batch. For example,
-  `getMeta("hasNextPage")` returns one boolean per author in that same order.
+- `__MetaStep` represents **one value per invocation**. The executor
+  populates it from `gmc.meta` as soon as the producer yields the GMC.
+  For example, all twelve authors can share the tuple indexes and codecs
+  needed to decode an edge cursor. The value is available synchronously,
+  even when the producer performed async work before yielding the GMC.
+- `__DataStep` represents **one named value per collection**. At plan time,
+  `$posts.getData("lastItem")` gives the caller a step. At execution time,
+  the executor calls `gmc.getData("lastItem")` and populates that step with
+  one result per author, aligned with the inputs. The producer can return
+  those results directly or through a promise. An item such as `lastItem`
+  and a pagination flag such as `hasNextPage` are both collection data.
+- `__ItemStep` represents **one item at a position in a collection**.
+  The executor calls `gmc.pages()` to open a fresh reader. One
+  `getNextPage(options)` call can fetch posts for all twelve authors. The
+  executor populates the item step in the list-item bucket from those rows.
+- `__RowsStep` represents **the complete list of rows for each parent**.
+  At plan time, `$collection.items()` returns this step. At execution time,
+  Gra*fast* drains a reader and yields the rows in source order. An empty
+  list yields `[]` and a null list yields `null`.
 
 Gra*fast* already knows the batch size from `details.count` in `execute()`.
 The GMC does not expose a separate count or per-entry status property.
 
-Before opening a reader or requesting metadata, Gra*fast* calls the optional
+Before opening a reader or requesting keyed data, Gra*fast* calls the optional
 `onPrepare` constructor callback synchronously. It reports how many readers
-Gra*fast* could open and which metadata keys it could request for this GMC.
+Gra*fast* could open and which data keys it could request for this GMC.
 This includes consumers in deferred selections that can still execute. A
 listed feature might never be requested. The producer can omit work for any
 feature outside that set.
@@ -44,11 +61,11 @@ feature outside that set.
 The callback has this signature in the constructor options:
 
 ```ts
-type CollectionMetaKey<TMeta> = keyof TMeta & string;
+type CollectionDataKey<TData> = keyof TData & string;
 
 onPrepare?(options: {
   readonly pageReaders: "none" | "one" | "many";
-  readonly metaKeys: ReadonlySet<CollectionMetaKey<TMeta>>;
+  readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
 }): void;
 ```
 
@@ -61,16 +78,16 @@ needs rows for the initial payload, it communicates how many through
 
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
-requested. If pages are possible and the metadata key set is empty, the
+requested. If pages are possible and the data key set is empty, the
 producer can omit cursor bookkeeping and lookahead used solely for page info.
 
 The producer can capture the request's `AbortSignal` from
 `ExecutionDetails.abortSignal` and pass it to the underlying data source.
 Gra*fast* owns the GMC and invokes its optional `onDestroy?(): void` callback
 exactly once. When the request is destroyed, Gra*fast* stops issuing reads and
-calls `onDestroy` immediately, even if a page or metadata read is pending.
+calls `onDestroy` immediately, even if a page or keyed data read is pending.
 The GMC initiates cancellation and handles any asynchronous cleanup it starts
-itself. Gra*fast* continues to observe every `getNextPage()` and `getMeta()`
+itself. Gra*fast* continues to observe every `getNextPage()` and `getData()`
 promise it requested, discarding late results and handling rejections.
 
 If `execute()` fulfils with a GMC after the request has ended, Gra*fast*
@@ -82,10 +99,11 @@ the producer release resources it acquired during `execute()`.
 const authorIds = details.indexMap((i) => details.values[0].at(i));
 const pages = new PostPages(authorIds, details.abortSignal);
 
-return new MaterializableCollection<Post, PostMeta>({
+return new MaterializableCollection({
+  meta: pages.cursorDetails,
   onPrepare: (options) => pages.configure(options),
   pages: () => pages.createReader(),
-  getMeta: (key) => pages.readMeta(key),
+  getData: (key) => pages.readData(key),
   onDestroy: () => pages.cancel(),
 });
 ```
@@ -95,12 +113,12 @@ return new MaterializableCollection<Post, PostMeta>({
 Each owner calls `pages()` and advances its own reader. Each reader tracks its
 position independently. The producer can fetch again for a new reader, replay
 cached rows, or replay a prefix and resume fetching from the end of the
-prefix. Metadata, `onPrepare` and `onDestroy` belong to the GMC. Readers
+prefix. Keyed data, `onPrepare` and `onDestroy` belong to the GMC. Readers
 that refetch can observe changes to the source between traversals.
 
 A reader can implement `close?(): void`. Its owner calls `close()` when it
 finishes with that reader, including when it stops early. This lets the
-producer release buffers for that traversal while other readers and metadata
+producer release buffers for that traversal while other readers and data
 consumers continue to use the GMC. The GMC retains its own `onDestroy` hook.
 
 Gra*fast* combines stream demand for list selections that use the same list
@@ -123,56 +141,58 @@ For example, when `nodes` is planned as
 use one list-item layer and one reader for compatible `edges` and `nodes`
 selections in the same delivery group.
 
-If an ordinary step still depends directly on the GMC-producing step in the
-finished plan, Gra*fast* materializes the collection before the dependent
-step executes. For each present list the dependent receives `{ meta, items }`.
-`result.items` contains the underlying row values in order. Producer metadata
-lives under `result.meta`, so `"items"` is a valid metadata key and its value
-is available as `result.meta.items`. List-item projections operate on the
-rows in `result.items`. A caller that needs an array of projected values can
-use `applyTransforms()` on the list as usual.
+### Passing the complete rows to another step
 
-### Metadata steps
-
-A plan-time metadata accessor creates an internal `__MetaStep` for a producer
-and a key. A plan diagram can display it as `__Meta<"hasNextPage">`. The step
-has an ordinary dependency on the producer. Its class identifies that use as
-a metadata read, and its key identifies the value to obtain via `getMeta`.
-
-Selections of the same key on the same producer deduplicate to one metadata
-step. For example, two aliases of `endCursor` share one `__Meta<"endCursor">`
-step, which calls `getMeta("endCursor")` once for that GMC. Both output plans
-use the step's result, including a failure, at their respective response paths.
-
-`getMeta(key)` can return `flagError(error)` at a parent's index to fail
-that metadata read for that parent. For example, an `endCursor` result of
-`[aliceCursor, flagError(bobError), null]` gives Alice her cursor, reports
-Bob's error, and yields a null cursor for the third parent. If `getMeta(key)`
-throws or its promise rejects, the read of that key fails for the whole batch.
-
-When only metadata selections are active, Gra*fast* calls `onPrepare` with
-`pageReaders: "none"` before the first metadata read. For example, it can
-compute an end cursor while discarding intermediate rows. When rows and
-metadata are both requested, metadata steps still read from the shared GMC.
-
-For PostgreSQL connections, plan `startCursor` and `endCursor` as metadata
-reads on the paginated producer. This replaces their current `first()` and
-`last()` dependencies on the rows. A `PgSelectStep` that directly yields a
-GMC could also serve list consumers without a separate `PgSelectRowsStep`.
-
-### Metadata scheduling hints
-
-The producing step can supply a plan-time hint for each metadata key:
+A plan resolver can explicitly request the rows in the parent layer:
 
 ```ts
-type CollectionMetadataHint =
+const $rows = $posts.items();
+return lambda($rows, summarizePosts);
+```
+
+Compatible calls to `$posts.items()` deduplicate to one `__RowsStep`. Its
+dependents share one materialization. The executor obtains the rows through
+`gmc.pages()`, so producers implement the same reader for this use as for
+list traversal. A GraphQL list field can use its list-item layer directly
+for both streamed and unstreamed execution.
+
+### Collection data
+
+Selections of the same key on the same producer deduplicate to one data
+step. For example, two aliases of `endCursor` share one `__Data<"endCursor">`
+step in the plan. The executor calls `gmc.getData("endCursor")` once for
+that invocation. Both output plans use the result, including a failure, at
+their respective response paths.
+
+`getData(key)` can return `flagError(error)` at a parent's index to fail
+that data read for that parent. For example, an `endCursor` result of
+`[aliceCursor, flagError(bobError), null]` gives Alice her cursor, reports
+Bob's error, and yields a null cursor for the third parent. If `getData(key)`
+throws or its promise rejects, the read of that key fails for the whole batch.
+
+When only keyed data is requested, Gra*fast* calls `onPrepare` with
+`pageReaders: "none"` before the first data read. For example, the producer
+can compute an end cursor while discarding intermediate rows.
+
+For PostgreSQL connections, plan `startCursor` and `endCursor` as keyed data
+reads on the paginated producer. An individual edge cursor uses its item
+tuple alongside the producer's cursor descriptor. That descriptor can be
+supplied via `gmc.meta` alongside the query-building details that
+`PgSelectStep` currently stores in its `m` record.
+
+### Scheduling keyed data reads
+
+The producing step can supply a plan-time hint for each data key:
+
+```ts
+type CollectionDataHint =
   | "immediate"
   | "firstItem"
   | "initialCount"
   | "complete";
 
 // Optional method on the producing step
-metaHint?(key: CollectionMetaKey<TMeta>): CollectionMetadataHint | undefined;
+dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
 ```
 
 The hint describes when the read should become cheap. For `"firstItem"`, each
@@ -184,9 +204,21 @@ when the executor passed `sizeHint: 0`.
 
 `"initialCount"` refers to fetching the initial prefix and `"complete"` to
 finishing the collection. Gra*fast* assumes `"complete"` when the method is
-absent or returns `undefined` for a key. It can request metadata earlier when
-delivery requires it. A metadata-only selection can therefore finish without
-a page consumer.
+absent or returns `undefined` for a key. If an item projection needs a data
+key, the executor can request it before running that projection. A deferred
+consumer can wait until the read becomes cheap. The producer must be able
+to answer or reject a data read independently of future page requests.
+
+### Open storage and lifetime questions
+
+The proposed owner of the live GMC is the bucket in which the producer ran.
+Item and deferred buckets can receive the populated step values. The design
+still needs to specify how the executor stores those values, signals that a
+key is ready, and recognises the last possible reader or data read. For
+example, an edge reader can finish while a deferred `endCursor` read is
+still pending. Once the cursor value or error is stored, the deferred output
+only needs that result. Exactly-once destruction and request cancellation
+must cover both stages.
 
 ## Page shape and exhaustion
 
@@ -244,16 +276,16 @@ If `getNextPage()` throws or its promise rejects, every list that was open
 when the read began fails with that error. Lists that had already closed
 keep their results. Gra*fast* makes no further page reads on that reader.
 
-Producers must still handle `getMeta(key)` after a page read fails. For
+Producers must still handle `getData(key)` after a page read fails. For
 example, a deferred `startCursor` can use the first row from a successful
 page even if a later page failed. If the failure leaves `endCursor` unknown
 for some parents, return `flagError(error)` at those indices. If the entire
-metadata read fails, throw or reject. Any pending metadata read must also
+data read fails, throw or reject. Any pending data read must also
 settle without waiting for Gra*fast* to request another page.
 
-An ordinary consumer materializes the whole list before passing it to a
-dependent step. If the collection fails halfway through, that consumer gets
-the collection error. A streamed consumer can already have delivered items
+An unstreamed list is materialized before delivery. If the collection fails
+halfway through, the list gets the collection error. A streamed consumer
+can already have delivered items
 when it learns of the failure. For a collection-level error, the error path
 identifies the list. If delivery for that list is already pending, its
 completion notice in `completed` carries the pending ID and `errors`. The
@@ -295,7 +327,7 @@ The initial payload contains two empty lists and one null list. The two
 present lists stay open because their length equals the returned size (zero).
 The null list is complete.
 
-Upfront metadata can also influence the hint. For example, when the initial
+Upfront keyed data can also influence the hint. For example, when the initial
 payload needs a start cursor, Gra*fast* can hint at least one row even with
 `initialCount: 0`. A present list still appears empty in the initial payload,
 and the reader retains any fetched items for later delivery.
