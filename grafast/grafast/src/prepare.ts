@@ -1101,7 +1101,7 @@ async function processStream(
       const entries = await abortable(
         requestContext.abortSignal,
         undefined,
-        delivery.take(100, true),
+        delivery.nextBatch(),
       );
       if (entries === undefined || requestContext.abortSignal.aborted) break;
       const scopes: CollectionScope[] = [];
