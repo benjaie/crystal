@@ -100,6 +100,8 @@ export interface LayerPlanReasonListItem {
    * If this listItem is to be streamed, the configuration for that streaming.
    */
   stream?: LayerPlanReasonListItemStream;
+  /** Populated only by the incremental executor for subsequent stream items. */
+  streamTail: boolean;
 }
 
 /** Non-branching, deferred */

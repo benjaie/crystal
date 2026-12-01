@@ -1061,6 +1061,9 @@ export class OperationPlan {
     });
   }
 
+  private readonly streamTailItemSteps: typeof this.itemStepIdByListStepIdByParentLayerPlanId =
+    Object.create(null);
+
   /**
    * Gets the item plan for a given parent list plan - this ensures we only
    * create one item plan per parent plan.
@@ -1071,10 +1074,13 @@ export class OperationPlan {
     listStep: Step<TData> | Step<TData[]>,
     depth: number,
     stream: LayerPlanReasonListItemStream | undefined,
+    streamTail: boolean,
   ): __ItemStep<TData> {
-    const itemStepIdByListStepId =
-      (this.itemStepIdByListStepIdByParentLayerPlanId[parentLayerPlan.id] ??=
-        Object.create(null));
+    const cache = streamTail
+      ? this.streamTailItemSteps
+      : this.itemStepIdByListStepIdByParentLayerPlanId;
+    const itemStepIdByListStepId = (cache[parentLayerPlan.id] ??=
+      Object.create(null));
     const itemStepId = itemStepIdByListStepId[listStep.id];
     if (itemStepId !== undefined) {
       const itemStep = this.stepTracker.getStepById(
@@ -1099,6 +1105,7 @@ export class OperationPlan {
       parentLayerPlan,
       parentStep: listStep,
       stream,
+      streamTail,
     });
     const itemStep = withGlobalLayerPlan(
       layerPlan,
@@ -2320,7 +2327,8 @@ export class OperationPlan {
         locationDetails,
       });
 
-      this.queueNextLayer(this.planListItem, {
+      const itemDetails: PlanListItemDetails = {
+        streamTail: false,
         outputPlan: listOutputPlan,
         path,
         planningPath: listItemPlanningPath,
@@ -2333,7 +2341,29 @@ export class OperationPlan {
         stream,
         locationDetails,
         resolverEmulation,
-      });
+      };
+      this.queueNextLayer(this.planListItem, itemDetails);
+      if (
+        stream !== undefined &&
+        selections !== undefined &&
+        "sources" in selections
+      ) {
+        // For later stream items GraphQL clears defer usages inherited across
+        // the list. Directives declared inside the item still apply.
+        listOutputPlan.streamTail = new OutputPlan(
+          parentLayerPlan,
+          $delivery,
+          OUTPUT_PLAN_TYPE_ARRAY,
+          locationDetails,
+        );
+        this.queueNextLayer(this.planListItem, {
+          ...itemDetails,
+          outputPlan: listOutputPlan.streamTail,
+          planningPath: listItemPlanningPath + "@tail",
+          selections: selections.sources.flatMap((source) => source.selections),
+          streamTail: true,
+        });
+      }
     } else if (isScalarType(nullableFieldType)) {
       const scalarPlanResolver = nullableFieldType.extensions?.grafast?.plan;
       const fnDescription = `${nullableFieldType.name}.plan`;
@@ -2587,6 +2617,7 @@ export class OperationPlan {
       listOutputPlan.rootStep,
       listDepth,
       stream,
+      details.streamTail,
     );
     const $sideEffect = $__item.layerPlan.latestSideEffectStep;
     try {
@@ -3831,6 +3862,7 @@ export class OperationPlan {
         }
       }
       case "listItem": {
+        if (step.layerPlan.reason.streamTail) return;
         // Should be safe to hoist so long as it doesn't depend on the
         // `__ItemStep` itself (which is just a regular dependency, so it'll be
         // checked later).
