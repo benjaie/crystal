@@ -210,6 +210,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
    * For list output plans, the output plan that describes the list children.
    */
   public child: OutputPlan | null = null;
+  public streamTail: OutputPlan<OutputPlanTypeArray> | null = null;
   public childIsNonNull = false;
   public stream: LayerPlanReasonListItemStream | undefined;
 
@@ -427,6 +428,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
   getLayerPlans(layerPlans = new Set<LayerPlan>()): Set<LayerPlan> {
     // Find all the layerPlans referenced
     layerPlans.add(this.layerPlan);
+    this.streamTail?.getLayerPlans(layerPlans);
     if (this.child !== null) {
       if (this.child.layerPlan != this.layerPlan) {
         this.child.getLayerPlans(layerPlans);
@@ -1293,7 +1295,7 @@ function makeArrayExecutor<TAsString extends boolean>(
             path: mutablePath.slice(1),
             bucket,
             bucketIndex,
-            outputPlan: childOutputPlan,
+            outputPlan: this.streamTail?.child ?? childOutputPlan,
             label:
               labelStepId != null
                 ? bucket.store.get(labelStepId)?.unaryValue()

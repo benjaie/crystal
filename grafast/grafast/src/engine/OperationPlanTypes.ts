@@ -14,7 +14,7 @@ import type {
 import type { LocationDetails, Maybe } from "../interfaces.ts";
 import type { Step } from "../step.ts";
 import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
-import type { OutputPlan, OutputPlanTypeArray } from "./OutputPlan.ts";
+import type { OutputPlan } from "./OutputPlan.ts";
 
 export type StreamDetails = {
   condition: string | boolean;
@@ -78,7 +78,7 @@ export interface PlanSelectionSetDetails
 
 export interface PlanListItemDetails
   extends CommonPlanningDetails<GraphQLList<GraphQLOutputType>> {
-  outputPlan: OutputPlan<OutputPlanTypeArray>;
+  streamTail: boolean;
   resolverEmulation: boolean;
   selections: FieldSelections | undefined;
   listDepth: number;

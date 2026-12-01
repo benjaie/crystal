@@ -798,6 +798,61 @@ it("completes a failed fragment while another contribution is pending", async ()
   }
 });
 
+it("delivers inherited deferred fields with subsequent stream items", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { id: Int!, count: Int!, title: String }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          posts: () =>
+            constant([
+              { id: 1, count: 2 },
+              { id: 3, count: 4 },
+            ]),
+        },
+      },
+    },
+  });
+  for (const initialCount of [0, 1]) {
+    const result = await grafast({
+      schema,
+      source: `query($n: Int!) {
+      posts @stream(initialCount: $n) { id ... @defer(label: "item") { title } }
+      ... @defer(label: "counts") { posts @stream(initialCount: $n) { count } }
+    }`,
+      variableValues: { n: initialCount },
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const composed = new IncrementalResult();
+    const notices = [];
+    for await (const packet of result) {
+      composed.apply(packet);
+      if ("pending" in packet) notices.push(...(packet.pending ?? []));
+      if ("incremental" in packet) {
+        for (const patch of packet.incremental ?? []) {
+          if (patch.items) {
+            assert.deepEqual(
+              JSON.parse(JSON.stringify(patch.items)),
+              [
+                { id: 1, count: 2 },
+                { id: 3, count: 4 },
+              ].slice(initialCount),
+            );
+          }
+        }
+      }
+    }
+    composed.assertComplete();
+    assert.equal(
+      notices.filter((notice) => notice.label === "counts").length,
+      initialCount,
+    );
+    assert.equal(notices.filter((notice) => notice.label === "item").length, 2);
+  }
+});
+
 it("reports an invalid stream count at its own alias", async () => {
   const schema = makeGrafastSchema({
     enableDeferStream: true,

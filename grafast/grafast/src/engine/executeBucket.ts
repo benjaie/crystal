@@ -1114,6 +1114,11 @@ function markLayerPlanAsDone(
 
   // PERF: create a JIT factory for this at planning time
   loop: for (const childLayerPlan of childLayerPlans) {
+    if (
+      childLayerPlan.reason.type === "listItem" &&
+      childLayerPlan.reason.streamTail
+    )
+      continue;
     switch (childLayerPlan.reason.type) {
       case "nullableBoundary":
       case "listItem":
