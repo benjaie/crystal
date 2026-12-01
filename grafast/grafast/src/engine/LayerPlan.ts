@@ -11,6 +11,7 @@ import {
 } from "../constants.ts";
 import { isDev } from "../dev.ts";
 import { isFlaggedValue } from "../error.ts";
+import type { DeferUsage } from "../graphqlCollectFields.ts";
 import { inspect } from "../inspect.ts";
 import type {
   BatchExecutionValue,
@@ -117,6 +118,7 @@ export interface LayerPlanReasonMutationField {
 /** Non-branching, deferred */
 export interface LayerPlanReasonDefer {
   type: "defer";
+  usages: readonly DeferUsage[];
   parentLayerPlan: LayerPlan;
   // TODO: change to labelStepId, also add ifStepId. See listItem.stream for
   // examples.

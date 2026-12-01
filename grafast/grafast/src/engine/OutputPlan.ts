@@ -13,6 +13,7 @@ import * as assert from "../assert.ts";
 import type { Bucket } from "../bucket.ts";
 import { FLAG_ERROR } from "../constants.ts";
 import { isDev } from "../dev.ts";
+import type { DeferUsage } from "../graphqlCollectFields.ts";
 import { stepADependsOnStepB, stripAnsi } from "../index.ts";
 import { inspect } from "../inspect.ts";
 import type {
@@ -82,7 +83,7 @@ export type OutputPlanTypeObject = {
    */
   mode: "object";
   typeName: string;
-  deferLabel: string | undefined;
+  deferUsages: readonly DeferUsage[] | undefined;
   /**
    * If we represent a defer then, though we aren't technically the root, we
    * will have a non-null result (unless there are errors). We do not need to
@@ -96,7 +97,7 @@ export type OutputPlanTypePolymorphicObject = {
    */
   mode: "polymorphic";
   typeNames: string[];
-  deferLabel: string | undefined;
+  deferUsages: readonly DeferUsage[] | undefined;
 };
 export type OutputPlanTypeArray = {
   /**
@@ -1619,7 +1620,7 @@ function makeObjectExecutor<TAsString extends boolean>(
             bucket,
             bucketIndex,
             outputPlan: defer,
-            label: defer.type.deferLabel,
+            usages: defer.type.deferUsages!,
           });
         }
       }
