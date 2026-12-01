@@ -1,5 +1,9 @@
 # Incremental execution in Gra*fast*
 
+This design specifies batch-wide collection reads for incremental execution. A
+page carries `{ done, results }`. Each parent can contribute a different number
+of rows to the same read.
+
 ## Protocol target
 
 This spike implements `@stream` and `@defer` according to the [incremental
@@ -25,11 +29,11 @@ Gra*fast* executes incremental selections breadth-first in batches across
 parents. A materializable collection lets the source supply a whole page of rows
 for those parents in one operation. Keep synchronous reads and projections
 synchronous. When a fetch needs I/O, one promise can cover the batch. A producer
-chooses a convenient page size on each read, and the executor retains rows in
-excess of the current delivery demand. This avoids allocating a promise or
-advancing an async iterator for each item. Legacy iterables and async iterables
-returned for list execution are materialized up front. A stream directive can
-still govern delivery of that list.
+supplies the required initial prefix for each parent, then chooses a convenient
+page size on subsequent reads. The executor retains surplus rows. This avoids
+allocating a promise or advancing an async iterator for each item. Legacy
+iterables and async iterables returned for list execution are materialized up
+front. A stream directive can still govern delivery of that list.
 
 Share one `pages()` call when compatible projections such as `edges` and `nodes`
 can use the same list-item batch. Independent delivery groups can open
@@ -50,8 +54,9 @@ projection or client demand.
 
 When `@dataplan/pg` cannot safely resume a query, for example because its
 ordering is non-unique, the GMC materializes the requested lists internally. It
-applies the query's pagination bounds. Each reader can return all rows in one
-`{ size: Infinity, items }` page. Gra*fast* uses its usual exhaustion rule.
+applies the query's pagination bounds. A reader can return all its rows in a
+single page with `done: true`. Gra*fast* can execute those buffered rows in
+several item buckets.
 
 A slow or stalled consumer holding a database client between payloads can
 exhaust the pool and deny service to other requests. To verify release, use a
@@ -144,7 +149,8 @@ onPrepare?(options: {
 `"none"` guarantees zero calls, `"one"` permits at most one call, and `"many"`
 means Gra*fast* could open more than one reader. A producer can use `"many"` to
 decide whether caching would be worthwhile. When the executor needs rows for the
-initial payload, it communicates how many through `getNextPage({ sizeHint })`.
+initial streamed payload, it passes the required per-list minimum to the first
+`getNextPage({ initialCount })` call on that traversal.
 
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
@@ -180,12 +186,11 @@ return new MaterializableCollection({
 
 ## Ownership of page reads
 
-Each owner calls `pages()` and advances its own reader. Within a traversal,
-Gra*fast* fetches and executes items batch-wide. Every parent with an open list
-advances through the same range of item positions in each batch. If two users
-both have more posts after their fifth, they advance to the next range together.
-A user with only five posts is finished and contributes no items to later
-batches. The same rule applies when executing stored rows.
+Each owner calls `pages()` and advances its own reader. A single read supplies
+results for the whole execution batch. Each parent advances by the number of
+items actually returned for it. Alice can have 40 posts ready while Bob still
+has none and both lists are open. Each list preserves its own item order.
+Consumers sharing a traversal see the same items for a given parent.
 
 Separate readers can advance independently. The producer can fetch again for a
 new reader, replay cached rows, or replay a prefix and resume fetching from the
@@ -204,15 +209,26 @@ selection, including one with `@stream(if: false)`, asks for the whole list up
 front, so all selections in that group deliver the whole list. Each selection
 retains its own output plan, response path and pending ID when streamed. Aliases
 such as `ids: posts { id }` and `counts: posts { commentCount }` can share the
-traversal when both stream. They project the same range of positions per batch.
-The shared bucket finishes executing before its output plans run, so a slow
-count can delay delivery of IDs in that batch. A schema can use separate list
-steps when independent progress matters.
+traversal when both stream. Both project the same item positions for a given
+parent. For a subsequent batch, run each output plan when every step it depends
+on has completed in the relevant bucket, including steps it reads in child
+buckets. Publish the resulting patch. IDs can then reach the client while the
+step producing counts is still executing. For the spike, finish evaluating the
+current batch's rows before evaluating the next batch on this traversal. This
+bounds retention even if the client pulls again immediately. The precise
+interaction with separately announced nested defers is a scheduling detail to
+revisit.
+
+Use the executor's step-completion point, when it has written the step's results
+and flags for that bucket. Track which of those completions an output plan
+requires, just as execution respects dependencies between steps. See
+[result storage and phase execution](grafast/grafast/src/engine/executeBucket.ts).
 
 For example, PostGraphile delivers both lists up front for
 `nodes { id } edges @stream { cursor }`. This is equivalent to an infinite
-initial count for `edges`. In a Gra*fast* schema where the two fields use
-distinct list steps, each follows its own stream directive independently.
+initial count for `edges` at the GraphQL level. The rows step uses ordinary
+full-list consumption in this case. In a Gra*fast* schema where the two fields
+use distinct list steps, each follows its own stream directive independently.
 
 Composing nested `each()` item mappings is a stretch goal for the spike. For
 example, when `nodes` is planned as
@@ -294,11 +310,9 @@ dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
 ```
 
 The hint describes when the read should become cheap. For `"firstItem"`, each
-relevant list must have yielded an item or closed. An empty array on a zero-size
-page leaves the list open, so another read is needed to learn its first item. An
-empty array on a positive-size page closes the list and satisfies the hint. The
-returned `size` determines which rule applies, even when the executor passed
-`sizeHint: 0`.
+relevant list must have yielded an item or closed. An open entry with no items
+leaves that parent's first item unknown. On a presence read, an empty array on a
+final page establishes an empty list.
 
 `"initialCount"` refers to fetching the initial prefix and `"complete"` to
 finishing the collection. Gra*fast* assumes `"complete"` when the method is
@@ -338,58 +352,76 @@ GMC live while another parent can still use it.
 
 ## Page shape and exhaustion
 
-Each `getNextPage(options)` result has the shape `{ size, items }`. The page
-size (`size`) is the maximum number of items per parent in this read. The
-producer chooses a non-negative integer or `Infinity` for each read. Gra*fast*
-accepts a returned `size: 0` only in response to `sizeHint: 0`. It rejects a
-zero-size page for any other hint, even when every list is empty. The execution
-batch size (`details.count`) is the number of parents, so
-`items.length === details.count`. Each entry is a readonly array of items,
-`null`, or a flagged error. On the first read, `null` at an index yields a null
-list and closes that index. An array means the list exists. Gra*fast* marks an
-open list exhausted when its length is less than `size`. Thus an empty array
-closes an open list on a positive-size page and leaves it open on a zero-size
-page.
-
-With `size: Infinity`, the page contains every remaining item for each open
-list. Every array has finite length, so the same comparison closes every list
-and the reader needs no further fetch. Streamed output can still deliver the
-initial prefix and retain the surplus for later payloads.
-
-Once an array has established that a list exists, a later `null` closes the list
-and preserves all items received so far. For example, if a presence check
-returned `[]` at `size: 0` and the next read returns `null`, the final list is
-`[]`. Only a `null` on the first read can yield a null list.
+One call to `getNextPage(options)` returns one batch-aligned page. The contract
+keeps one completion flag per page and carries each parent's rows directly.
 
 ```ts
-{
-  size: 3,
-  items: [
-    [alicePost4, alicePost5],
-    [bobPost4, bobPost5, bobPost6],
-    EMPTY_ARRAY,
-  ],
+type CollectionPageEntry<TItem> =
+  | readonly ExecutionResultValue<TItem>[]
+  | null
+  | FlaggedValue<Error>;
+
+interface CollectionPage<TItem> {
+  readonly done: boolean;
+  readonly results: readonly CollectionPageEntry<TItem>[];
+}
+
+interface CollectionPages<TItem> {
+  getNextPage(options: {
+    readonly initialCount: number | null;
+  }): PromiseOrDirect<CollectionPage<TItem>>;
+  close?(): void;
 }
 ```
 
-Alice's two posts are delivered and her collection is complete because `2 < 3`.
-Bob's three posts are delivered and his collection stays open. If his last post
-was `bobPost6`, an empty entry on the next positive-size read establishes that
-he is done.
+`results.length === details.count`. Each index refers to the same input across
+all reads of a traversal. For each open parent:
 
-Gra*fast* remembers completion by reader and input index. The third parent in
-the example finished on an earlier read. A producer can use `null` or a shared
-frozen empty array for such entries. Gra*fast* ignores later values at a
-completed index, including any extra rows, and preserves the original result.
-Once all parents are complete for a reader, Gra*fast* stops advancing it.
+- An array contributes its items in order. On an ordinary tail read, `[]` means
+  that parent contributed nothing this time. On the first read with a positive
+  `initialCount`, a shorter array completes that list.
+- A first-read `null` yields a null GraphQL list and closes it. On a later read,
+  `null` closes that parent's list and preserves all its items.
+- `flagError(error)` closes that parent's list with a collection-level error.
+
+After processing the entries, `page.done === true` closes all remaining lists,
+including those with final rows on this page. A producer that only knows when
+the entire traversal is exhausted can supply arrays throughout. A producer that
+knows one parent is finished can return `null` at that index on the next read.
+Gra*fast* can complete the corresponding pending stream once its buffered items
+have been delivered, even while other parents are still streaming. If the parent
+contributes its last rows on a non-final tail page, the earliest explicit
+completion for that parent is the following read.
+
+For example, after an initial presence read that established two present lists
+and a third null list:
+
+```ts
+const firstTailPage = { done: false, results: [[alice1, alice2], [], null] };
+const secondTailPage = { done: false, results: [null, [bob1], null] };
+const finalPage = { done: true, results: [null, [bob2], null] };
+```
+
+Bob stays open through his empty array. Alice can complete on the second tail
+page while Bob still has more to come. Bob receives his last post and completes
+on the final page. Ignore later entries for a closed parent. Once every parent
+has closed, drain any buffered items without another source read, even if the
+last page had `done: false`.
+
+**Progress rule.** Only the initial presence read (`initialCount: 0`) can return
+no items and leave every previously open list open. Every other read must return
+at least one item for a previously open parent or close at least one such
+parent. A positive initial count also imposes the per-list requirement below. A
+producer scanning intermediate records that yield nothing for open parents can
+continue its scan inside the same call.
 
 ## Collection and item errors
 
-A producer can return `flagError(error)` at a parent's index in `items` to
+A producer can return `flagError(error)` at a parent's index in `results` to
 report that the collection failed. That index is terminal. Other parents in the
-same page can still supply items. A flagged error _inside_ a parent's array
-belongs to the individual item and occupies its list index. The GMC reports
-failures against its execution inputs. Output plans and the incremental
+same page can still supply items. A flagged error _inside_ a parent's result
+array belongs to the individual item and occupies its list index. The GMC
+reports failures against its execution inputs. Output plans and the incremental
 execution machinery associate failures with GraphQL response paths and pending
 IDs for each affected selection.
 
@@ -401,8 +433,8 @@ Producers must still handle `getData(key)` after a page read fails. For example,
 a deferred `startCursor` can use the first row from a successful page even if a
 later page failed. If the failure leaves `endCursor` unknown for some parents,
 return `flagError(error)` at those indices. If the entire data read fails, throw
-or reject. Any pending data read must also settle without waiting for Gra*fast*
-to request another page.
+or reject. The data read must yield its values or report its error without
+waiting for Gra*fast* to request another page.
 
 An unstreamed list is materialized before delivery. If the collection fails
 halfway through, the list gets the collection error. A streamed consumer can
@@ -416,42 +448,60 @@ error that stays within a nullable item can instead accompany the delivered
 
 ## Demand and the initial payload
 
-The `sizeHint` option indicates how many additional rows Gra*fast* would like
-per parent. All parents share one hint. With `sizeHint: null`, the producer
-chooses a positive integer page size or returns a complete page with
-`size: Infinity`. The producer can choose a smaller or larger `size`. Gra*fast*
-uses the returned `size` to determine exhaustion.
+The effective GraphQL `initialCount` determines how many rows to deliver per
+list up front. Shared streamed selections use the largest applicable count.
+Gra*fast* normally requests that count on the first page read. If a keyed data
+consumer has a `"firstItem"` hint and the delivery count is zero, Gra*fast* can
+request `getNextPage({ initialCount: 1 })` on that traversal. The initial
+payload still delivers zero rows per present list. Retain the fetched rows for
+subsequent delivery. The producer must satisfy the requested per-list minimum in
+**one GMC page**, using as many underlying fetches as needed.
 
-For a stream tail, Gra*fast* first delivers any buffered surplus. For each
-subsequent read it passes `sizeHint: null` and projects the page the producer
-returns. Gra*fast* supplies a numeric hint when it has a specific demand, such
-as an initial prefix or `Infinity` when it needs the complete list. Producers
-can cap numeric hints at their usual page size.
+- For `initialCount: n` with `n > 0`, the producer must return at least `n`
+  items for each present list that has them. A shorter array promises it
+  contains the whole list and closes that index, even when the page has
+  `done: false`. An array of exactly `n` items leaves the list open unless the
+  page is final. Buffer any rows beyond the GraphQL delivery count.
+- For `initialCount: 0`, establish presence. A producer can return open empty
+  arrays for present lists, `null` for null lists, or a flagged error. A final
+  page also establishes exhaustion. It can also return rows to buffer. The
+  initial payload still contains zero items per present list.
+- For tail reads and ordinary full-list reads, pass `initialCount: null`. The
+  source chooses the distribution of rows across parents and must make progress
+  across the page. For a full list, the rows step keeps reading until every
+  parent closes. On a fresh traversal, this lets PostgreSQL answer an ordinary
+  full-list read in one statement while allowing a chunked source to deliver
+  several pages.
 
-For `@stream(initialCount: 105)`, the first call can be
-`getNextPage({ sizeHint: 105 })`. If the producer chooses `size: 100` and
-returns 100 rows for a parent, that collection stays open. Gra*fast* still needs
-five rows for its initial payload, so the next call can use `{ sizeHint: 5 }`.
-If that read returns another full 100, Gra*fast* uses five and buffers the other
-95 for later delivery. A parent with only 80 rows in the first read is already
-complete and contributes all 80 to the initial payload.
+For example, with `initialCount: 2`, a valid first page can return Alice's three
+posts and Bob's only post with
+`{ done: false, results: [[alice1, alice2, alice3], [bob1]] }`. Deliver Alice's
+first two and buffer her third. Bob's one-item prefix completes his list. If Bob
+had more posts, the producer would have to include at least his first two on
+this read.
 
-With `@stream(initialCount: 0)`, Gra*fast* can call
-`getNextPage({ sizeHint: 0 })` to establish which lists exist. A producer that
-already knows this can answer synchronously without fetching any rows:
+The source can choose an initial query that retrieves the prefix directly for
+each parent, then use a globally ordered query for the tail. Any extra rows
+returned for a parent remain buffered for delivery.
 
-```ts
-{ size: 0, items: [EMPTY_ARRAY, null, EMPTY_ARRAY] }
-```
+### Sizing item buckets
 
-The initial payload contains two empty lists and one null list. The two present
-lists stay open because their length equals the returned size (zero). The null
-list is complete.
+Fetch size belongs to the source. The executor separately targets the number of
+actual items entering a list-item bucket. With an illustrative target of 1,000
+and 100 parents with plenty of buffered rows, a slice could take ten from each.
+With 1,000 rows available from Alice alone, the same bucket can take all 1,000
+and run immediately. Don't reserve empty slots for Bob or wait for him to catch
+up. Give each parent with ready rows at least one when selecting a slice, so
+this is a soft target when more parents are ready than the target. A smaller
+ready slice can run immediately. Aliases sharing an item bucket count its rows
+once.
 
-Upfront keyed data can also influence the hint. For example, when the initial
-payload needs a start cursor, Gra*fast* can hint at least one row even with
-`initialCount: 0`. A present list still appears empty in the initial payload,
-and the reader retains any fetched items for later delivery.
+Track consumption and output indexes per parent. Feed each slice into batched
+execution and retain any surplus for later pulls. This limits concurrent
+projection work. Initial buffering still depends on the source page size and on
+how the producer obtains the initial prefixes. The number 1,000 is a starting
+point for experiments, with the setting and its application to nested and
+initial execution still to review.
 
 ## Implementation decisions for review
 
@@ -470,12 +520,10 @@ Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
   dependencies before calling it. Each surviving bucket entry carries its index
   into that invocation. Copying a dependency into a descendant bucket preserves
   the index, including when a parent occurs more than once.
-- The reader keeps one source page and an offset shared by the active parents. A
-  prefix can span several synchronous reads without allocating promises. A
-  terminal page can supply both the initial prefix and a subsequent batch.
-- Empty page entries can share a frozen array. A traversal forwards a source
-  array when it fits the delivery batch and no further read will append to it. A
-  prefix assembled across reads owns the array it appends to.
+- The reader retains surplus and tracks the next item index independently for
+  each parent. The producer can assemble the first page across several
+  underlying reads without allocating a promise per row. Forward a source array
+  when it fits the bucket and no further append is needed.
 - Each batch retains its newly created GMCs during projection. Once the output
   plans have identified the actual pending work, the executor transfers
   ownership using the producer IDs copied into each pending layer. A reader
@@ -502,13 +550,9 @@ Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
 The [page reader](grafast/grafast/src/engine/CollectionReader.ts) supplies rows
 to the [incremental publisher](grafast/grafast/src/prepare.ts).
 
-- After the initial prefix, a ready GMC page is projected in one batch. The
-  producer chooses how much work to take on across its active parents.
-  Already-materialized arrays use batches of up to 100 items per parent. A slow
-  following page must not hold back the ready batch. Keyed reads can wait for an
-  already-running page read that satisfies their scheduling hint. If no such
-  read exists, the producer answers the request independently. Waiting for
-  future consumer demand could deadlock.
+- After the initial prefix, the executor slices ready items to the bucket target
+  and publishes each output when the steps it depends on have completed. A later
+  source page must not delay a ready slice.
 - Dispatching the children of each deferred parent separately let two parents
   advance a shared list reader concurrently. Deferred projection now gathers the
   child delivery work for the whole batch before dispatching it.
@@ -575,14 +619,31 @@ SQL and the choice of pagination strategy.
   ordering. This avoids rescanning the prefix as the export grows. The original
   offset applies once. Each traversal keeps its own tuples. Reverse slicing
   materializes inside the GMC.
-- The PostgreSQL connection planner's unique-order flag alone is insufficient
-  for resuming independent statements. For example, the first column of a
-  composite primary key can be marked unique by a field's order plan. Rows tied
-  at the end of a page would disappear on the next comparison. The GMC checks
-  that the SQL order covers every column of a declared primary key or non-null
-  unique key. Other orders materialize, including nullable unique constraints
-  whose null semantics the resource metadata cannot establish. Repeated reads of
-  the same continuation size reuse their compiled SQL with fresh key values.
+- Trust the declared uniqueness of a forward order, including a custom order.
+  Reuse ordinary cursor pagination's null-aware comparisons. When the order is
+  still non-unique, or pagination is backward, materialize the requested lists
+  inside the GMC. The first spike additionally checked for a declared database
+  key. The built-in order declaration that motivated that check needs its own
+  fix (see [Out of scope tasks](#out-of-scope-tasks)).
+- On `main`, a positive stream count already uses a batched query limited per
+  identifier group, followed by a separate cursor query for the remainder. The
+  GMC can use a per-parent prefix query followed by independent, resumable
+  statements for the tail. With a zero count, PostgreSQL can establish list
+  presence without a prefix query. [Initial and remainder queries on
+  main][main-prefix]
+- Uneven tail entries permit one source query over several authors, for example
+  `where author_id = any($1) order by date, id limit 1000`. Distribute the rows
+  to the matching input positions in query order. The SQL limit here is for the
+  whole fetch. Each connection's GraphQL bounds still apply separately. To start
+  the tail, exclude each parent's own fetched prefix using its boundary. For
+  example, if Bob's prefix ends on Friday and Alice's on Monday, Alice's Tuesday
+  post must still qualify. Subsequent combined pages can resume from the last
+  ordering tuple of the previous combined page. Use an order unique across that
+  result (for example, a globally unique post ID breaks date ties). An author
+  absent from a full fetch can remain open until the combined query reaches its
+  end. A final empty SQL result can close every remaining parent with
+  `page.done` and shared empty arrays. This is an allowed source strategy. Other
+  query shapes can keep per-parent continuation keys.
 - Each PostgreSQL `pages()` call starts at the beginning with its own ordering
   keys. A deferred full read used to make an active stream slice that full
   result at the number of rows already delivered. An insertion before the
@@ -591,14 +652,21 @@ SQL and the choice of pagination strategy.
   entire list. Ordinary synchronous selections share their materialized rows.
   Bypassing that reuse for every reader repeated `count(*)` for aliases in a
   single payload. The planner already records which rows selections cross a
-  delivery boundary. PostgreSQL uses that information to preserve ordinary
-  query batching. Inlined rows and mutation results also replay their existing
-  values.
+  delivery boundary. PostgreSQL uses that information to preserve ordinary query
+  batching. Inlined rows and mutation results also replay their existing values.
+- `PgSelectStep` uses the `"firstItem"` scheduling hint for `firstItem`, the
+  data key behind `startCursor`. Remember each parent's first row as it arrives.
+  A positive prefix read establishes the first row, exhaustion or error for
+  every parent. If Gra*fast* chooses a zero-count presence read, a globally
+  ordered tail can reach that point on any page, including the final page if
+  Bob's first post arrives last. When asked for `startCursor`, answer from known
+  results or query for missing first rows without waiting for future page reads.
 - The first PostgreSQL traversal owns `firstItem`, `lastItem` and the page
-  flags. Upfront keyed reads can still use independent boundary probes. If the
-  first traversal fails or closes early, subsequent keyed reads yield errors for
-  unfinished parents, even if another traversal succeeds. Completed parents and
-  values already delivered keep their results.
+  flags. Keyed reads can reuse an established value or failure. The producer
+  must answer an unresolved key without depending on a future executor action,
+  for example with a boundary probe or by completing the remaining fetch and
+  buffering rows for page consumers. The existing early-close behaviour and the
+  details of that fallback still need review.
 - Ordinary connections initially ran independent boundary probes alongside the
   full rows query. Existing query-count assertions caught the redundant
   statements. For ordinary execution, rows and keyed data now share the same
@@ -621,17 +689,56 @@ SQL and the choice of pagination strategy.
   raw legacy patches. It now uses the shared response composer, checks errors
   and uses a temporary database for each exported schema run.
 
+### Out of scope tasks
+
+- Fix built-in attribute orders on composite keys in a separate PR. On upstream
+  `main`, for a key `(tenant_id, id)`, ordering by `tenant_id` alone can call
+  `setOrderIsUnique()` because the plugin compares only the first attribute.
+  PgSelect then skips adding tie-breakers. Cover ascending and descending
+  attribute orders and ensure a genuinely unique single-column order still
+  qualifies. This also affects ordinary cursor pagination. [Attribute-order
+  declaration on main][main-attribute-order] · [Tie-breaker on
+  main][main-tie-breaker]
+- Propagate the request's `AbortSignal` to cancel an already-submitted
+  PostgreSQL statement. The adaptor needs to target that statement safely on a
+  shared client. The spike stops subsequent reads, observes pending promises and
+  releases the client when the current database work finishes.
+
+[main-prefix]:
+  https://github.com/graphile/crystal/blob/058455965ac0301a373ff01c093f22d8511b628e/grafast/dataplan-pg/src/steps/pgSelect.ts#L3562-L3589
+[main-attribute-order]:
+  https://github.com/graphile/crystal/blob/058455965ac0301a373ff01c093f22d8511b628e/graphile-build/graphile-build-pg/src/plugins/PgOrderAllAttributesPlugin.ts#L108-L110
+[main-tie-breaker]:
+  https://github.com/graphile/crystal/blob/058455965ac0301a373ff01c093f22d8511b628e/grafast/dataplan-pg/src/steps/pgSelect.ts#L2447
+
 ### Questions for follow-up
 
-1. Which additional PostgreSQL orders justify a resumable implementation?
-   Reverse traversal, explicitly guaranteed custom orders and unique indexes
-   with `nulls not distinct` could each avoid materialization given sufficient
-   ordering metadata.
-2. Should a GraphQL.js v17 upgrade supply the draft's document validation rules
-   for every entry point? The spike targets its wire format and preserves the
-   repository's existing GraphQL.js dependency.
+Once the page contract is approved, revisit initial and nested execution
+budgets, keyed-data scheduling and PostgreSQL fallback, and execution-time
+directive checks separately from the GraphQL.js validator upgrade.
 
 ### Verification
+
+For the revision, verify that a positive initial count is satisfied for every
+open list in one GMC read, including short terminal lists, nulls, errors and
+buffered surplus. Verify a short prefix closes only that parent, a later `null`
+completes an established list while its sibling is still streaming, and the
+final page's rows are delivered before completion. Only a zero-count presence
+read may leave every parent open without returning rows. Exercise a skewed tail
+page and distinct per-parent prefix boundaries. Check item order and the counts
+observed by batched steps. With a slow counts step, verify that IDs publish when
+the steps they depend on have completed and that the next slice waits for the
+current batch's row execution to complete.
+
+For PostgreSQL, exercise a zero-count presence read and a deferred
+`startCursor`. Give one parent its first row on the final page and another none
+at all. Check that the traversal supplies the late parent's cursor and the empty
+parent's null cursor without an extra boundary query. Also exercise a one-row
+prefix read for an upfront `startCursor` with GraphQL `initialCount: 0`. Check
+that the initial payload contains the cursors and empty lists, then delivers the
+buffered first rows exactly once without refetching them.
+
+Results from the preceding spike implementation follow.
 
 - `yarn test` and the PostGraphile GraphQL.js operation exports passed on
   PostgreSQL 12, 14 and 18 with Node.js 22. This includes the schema and
@@ -660,3 +767,18 @@ template, run the command in its test name.
 ```sh
 POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001
 ```
+
+## Rejected approaches
+
+### Inferring exhaustion from a shared page size
+
+The `{ size, items }` design supplied one row array per parent and a common
+maximum length. An array shorter than `size` marked that parent complete. The
+rule fails when a source limits the whole fetch. A query for 1,000 posts can
+return all 1,000 for Alice and none for Bob, although Bob has posts later in the
+ordering. Treating Bob's empty array as terminal would drop those posts.
+
+The accompanying `sizeHint` was advisory even for the initial payload. A
+producer could keep returning Alice's rows while the executor waited for Bob's
+prefix, retaining surplus on every read. This motivated the per-list minimum on
+the first streamed read.
