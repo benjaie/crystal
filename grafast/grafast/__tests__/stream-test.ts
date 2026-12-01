@@ -2,17 +2,19 @@
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 
+import { composeIncremental, IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
-import type { AsyncExecutionResult } from "graphql";
 import { it } from "mocha";
 
 import type {
+  AsyncExecutionResult,
   ExecutionDetails,
   ExecutionResults,
   PromiseOrDirect,
 } from "../dist/index.js";
 import {
+  CollectionStep,
   connection,
   constant,
   flagError,
@@ -21,6 +23,7 @@ import {
   loadMany,
   loadOne,
   makeGrafastSchema,
+  MaterializableCollection,
   Step,
 } from "../dist/index.js";
 
@@ -126,7 +129,7 @@ it("streams with streamable step", async () => {
   for await (const payload of stream) {
     payloads.push(payload);
   }
-  expect(payloads).to.have.length(4);
+  expect(payloads).to.have.length(2);
   expect(payloads[0]).to.deep.equal({
     data: {
       list: [
@@ -134,19 +137,18 @@ it("streams with streamable step", async () => {
         { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
       ],
     },
+    pending: [
+      { id: "0", path: ["list", 0, "anotherList"] },
+      { id: "1", path: ["list", 1, "anotherList"] },
+    ],
     hasNext: true,
   });
   expect(payloads[1]).to.deep.equal({
-    path: ["list", 0, "anotherList", 2],
-    data: { id: 3 },
-    hasNext: true,
-  });
-  expect(payloads[2]).to.deep.equal({
-    path: ["list", 1, "anotherList", 2],
-    data: { id: 4 },
-    hasNext: true,
-  });
-  expect(payloads[3]).to.deep.equal({
+    incremental: [
+      { id: "0", items: [{ id: 3 }] },
+      { id: "1", items: [{ id: 4 }] },
+    ],
+    completed: [{ id: "0" }, { id: "1" }],
     hasNext: false,
   });
 });
@@ -173,7 +175,7 @@ it("streams with non-streamable step", async () => {
   for await (const payload of stream) {
     payloads.push(payload);
   }
-  expect(payloads).to.have.length(4);
+  expect(payloads).to.have.length(2);
   expect(payloads[0]).to.deep.equal({
     data: {
       list: [
@@ -181,24 +183,23 @@ it("streams with non-streamable step", async () => {
         { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
       ],
     },
+    pending: [
+      { id: "0", path: ["list", 0, "anotherList"] },
+      { id: "1", path: ["list", 1, "anotherList"] },
+    ],
     hasNext: true,
   });
   expect(payloads[1]).to.deep.equal({
-    path: ["list", 0, "anotherList", 2],
-    data: { id: 3 },
-    hasNext: true,
-  });
-  expect(payloads[2]).to.deep.equal({
-    path: ["list", 1, "anotherList", 2],
-    data: { id: 4 },
-    hasNext: true,
-  });
-  expect(payloads[3]).to.deep.equal({
+    incremental: [
+      { id: "0", items: [{ id: 3 }] },
+      { id: "1", items: [{ id: 4 }] },
+    ],
+    completed: [{ id: "0" }, { id: "1" }],
     hasNext: false,
   });
 });
 
-it("bounds source pulls while the client is paused and closes on return", async () => {
+it("materializes a legacy async iterable before delivering its empty prefix", async () => {
   let pulls = 0;
   const closed = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
@@ -231,10 +232,9 @@ it("bounds source pulls while the client is paused and closes on return", async 
   expect((await iterator.next()).value?.data).to.deep.equal({ rows: [] });
   await started.promise;
   await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(pulls).to.be.within(1, 101);
+  expect(pulls).to.equal(1000);
   await iterator.return?.();
   await closed.promise;
-  expect(pulls).to.be.lessThan(1000);
 });
 
 it("replays an async loadMany result for repeated parent keys", async () => {
@@ -264,13 +264,12 @@ it("replays an async loadMany result for repeated parent keys", async () => {
   if (!(Symbol.asyncIterator in stream)) {
     throw new Error("Expected streamed rows");
   }
-  const rows: number[][] = [[], [], []];
-  for await (const payload of stream) {
-    if ("path" in payload && payload.path != null) {
-      const [, parent, , item] = payload.path;
-      rows[Number(parent)][Number(item)] = Number(payload.data);
-    }
-  }
+  const result = new IncrementalResult();
+  for await (const payload of stream) result.apply(payload);
+  result.assertComplete();
+  const rows = result.data.parents.map(
+    (parent: { rows: number[] }) => parent.rows,
+  );
   expect(calls).to.deep.equal([[1, 2]]);
   expect(rows).to.deep.equal([
     [1, 11],
@@ -304,19 +303,11 @@ it("preserves null entries and errors in the streamed tail", async () => {
   if (!(Symbol.asyncIterator in stream)) {
     throw new Error("Expected streamed rows");
   }
-  const data: unknown[] = [];
-  const errors: unknown[] = [];
-  for await (const payload of stream) {
-    if ("path" in payload && payload.path != null) {
-      data[Number(payload.path[1])] = payload.data;
-    } else if (payload.data != null) {
-      data.push(...(payload.data as { rows: unknown[] }).rows);
-    }
-    for (const error of payload.errors ?? []) {
-      errors.push([error.path, error.message]);
-    }
-  }
-  expect(data).to.deep.equal([1, null, null, 4]);
+  const result = new IncrementalResult();
+  for await (const payload of stream) result.apply(payload);
+  result.assertComplete();
+  const errors = result.errors.map((error) => [error.path, error.message]);
+  expect(result.data.rows).to.deep.equal([1, null, null, 4]);
   expect(errors).to.deep.equal([[["rows", 2], "row failed"]]);
 });
 
@@ -390,9 +381,8 @@ it("only pulls the skipped rows, page and requested lookahead from a connection"
     if (Symbol.asyncIterator in result) {
       const patches = [];
       for await (const patch of result) patches.push(patch);
-      expect(patches.map((patch) => patch.data)).to.deep.include(3);
-      expect(patches.map((patch) => patch.data)).to.deep.include({
-        pageInfo: { hasNextPage: true },
+      expect(composeIncremental(patches)).to.deep.equal({
+        data: { page: { nodes: [3], pageInfo: { hasNextPage: true } } },
       });
       expect(pulls).to.equal(4);
     } else {
@@ -545,31 +535,21 @@ for (const initialCount of [0, 1]) {
     for await (const payload of result) {
       payloads.push(payload);
     }
-    expect(payloads.shift()).to.deep.equal({
+    expect(payloads[0]).to.deep.equal({
       data: { rows: initialCount === 0 ? [] : [1] },
+      pending: [{ id: "0", path: ["rows"] }],
       hasNext: true,
     });
-    if (initialCount === 0) {
-      expect(payloads.shift()).to.deep.equal({
-        path: ["rows", 0],
-        data: 1,
-        hasNext: true,
-      });
-    }
-    const failure = payloads.shift();
-    expect(failure?.data).to.equal(null);
+    const composed = composeIncremental(payloads);
+    expect(composed.data).to.deep.equal({ rows: [1, null, 3] });
     expect(
-      failure?.errors?.map((error) => [error.message, error.path]),
+      composed.errors?.map((error) => [error.message, error.path]),
     ).to.deep.equal([["bad row", ["rows", 1]]]);
-    expect(payloads).to.deep.equal([
-      { path: ["rows", 2], data: 3, hasNext: true },
-      { hasNext: false },
-    ]);
   });
 }
 
 async function streamRowsWithDeferredDetail(
-  rows: () => AsyncGenerator<number>,
+  rows: () => Iterator<number>,
   loadDetail: (ids: readonly number[]) => Promise<readonly number[]>,
 ) {
   const schema = makeGrafastSchema({
@@ -577,7 +557,41 @@ async function streamRowsWithDeferredDetail(
       "type Query { rows: [Row!]! } type Row { id: Int!, detail: Int! }",
     enableDeferStream: true,
     objects: {
-      Query: { plans: { rows: () => lambda(constant(0), rows) } },
+      Query: {
+        plans: {
+          rows() {
+            class Rows extends CollectionStep<number> {
+              execute() {
+                return new MaterializableCollection<number>({
+                  meta: undefined,
+                  pages() {
+                    const iterator = rows();
+                    return {
+                      getNextPage({ sizeHint }) {
+                        const size = Math.min(100, sizeHint ?? 100);
+                        const items: number[] = [];
+                        while (items.length < size) {
+                          const entry = iterator.next();
+                          if (entry.done) break;
+                          items.push(entry.value);
+                        }
+                        return { size, items: [items] };
+                      },
+                      close() {
+                        iterator.return?.();
+                      },
+                    };
+                  },
+                  getData() {
+                    throw new Error("Unexpected data request");
+                  },
+                });
+              }
+            }
+            return new Rows().items();
+          },
+        },
+      },
       Row: {
         plans: {
           id: ($id: Step<number>) => $id,
@@ -602,7 +616,7 @@ it("advances a parent stream while batching and bounding its nested defers", asy
   const secondStarted = Promise.withResolvers<void>();
   const sizes: number[] = [];
   let pulled = 0;
-  async function* rows() {
+  function* rows() {
     while (pulled < 201) {
       yield pulled++;
     }
@@ -618,59 +632,35 @@ it("advances a parent stream while batching and bounding its nested defers", asy
     return ids;
   });
   try {
-    expect((await iterator.next()).value?.data).to.deep.equal({ rows: [] });
-    for (let id = 0; id < 200; id++) {
-      expect((await iterator.next()).value).to.deep.equal({
-        path: ["rows", id],
-        data: { id },
-        hasNext: true,
-      });
-    }
+    const composed = new IncrementalResult();
+    const read = async () => {
+      const { value, done } = await iterator.next();
+      if (done) throw new Error("Unexpected end of response");
+      composed.apply(value);
+    };
+    await read();
+    expect(composed.data).to.deep.equal({ rows: [] });
+    while (composed.data.rows.length < 200) await read();
+    expect(composed.data.rows).to.deep.equal(
+      Array.from({ length: 200 }, (_, id) => ({ id })),
+    );
     await secondStarted.promise;
     expect(pulled).to.equal(200);
     expect(sizes).to.deep.equal([100, 100]);
 
     second.resolve();
-    const details: number[] = [];
-    let lastParentDelivered = false;
-    while (details.length < 101) {
-      const { value } = await iterator.next();
-      if (value == null || !("path" in value)) {
-        throw new Error(
-          "Expected a row or a deferred detail before completion",
-        );
-      }
-      const id = value.path?.[1] as number;
-      if (id === 200 && !lastParentDelivered) {
-        expect(value).to.deep.equal({
-          path: ["rows", id],
-          data: { id },
-          hasNext: true,
-        });
-        lastParentDelivered = true;
-      } else {
-        expect(value).to.deep.equal({
-          path: ["rows", id],
-          data: { detail: id },
-          hasNext: true,
-        });
-        details.push(id);
-      }
-    }
-    expect(details).to.have.members(
-      Array.from({ length: 101 }, (_, i) => i + 100),
+    while (composed.data.rows[200]?.detail !== 200) await read();
+    expect(composed.data.rows.slice(100)).to.deep.equal(
+      Array.from({ length: 101 }, (_, i) => ({ id: i + 100, detail: i + 100 })),
     );
     expect(sizes).to.deep.equal([100, 100, 1]);
-
     first.resolve();
-    for (let id = 0; id < 100; id++) {
-      expect((await iterator.next()).value).to.deep.equal({
-        path: ["rows", id],
-        data: { detail: id },
-        hasNext: true,
-      });
-    }
-    expect((await iterator.next()).value).to.deep.equal({ hasNext: false });
+    while (composed.data.rows[99]?.detail !== 99) await read();
+    composed.assertComplete();
+    expect(composed.errors).to.be.empty;
+    expect(composed.data.rows).to.deep.equal(
+      Array.from({ length: 201 }, (_, id) => ({ id, detail: id })),
+    );
     expect((await iterator.next()).done).to.equal(true);
   } finally {
     first.resolve();
@@ -685,7 +675,7 @@ it("closes the parent source when cancelled with two deferred batches pending", 
   const started = Promise.withResolvers<void>();
   let pulled = 0;
   let batches = 0;
-  async function* rows() {
+  function* rows() {
     try {
       while (true) {
         yield pulled++;
@@ -703,9 +693,8 @@ it("closes the parent source when cancelled with two deferred batches pending", 
   });
   try {
     await iterator.next(); // Initial payload
-    for (let i = 0; i < 200; i++) {
-      await iterator.next();
-    }
+    await iterator.next(); // First 100 parents
+    await iterator.next(); // Next 100 parents
     await started.promise;
     await iterator.return?.();
     await closed.promise;

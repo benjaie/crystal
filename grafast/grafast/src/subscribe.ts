@@ -1,11 +1,8 @@
-import type {
-  AsyncExecutionResult,
-  ExecutionArgs,
-  ExecutionResult,
-} from "graphql";
+import type { ExecutionArgs, ExecutionResult } from "graphql";
 import type { PromiseOrValue } from "graphql/jsutils/PromiseOrValue.js";
 
 import { withGrafastArgs } from "./execute.ts";
+import type { AsyncExecutionResult } from "./incrementalResult.ts";
 import type { GrafastExecutionArgs } from "./index.ts";
 import type { SubscribeEvent } from "./interfaces.ts";
 import { getGrafastMiddleware } from "./middleware.ts";

@@ -2,11 +2,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 import { expect } from "chai";
-import type { AsyncExecutionResult, ExecutionResult } from "graphql";
+import type { ExecutionResult } from "graphql";
 import { Kind, parse, valueFromASTUntyped } from "graphql";
 import JSON5 from "json5";
 import { it } from "mocha";
 
+import type { AsyncExecutionResult } from "../../dist/index.js";
 import { grafast } from "../../dist/index.js";
 import { planToMermaid } from "../../dist/mermaid.js";
 import {

@@ -36,7 +36,8 @@ export async function snapshot(
   const expected = await readSnapshot(filePath);
   if (
     !process.env.CI &&
-    (expected == null || (allowUpdate && shouldUpdateSnapshot(filePath)))
+    ((expected == null && UPDATE_SNAPSHOTS === undefined) ||
+      (allowUpdate && shouldUpdateSnapshot(filePath)))
   ) {
     if (expected !== actual) {
       const relative = path.relative(process.cwd(), filePath);

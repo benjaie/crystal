@@ -11,7 +11,7 @@ import * as graphql from "graphql";
 
 import * as assert from "../assert.ts";
 import type { Bucket } from "../bucket.ts";
-import { $$streamMore, FLAG_ERROR } from "../constants.ts";
+import { FLAG_ERROR } from "../constants.ts";
 import { isDev } from "../dev.ts";
 import { stepADependsOnStepB, stripAnsi } from "../index.ts";
 import { inspect } from "../inspect.ts";
@@ -24,8 +24,9 @@ import type { Step } from "../step.ts";
 import { stringifyJSON, stringifyString } from "../tamedevilUtils.ts";
 import { pathsFromAncestorToTargetLayerPlan } from "../utils.ts";
 import type { PayloadRoot } from "./executeOutputPlan.ts";
-import type { LayerPlan, LayerPlanReasonListItem } from "./LayerPlan.ts";
+import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
 import { hasParentLayerPlan } from "./LayerPlan.ts";
+import { $$listContinuation, type InitialList } from "./ListDelivery.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
 const debugVerbose = debug.extend("verbose");
@@ -209,6 +210,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
    */
   public child: OutputPlan | null = null;
   public childIsNonNull = false;
+  public stream: LayerPlanReasonListItemStream | undefined;
 
   /**
    * For polymorphic output plans, the Object output plan for each specific type.
@@ -552,14 +554,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
           );
         }
         const childIsNonNull = this.childIsNonNull;
-        const directLayerPlanChild = getDirectLayerPlanChild(
-          this.layerPlan,
-          this.child.layerPlan,
-        );
-        const canStream =
-          directLayerPlanChild.reason.type === "listItem" &&
-          !!directLayerPlanChild.reason.stream;
-
+        const canStream = this.stream !== undefined;
         if (childIsNonNull) {
           if (canStream) {
             this.execute = arrayExecutor_nonNullable_streaming;
@@ -1198,6 +1193,15 @@ function makeArrayExecutor<TAsString extends boolean>(
           `GrafastInternalError<365fd45e-2939-411b-92a6-4f6875d8fbd3>: ${this} has no child output plan?!`,
         );
       }
+      const stream = canStream ? this.stream : undefined;
+      if (
+        stream?.initialCountStepId != null &&
+        (stream.ifStepId == null ||
+          bucket.store.get(stream.ifStepId)?.unaryValue() !== false) &&
+        bucket.store.get(stream.initialCountStepId)?.unaryValue() < 0
+      ) {
+        throw new GraphQLError("initialCount must be a positive integer");
+      }
       const childOutputPlan = this.child;
       const l = bucketRootValue.length;
       let string: string | undefined;
@@ -1278,13 +1282,11 @@ function makeArrayExecutor<TAsString extends boolean>(
         }
       }
       if (canStream) {
-        const stream = (bucketRootValue as any)[$$streamMore] as
-          | AsyncIterableIterator<any>
-          | undefined;
-        if (stream !== undefined) {
-          const labelStepId = (
-            childOutputPlan.layerPlan as LayerPlan<LayerPlanReasonListItem>
-          ).reason.stream?.labelStepId;
+        const continuation = (bucketRootValue as InitialList)[
+          $$listContinuation
+        ];
+        if (continuation !== undefined) {
+          const labelStepId = stream?.labelStepId;
           root.streams.push({
             root,
             path: mutablePath.slice(1),
@@ -1295,7 +1297,8 @@ function makeArrayExecutor<TAsString extends boolean>(
               labelStepId != null
                 ? bucket.store.get(labelStepId)?.unaryValue()
                 : undefined,
-            stream,
+            continuation,
+            nonNullItem: childIsNonNull,
             startIndex: bucketRootValue.length,
           });
         }

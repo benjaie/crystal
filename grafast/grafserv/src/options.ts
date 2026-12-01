@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
+import type { AsyncExecutionResult } from "grafast";
 import { isAsyncIterable, isDev, isSafeError } from "grafast";
-import type { AsyncExecutionResult, ExecutionResult } from "grafast/graphql";
+import type { ExecutionResult } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 
 import type { MaskErrorFn } from "./interfaces.ts";
@@ -111,6 +112,14 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const maskPayload = (payload: any) => {
     if (payload.errors !== undefined) {
       payload.errors = payload.errors.map(maskError);
+    }
+    for (const group of [payload.incremental, payload.completed]) {
+      if (group !== undefined) {
+        for (const entry of group) {
+          if (entry.errors !== undefined)
+            entry.errors = entry.errors.map(maskError);
+        }
+      }
     }
     return payload;
   };

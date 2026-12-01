@@ -16,7 +16,6 @@ import type {
   GrafastResultsList,
   Maybe,
   PromiseOrDirect,
-  StepOptimizeOptions,
   UnbatchedExecutionExtra,
 } from "../interfaces.ts";
 import { promiseWithResolve } from "../promiseWithResolve.ts";
@@ -291,7 +290,7 @@ export interface ConnectionHandlingStep<
     TNodeStep
   >,
   TCursorValue = string,
-> extends Step<Maybe<ConnectionHandlingResult<TItem>>>,
+> extends Step,
     Pick<
       ConnectionOptimizedStep<TItem, TNodeStep, TEdgeStep, TCursorValue>,
       "parseCursor" | "nodeForItem" | "edgeForItem" | "listItem"
@@ -403,12 +402,14 @@ export class ConnectionStep<
     TEdgeDataStep
   >,
   TCursorValue = string,
-  TCollectionStep extends StepRepresentingList<
+  TCollectionStep extends
+    | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
+    | Step<AsyncIterable<TItem> | Iterable<TItem>> = StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
     TCursorValue
-  > = StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>,
+  >,
 > extends Step<ConnectionResult<TItem> | null> {
   static $$export = {
     moduleName: "grafast",
@@ -418,6 +419,7 @@ export class ConnectionStep<
 
   private neededCollection = false;
   private collectionDepId: number;
+  private collectionRef: number | null = null;
   /**
    * null = unknown
    */
@@ -471,7 +473,17 @@ export class ConnectionStep<
         this.paramsDepId = this.addUnaryDependency($params);
         subplan.applyPagination($params);
       }
-      this.collectionDepId = this.addDependency(subplan);
+      if (
+        subplan.collectionPlan !== undefined &&
+        this.collectionPaginationSupport.full
+      ) {
+        this.collectionDepId = this.addDependency(
+          subplan.collectionPlan.getMeta(),
+        );
+        this.collectionRef = this.addRef(subplan);
+      } else {
+        this.collectionDepId = this.addDependency(subplan);
+      }
     } else {
       const $params = new ConnectionParamsStep<TCursorValue>(null);
       this.paramsDepId = this.addUnaryDependency($params);
@@ -486,7 +498,11 @@ export class ConnectionStep<
   }
 
   public getSubplan(): TCollectionStep {
-    return this.getDepOptions(this.collectionDepId).step as TCollectionStep;
+    return (
+      this.collectionRef === null
+        ? this.getDepOptions(this.collectionDepId).step
+        : this.getRef(this.collectionRef)
+    ) as TCollectionStep;
   }
 
   private _getSubplan() {
@@ -511,7 +527,7 @@ export class ConnectionStep<
     if (needsCollection) {
       this.neededCollection = true;
     }
-    return this.getDepOptions(this.collectionDepId).step as TCollectionStep &
+    return this.getSubplan() as TCollectionStep &
       Partial<
         ConnectionOptimizedStep<TItem, TNodeStep, TEdgeStep, TCursorValue>
       >;
@@ -762,7 +778,7 @@ export class ConnectionStep<
     );
     return (
       items.length === 1 &&
-      !items[0].step._materializeIterable &&
+      items[0].step.dependents.length === 1 &&
       this.listGroups.size === 1
     );
   }
@@ -810,7 +826,10 @@ export class ConnectionStep<
   }
 
   /** @internal */
-  public _items() {
+  public _items(): Step {
+    const collection = this.getSubplan().collectionPlan;
+    if (collection !== undefined && this.collectionRef !== null)
+      return collection.items();
     return this.withMyLayerPlan(() =>
       this.operationPlan.cacheStep(
         this,
@@ -920,6 +939,11 @@ export class ConnectionStep<
       // The main collection is not actually fetched, so we don't need to do
       // any pagination stuff. Could be they just wanted `totalCount` for
       // example.
+      return indexMap(() => EMPTY_CONNECTION_RESULT);
+    }
+    if (this.collectionRef !== null) {
+      // Preparing a native collection validates its pagination arguments.
+      // Its rows and page information each have their own delivery group.
       return indexMap(() => EMPTY_CONNECTION_RESULT);
     }
     const collectionDep = values[this.collectionDepId];
@@ -1215,7 +1239,12 @@ export class EdgeStep<
       0,
       "GrafastInternalError<89cc75cd-ccaf-4b7e-873f-a629c36d55f7>: item must be first dependency",
     );
-    this.connectionRefId = this.addRef($connection);
+    this.connectionRefId = this.addRef(
+      $connection,
+      $connection.getSubplan().collectionPlan === undefined
+        ? null
+        : "A native collection supplies edge rows independently of the connection object",
+    );
   }
 
   public get(fieldName: string) {
@@ -1326,12 +1355,14 @@ export function connection<
     TEdgeDataStep
   >,
   TCursorValue = any,
-  TCollectionStep extends StepRepresentingList<
+  TCollectionStep extends
+    | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
+    | Step<AsyncIterable<TItem> | Iterable<TItem>> = StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
     TCursorValue
-  > = StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>,
+  >,
   TFieldArgs extends BaseGraphQLArguments = any,
 >(
   step: TCollectionStep,
@@ -1382,11 +1413,13 @@ export type ItemsStep<TStep extends StepRepresentingList<any>> =
   TStep extends StepWithItems ? ReturnType<TStep["items"]> : TStep;
 
 export function itemsOrStep<
-  T extends Step<Maybe<readonly any[]>> | StepWithItems,
+  T extends
+    | Step<Maybe<readonly any[] | Iterable<any> | AsyncIterable<any>>>
+    | StepWithItems,
 >($step: T): Step<Maybe<readonly any[]>> {
   return "items" in $step && typeof $step.items === "function"
     ? $step.items()
-    : $step;
+    : ($step as Step<Maybe<readonly any[]>>);
 }
 
 function encodeNumericCursor(index: number | readonly number[]): string {
@@ -1717,6 +1750,18 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
       any,
       any
     >;
+    const native = $connection.getSubplan().collectionPlan;
+    if (native !== undefined) {
+      if (key === "hasNextPage" || key === "hasPreviousPage") {
+        $connection.setNeedsHasMore(key);
+        return native.getData(key);
+      } else if (key === "startCursor" || key === "endCursor") {
+        $connection.requireItems(key);
+        return $connection.cursorPlan(
+          native.getData(key === "startCursor" ? "firstItem" : "lastItem"),
+        );
+      }
+    }
     const deferred =
       currentLayerPlan().deferBoundaryDepth >
       $connection.layerPlan.deferBoundaryDepth;
@@ -1772,11 +1817,11 @@ export class ConnectionItemsStep extends Step {
   };
 
   public isSyncAndSafe = false;
-  public cloneStreams = true;
 
   constructor($connection: ConnectionStep<any, any, any, any, any, any>) {
     super();
     this.addStrongDependency($connection);
+    this._stepOptions.walkIterable = true;
   }
 
   public getConnection() {
@@ -1788,12 +1833,6 @@ export class ConnectionItemsStep extends Step {
       any,
       any
     >;
-  }
-
-  public optimize(_options: StepOptimizeOptions): Step {
-    // If false, connection guarantees an array
-    this.cloneStreams = this.getConnection().mightStream();
-    return this;
   }
 
   public deduplicate(_peers: readonly ConnectionItemsStep[]) {

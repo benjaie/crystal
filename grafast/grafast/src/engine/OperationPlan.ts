@@ -27,6 +27,7 @@ import {
 import type { Constraint } from "../constraints.ts";
 import {
   graphqlCollectFields,
+  mergeOverlappingDeferredFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
 import { fieldSelectionsForType } from "../graphqlMergeSelectionSets.ts";
@@ -81,17 +82,16 @@ import {
   stepHasToRecord,
   stepHasToSpecifier,
 } from "../step.ts";
-import { __cloneStream, __CloneStreamStep } from "../steps/__cloneStream.ts";
+import { __ListDeliveryStep } from "../steps/__listDelivery.ts";
 import type { __TrackedValueStepWithDollars } from "../steps/__trackedValue.ts";
+import { __RowsStep } from "../steps/collection.ts";
 import { itemsOrStep } from "../steps/connection.ts";
 import { constant, ConstantStep } from "../steps/constant.ts";
 import { isSkippableEach } from "../steps/each.ts";
-import { FirstStep } from "../steps/first.ts";
 import {
   graphqlResolver,
   graphqlResolveType,
 } from "../steps/graphqlResolver.ts";
-import { LastStep } from "../steps/last.ts";
 import { timeSource } from "../timeSource.ts";
 import type { Sudo } from "../utils.ts";
 import {
@@ -547,7 +547,6 @@ export class OperationPlan {
 
     this.lap("finalizeOutputPlans");
 
-    this.finalize();
     this.lap("finalizeOperationPlan");
 
     this.phase = "ready";
@@ -1592,6 +1591,9 @@ export class OperationPlan {
       newSelectionSetDigest(resolverEmulation),
       isMutation,
     );
+    if (groupedFieldSet.deferred !== undefined) {
+      mergeOverlappingDeferredFields(groupedFieldSet);
+    }
     const objectTypeFields = objectType.getFields();
     this.queueNextLayer(this.processGroupedFieldSet, {
       outputPlan,
@@ -2242,7 +2244,7 @@ export class OperationPlan {
             ? `#${streamDetails.initialCount.id}|${streamDetails.if.id}|${streamDetails.label.id}`
             : ""
         }]`;
-      let $list = withGlobalLayerPlan(
+      const $list = withGlobalLayerPlan(
         parentLayerPlan,
         polymorphicPaths,
         listItemPlanningPath,
@@ -2251,38 +2253,7 @@ export class OperationPlan {
         null,
         $step,
       );
-      if ($list !== $step) {
-        $list._stepOptions.stream = $step._stepOptions.stream;
-      }
-
-      // Clone the stream
-      if ($list._stepOptions.stream) {
-        $list = withGlobalLayerPlan(
-          parentLayerPlan,
-          polymorphicPaths,
-          listItemPlanningPath,
-          null,
-          __cloneStream,
-          null,
-          $list,
-        );
-        $list._stepOptions.stream = $step._stepOptions.stream;
-      }
-
-      $list._stepOptions.walkIterable = true;
-      const listOutputPlan = new OutputPlan(
-        parentLayerPlan,
-        $list,
-        OUTPUT_PLAN_TYPE_ARRAY,
-        locationDetails,
-      );
-      parentOutputPlan.addChild(parentObjectType, responseKey, {
-        type: "outputPlan",
-        outputPlan: listOutputPlan,
-        isNonNull,
-        locationDetails,
-      });
-
+      const $rows = isSkippableEach($list) ? $list.getListStep() : $list;
       const stream: LayerPlanReasonListItemStream | undefined = streamDetails
         ? {
             // These are already marked as internal dependencies
@@ -2291,6 +2262,36 @@ export class OperationPlan {
             labelStepId: streamDetails.label.id,
           }
         : undefined;
+
+      const $delivery = withGlobalLayerPlan(
+        parentLayerPlan,
+        polymorphicPaths,
+        listItemPlanningPath,
+        null,
+        () =>
+          this.cacheStep(
+            $rows,
+            "list delivery",
+            null,
+            () => new __ListDeliveryStep($rows),
+          ),
+      );
+      $delivery.demands.push(stream ?? null);
+      if (streamDetails != null)
+        $rows._recordListStream(streamDetails.condition ?? true);
+      const listOutputPlan = new OutputPlan(
+        parentLayerPlan,
+        $delivery,
+        OUTPUT_PLAN_TYPE_ARRAY,
+        locationDetails,
+      );
+      listOutputPlan.stream = stream;
+      parentOutputPlan.addChild(parentObjectType, responseKey, {
+        type: "outputPlan",
+        outputPlan: listOutputPlan,
+        isNonNull,
+        locationDetails,
+      });
 
       this.queueNextLayer(this.planListItem, {
         outputPlan: listOutputPlan,
@@ -2553,18 +2554,10 @@ export class OperationPlan {
       resolverEmulation,
     } = details;
 
-    // "see through" a list transform step that's only doing `each(...)` (and
-    // no stream), and deduplicate so we only get one layer plan and one
-    // `__Item` step.
-    // IMPORTANT: we still need to use $list below otherwise we won't get the
-    // right mapped items.
-    const $listForItem =
-      stream == null && isSkippableEach($list) ? $list.getListStep() : $list;
-
     const $__item = this.itemStepForListStep(
       parentLayerPlan,
       listItemPlanningPath,
-      $listForItem,
+      listOutputPlan.rootStep,
       listDepth,
       stream,
     );
@@ -3497,26 +3490,7 @@ export class OperationPlan {
       return EMPTY_ARRAY;
     }
 
-    // NOTE: Streams have no peers - we cannot reference the stream more than
-    // once (and we aim to not cache the stream because we want its entries to
-    // be garbage collected) - however if we're already fetching the list then
-    // we shouldn't fetch it again via stream... We should deduplicate a stream
-    // to return a non-stream.
-
-    if (step._stepOptions.stream != null) {
-      // Streams have no peers - we cannot reference the stream more
-      // than once (and we aim to not cache the stream because we want its
-      // entries to be garbage collected).
-      //
-      // HOWEVER! There may be lifecycle parts that need to be called... So
-      // call the function with an empty array; ignore the result.
-
-      // TODO: remove this if block when we implement the new stream/defer -
-      // deduplicating a stream should be fine. (Not subscriptions though - may
-      // need a check for that!)
-
-      return EMPTY_ARRAY;
-    }
+    if (step._stepOptions.stream === true) return EMPTY_ARRAY;
 
     if (this.stepTracker.internalDependencies.has(step)) {
       // PERF: we need to set up correct tracking, then internal deps can be deduped
@@ -3533,7 +3507,6 @@ export class OperationPlan {
       constructor: stepConstructor,
       peerKey,
       isSyncAndSafe,
-      cloneStreams,
       implicitSideEffectStep,
     } = sstep;
     // const streamInitialCount = sstep._stepOptions.stream?.initialCount;
@@ -3550,10 +3523,9 @@ export class OperationPlan {
           possiblyPeer !== step &&
           !possiblyPeer.hasSideEffects &&
           possiblyPeer.implicitSideEffectStep === implicitSideEffectStep &&
-          possiblyPeer.cloneStreams === cloneStreams &&
           possiblyPeer.isSyncAndSafe === isSyncAndSafe &&
           isPeerLayerPlan(possiblyPeer.layerPlan, layerPlan) &&
-          possiblyPeer._stepOptions.stream == null &&
+          possiblyPeer._stepOptions.stream !== true &&
           possiblyPeer.peerKey === peerKey
           // && possiblyPeer._stepOptions.stream?.initialCount === streamInitialCount
         ) {
@@ -3592,9 +3564,8 @@ export class OperationPlan {
           rawPossiblyPeer === step ||
           rawPossiblyPeer.hasSideEffects ||
           rawPossiblyPeer.implicitSideEffectStep !== implicitSideEffectStep ||
-          rawPossiblyPeer.cloneStreams !== cloneStreams ||
           rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-          rawPossiblyPeer._stepOptions.stream != null ||
+          rawPossiblyPeer._stepOptions.stream === true ||
           rawPossiblyPeer.constructor !== stepConstructor ||
           rawPossiblyPeer.peerKey !== peerKey
           // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
@@ -3664,9 +3635,8 @@ export class OperationPlan {
               rawPossiblyPeer.hasSideEffects ||
               rawPossiblyPeer.implicitSideEffectStep !==
                 implicitSideEffectStep ||
-              rawPossiblyPeer.cloneStreams !== cloneStreams ||
               rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-              rawPossiblyPeer._stepOptions.stream != null ||
+              rawPossiblyPeer._stepOptions.stream === true ||
               rawPossiblyPeer.constructor !== stepConstructor ||
               rawPossiblyPeer.peerKey !== peerKey
               // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
@@ -3754,6 +3724,8 @@ export class OperationPlan {
    * deduplication.
    */
   private hoistStep(step: Step) {
+    if (step instanceof __ListDeliveryStep || step instanceof __RowsStep)
+      return;
     if (this.isImmoveable(step)) {
       return;
     }
@@ -4542,19 +4514,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         }
         const $flagDep = sudo($flag).dependencies[0];
         this.stepTracker.replaceStep($flag, $flagDep);
-      } else if ($step instanceof __CloneStreamStep) {
-        const $clone = sudo($step);
-        const $dep = $clone.dependencies[0];
-        if (
-          $dep.dependents.length === 1 &&
-          $dep.layerPlan.ancestry[$dep.layerPlan.deferBoundaryDepth] ===
-            $clone.layerPlan.ancestry[$clone.layerPlan.deferBoundaryDepth]
-        ) {
-          $dep.cloneStreams = false;
-          $dep._stepOptions.walkIterable ||= $clone._stepOptions.walkIterable;
-          $dep._stepOptions.stream ||= $clone._stepOptions.stream;
-          this.stepTracker.replaceStep($clone, $dep);
-        }
       }
     }
   }
@@ -5135,8 +5094,47 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       }
     }
 
+    for (const step of this.stepTracker.activeSteps) {
+      if (!(step instanceof __ListDeliveryStep)) continue;
+      const source = sudo(step).dependencies[0];
+      for (const demand of step.demands) {
+        if (demand === null) continue;
+        for (const id of [
+          demand.ifStepId,
+          demand.initialCountStepId,
+          demand.labelStepId,
+        ]) {
+          if (id == null) continue;
+          const input = this.stepTracker.getStepById(id);
+          ensurePlanAvailableInLayer(input, step.layerPlan, null);
+          if (
+            source instanceof __RowsStep &&
+            source.dependents.length === 1 &&
+            input.layerPlan.depth <= source.layerPlan.depth
+          ) {
+            ensurePlanAvailableInLayer(input, source.layerPlan, null);
+          }
+        }
+      }
+    }
+
     // Populate copyPlanIds for output plans' rootStepId
     this.stepTracker.allOutputPlans.forEach((outputPlan) => {
+      const stream = outputPlan.stream;
+      if (stream !== undefined) {
+        for (const id of [
+          stream.ifStepId,
+          stream.initialCountStepId,
+          stream.labelStepId,
+        ]) {
+          if (id != null)
+            ensurePlanAvailableInLayer(
+              this.stepTracker.getStepById(id),
+              outputPlan.layerPlan,
+              null,
+            );
+        }
+      }
       ensurePlanAvailableInLayer(
         outputPlan.rootStep,
         outputPlan.layerPlan,
@@ -5147,119 +5145,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     for (const layerPlan of this.stepTracker.layerPlans) {
       if (layerPlan !== null) {
         layerPlan.finalize();
-      }
-    }
-  }
-
-  private finalize(): void {
-    // processRoot groups continuations within one payload. A list used
-    // below another list or a deferred fragment has a different owner.
-    const canShareOutput = (step: Step) => {
-      const outputs = this.stepTracker.outputPlansByRootStep.get(step);
-      if (outputs === undefined) {
-        return true;
-      }
-      for (const output of outputs) {
-        if (!output.layerPlan.canShareListWith(step.layerPlan)) {
-          return false;
-        }
-      }
-      return true;
-    };
-    for (const step of this.stepTracker.activeSteps) {
-      const stream = step._stepOptions.stream;
-      if (stream !== null && stream !== true) {
-        step._recordListStream(stream.condition ?? true);
-        if (step instanceof __CloneStreamStep) {
-          sudo(step).dependencies[0]._recordListStream(
-            stream.condition ?? true,
-          );
-        }
-      }
-      if (
-        !step.cloneStreams &&
-        !step._stepOptions.walkIterable &&
-        !step.dependents.some(({ step }) => step instanceof __CloneStreamStep)
-      ) {
-        continue;
-      }
-      const projections: Step[] = [];
-      let incompatible = false;
-      const outputs = this.stepTracker.outputPlansByRootStep.get(step);
-      const hasOutput = (outputs?.size ?? 0) > 0;
-      const layerUses = this.stepTracker.layerPlansByParentStep.get(step);
-      const hasLayerUse =
-        (layerUses?.size ?? 0) > 0 ||
-        (this.stepTracker.layerPlansByDependentStep.get(step)?.size ?? 0) > 0 ||
-        (this.stepTracker.layerPlansByRootStep.get(step)?.size ?? 0) > 0;
-      for (const { step: consumer } of step.dependents) {
-        if (
-          consumer instanceof __CloneStreamStep &&
-          (projections.length === 0 ||
-            consumer.layerPlan === projections[0].layerPlan) &&
-          consumer.implicitSideEffectStep === step.implicitSideEffectStep &&
-          consumer._stepOptions.walkIterable &&
-          consumer._stepOptions.stream != null &&
-          consumer.layerPlan.canShareListWith(step.layerPlan) &&
-          consumer.dependents.every(({ step }) => step instanceof __ItemStep) &&
-          canShareOutput(consumer)
-        ) {
-          projections.push(consumer);
-        } else if (consumer instanceof FirstStep) {
-          step._needsFirstItem = true;
-        } else if (
-          consumer instanceof LastStep &&
-          !consumer.isSyncAndSafe &&
-          consumer.layerPlan.deferBoundaryDepth >
-            step.layerPlan.deferBoundaryDepth &&
-          consumer.layerPlan.canShareListWith(step.layerPlan, true)
-        ) {
-          step._needsLastItem = true;
-        } else {
-          incompatible = true;
-        }
-      }
-      if (
-        !incompatible &&
-        projections.length > 0 &&
-        !step._stepOptions.walkIterable &&
-        !hasOutput &&
-        !hasLayerUse
-      ) {
-        step._streamProjections = projections;
-      } else {
-        // A consumer in a descendant layer can run more than once for an entry.
-        const consumers = step.dependents.filter(
-          ({ step }) => !(step instanceof __ItemStep),
-        );
-        const walked = step._stepOptions.walkIterable;
-        step._materializeIterable =
-          consumers.length + (walked || hasOutput || hasLayerUse ? 1 : 0) > 1 ||
-          (walked && !canShareOutput(step)) ||
-          (!walked && hasLayerUse && !hasOutput && consumers.length === 0) ||
-          consumers.some(
-            ({ step: consumer }) =>
-              consumer.layerPlan !== step.layerPlan &&
-              consumer.layerPlan.ancestry
-                .slice(step.layerPlan.depth + 1)
-                .some(
-                  (layer) =>
-                    layer.reason.type !== "nullableBoundary" &&
-                    layer.reason.type !== "defer" &&
-                    layer.reason.type !== "polymorphic",
-                ),
-          );
-        step._lazyMaterialization =
-          step._materializeIterable &&
-          !walked &&
-          !hasOutput &&
-          !hasLayerUse &&
-          consumers.every(
-            ({ step }) =>
-              step instanceof __CloneStreamStep ||
-              (!step.isSyncAndSafe &&
-                (step instanceof FirstStep || step instanceof LastStep)),
-          );
       }
     }
   }
@@ -5745,7 +5630,7 @@ type QueueTuple<T extends CommonPlanningDetails> = [
 function isSafeForUnbatched(step: UnbatchedExecutableStep): boolean {
   // Never run (potential) stream steps as unbatched, otherwise they won't be
   // able to stream!
-  if (step._stepOptions.stream) return false;
+  if (step._stepOptions.walkIterable || step._stepOptions.stream) return false;
   // Non-unary steps are safe for unbatched execution
   if (step._isUnary === false) return true;
   // Unary steps are only safe for unbatched execution _if_ their polymorphic

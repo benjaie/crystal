@@ -1,14 +1,11 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
-import {
-  type AsyncExecutionResult,
-  type ExecutionResult,
-  GraphQLError,
-} from "graphql";
+import { type ExecutionResult, GraphQLError } from "graphql";
 import { it } from "mocha";
 
 import type {
+  AsyncExecutionResult,
   ExecutionDetails,
   ExecutionResults,
   FieldArgs,

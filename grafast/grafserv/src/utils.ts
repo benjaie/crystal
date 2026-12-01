@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 
 import type { execute, GrafastExecutionArgs, subscribe } from "grafast";
 import { hookArgs, SafeError, stripAnsi } from "grafast";
-import type { ExecutionArgs, FormattedExecutionResult } from "grafast/graphql";
+import type { ExecutionArgs } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 import type {
   OperationResult,
@@ -37,31 +37,22 @@ export const sleep = (ms: number) => {
   };
 };
 
-interface ObjMap<T> {
-  [key: string]: T;
+interface FormattedErrors {
+  errors?: readonly graphql.GraphQLFormattedError[];
 }
 
-/**
- * `FormattedExecutionPatchResult` type definition copied from
- * {@link https://github.com/graphql/graphql-js/blob/v16.1.0-experimental-stream-defer.6/src/execution/execute.ts#L177-L187};
- * MIT license, copyright GraphQL Contributors
- */
-interface FormattedExecutionPatchResult<
-  TData = ObjMap<unknown> | unknown,
-  TExtensions = ObjMap<unknown>,
-> {
-  errors?: ReadonlyArray<graphql.GraphQLFormattedError>;
-  data?: TData | null;
-  path?: ReadonlyArray<string | number>;
-  label?: string;
-  hasNext: boolean;
-  extensions?: TExtensions;
-}
-
-// TODO: remove this ANSI-removal hack!
 export function handleErrors(
-  payload: FormattedExecutionResult | FormattedExecutionPatchResult,
+  payload: FormattedErrors & {
+    readonly incremental?: readonly FormattedErrors[];
+    readonly completed?: readonly FormattedErrors[];
+  },
 ): void {
+  formatErrors(payload);
+  for (const patch of payload.incremental ?? []) formatErrors(patch);
+  for (const completion of payload.completed ?? []) formatErrors(completion);
+}
+
+function formatErrors(payload: FormattedErrors) {
   if (payload.errors !== undefined) {
     (payload.errors as any[]) = payload.errors.map((e) => {
       const obj =
@@ -344,13 +335,8 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
     onError(_ctx, _id, _payload, errors) {
       return errors.map(instance.dynamicOptions.maskError);
     },
-    onNext(ctx, id, payload, args, result) {
-      if (result.errors) {
-        return {
-          ...result,
-          errors: result.errors.map(instance.dynamicOptions.maskError),
-        };
-      }
+    onNext(_ctx, _id, _payload, _args, result) {
+      return instance.dynamicOptions.maskPayload(result);
     },
     async execute(args: ExecutionArgs) {
       const eargs = args as ExtendedExecutionArgs;
