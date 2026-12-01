@@ -25,9 +25,9 @@ The producer constructs the GMC with `new MaterializableCollection({...})`.
 The constructor sets the `$$materializableCollection` symbol so Gra*fast* can
 recognise the result. The instance has two public methods:
 
-- `getNextPage(options)` advances the producer and returns a batch of pages.
-  In the example, one call can fetch posts for all 12 authors in one query. Each
-  author's page occupies the same index as that author in the execution inputs.
+- `pages()` opens a fresh reader at the beginning of the collection. Its
+  `getNextPage(options)` can fetch posts for all 12 authors in one query.
+  Each author's page occupies the same index as that author in the inputs.
 - `getMeta(key)` reads one metadata key across the batch. For example,
   `getMeta("hasNextPage")` returns one boolean per author in that same order.
 
@@ -50,7 +50,7 @@ onPrepare?(options: {
 }): void;
 ```
 
-`pages: false` rules out all calls to `getNextPage()` for this GMC.
+`pages: false` rules out all calls to `pages()` for this GMC.
 When the executor needs rows for the initial payload, it communicates how
 many through `getNextPage({ sizeHint })`.
 
@@ -79,7 +79,7 @@ const pages = new PostPages(authorIds, details.abortSignal);
 
 return new MaterializableCollection<Post, PostMeta>({
   onPrepare: (options) => pages.configure(options),
-  getNextPage: (options) => pages.readNextPage(options),
+  pages: () => pages.createReader(),
   getMeta: (key) => pages.readMeta(key),
   onDestroy: () => pages.cancel(),
 });
@@ -87,12 +87,11 @@ return new MaterializableCollection<Post, PostMeta>({
 
 ## Ownership of page reads
 
-Each GMC has a single consumer of `getNextPage()`: either a step that fully
-materializes the collection, or the executor driving a list-item layer. Once
-a step has materialized the collection, its dependents consume the resulting
-lists. Multiple steps can request metadata from the same GMC, including when
-there is no consumer of pages. Metadata access does not grant a step ownership
-of page reads.
+Each owner calls `pages()` and advances its own reader. Each reader tracks its
+position independently. The producer can fetch again for a new reader, replay
+cached rows, or replay a prefix and resume fetching from the end of the
+prefix. Metadata and lifecycle callbacks belong to the GMC. Readers that
+refetch can observe changes to the source between traversals.
 
 Gra*fast* combines stream demand for list selections that use the same list
 step in the same delivery group. They share the list-item bucket for each
@@ -105,6 +104,8 @@ For example, PostGraphile delivers both lists up front for
 `nodes { id } edges @stream { cursor }`. This is equivalent to an infinite
 initial count for `edges`. In a Gra*fast* schema where the two fields use
 distinct list steps, each follows its own stream directive independently.
+When a deferred selection and an upfront stream use the same list step, their
+distinct list-item layers can open separate readers on the same GMC.
 
 ### Metadata steps
 
@@ -124,19 +125,10 @@ that metadata read for that parent. For example, an `endCursor` result of
 Bob's error, and yields a null cursor for the third parent. If `getMeta(key)`
 throws or its promise rejects, the read of that key fails for the whole batch.
 
-After compatible item projections have been merged, the planner inspects the
-producer's direct dependents, ignoring `__MetaStep`s for page ownership:
-
-- When only metadata selections are active, Gra*fast* tells the returned GMC
-  at execution time that it will never call `getNextPage()` on that instance.
-  The GMC receives this guarantee before its first metadata read. For example,
-  it can compute an end cursor while discarding intermediate rows that no
-  page consumer will request.
-- With a single `__ItemStep` remaining, its list-item layer owns page reads.
-- With any other value consumer, or multiple distinct item layers remaining,
-  Gra*fast* materializes the lists once. Ordinary dependents receive plain
-  arrays for present lists. Metadata steps retain access to the same GMC and
-  share results for each requested key.
+When only metadata selections are active, Gra*fast* passes `pages: false` to
+`onPrepare` before the first metadata read. For example, the producer can
+compute an end cursor while discarding intermediate rows. When rows and
+metadata are both requested, metadata steps still read from the shared GMC.
 
 For PostgreSQL connections, plan `startCursor` and `endCursor` as metadata
 reads on the paginated producer. This replaces their current `first()` and
@@ -207,11 +199,11 @@ Alice's two posts are delivered and her collection is complete because
 last post was `bobPost6`, an empty entry on the next positive-size read
 establishes that he is done.
 
-Gra*fast* remembers completion by input index. The third parent in the example
-finished on an earlier read. A producer can use `null` or a shared frozen
-empty array for such entries. Gra*fast* ignores every later value at a
+Gra*fast* remembers completion by reader and input index. The third parent
+in the example finished on an earlier read. A producer can use `null` or a
+shared frozen empty array for such entries. Gra*fast* ignores later values at a
 completed index, including any extra rows, and preserves the original result.
-Once all parents are complete, Gra*fast* stops reading pages.
+Once all parents are complete for a reader, Gra*fast* stops advancing it.
 
 ## Collection and item errors
 
@@ -225,7 +217,7 @@ paths and pending IDs for each affected selection.
 
 If `getNextPage()` throws or its promise rejects, every list that was open
 when the read began fails with that error. Lists that had already closed
-keep their results. Gra*fast* makes no further page reads on that GMC.
+keep their results. Gra*fast* makes no further page reads on that reader.
 
 Producers must still handle `getMeta(key)` after a page read fails. For
 example, a deferred `startCursor` can use the first row from a successful
