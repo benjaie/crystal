@@ -748,9 +748,22 @@ it("retains every introspection subfield when deferred selections overlap", asyn
     source:
       '{ t: __type(name: "Query") { name } ... @defer { t: __type(name: "Query") { kind } } }',
   });
-  expect(result).to.deep.equal({
-    data: { t: { name: "Query", kind: "OBJECT" } },
-  });
+  if (!(Symbol.asyncIterator in result))
+    throw new Error("Expected deferred introspection");
+  const packets = [];
+  for await (const packet of result) packets.push(packet);
+  expect(packets).to.deep.equal([
+    {
+      data: { t: { name: "Query" } },
+      pending: [{ id: "0", path: [] }],
+      hasNext: true,
+    },
+    {
+      incremental: [{ id: "0", subPath: ["t"], data: { kind: "OBJECT" } }],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    },
+  ]);
 });
 
 it("preserves incremental selections inside an introspection fragment", async () => {
@@ -764,7 +777,8 @@ it("preserves incremental selections inside an introspection fragment", async ()
     t: __type(name:"Query") { ...TypeInfo }
   }
   fragment TypeInfo on __Type {
-    fields { name ... @defer(label:"types") { type { kind } } }
+    fields { name }
+    ... @defer(label:"types") { fields { type { kind } } }
   }`,
   });
   if (!(Symbol.asyncIterator in result))
@@ -774,11 +788,13 @@ it("preserves incremental selections inside an introspection fragment", async ()
   expect(packets).to.deep.equal([
     {
       data: { t: { fields: [{ name: "id" }] } },
-      pending: [{ id: "0", path: ["t", "fields", 0], label: "types" }],
+      pending: [{ id: "0", path: ["t"], label: "types" }],
       hasNext: true,
     },
     {
-      incremental: [{ id: "0", data: { type: { kind: "SCALAR" } } }],
+      incremental: [
+        { id: "0", subPath: ["fields", 0], data: { type: { kind: "SCALAR" } } },
+      ],
       completed: [{ id: "0" }],
       hasNext: false,
     },
