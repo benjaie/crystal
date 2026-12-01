@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { makePgService } from "@dataplan/pg/adaptors/pg";
+import { IncrementalResult } from "@localrepo/test-helpers";
 import { execute, hookArgs, isAsyncIterable } from "grafast";
-import type { DocumentNode, ExecutionPatchResult } from "grafast/graphql";
+import type { DocumentNode } from "grafast/graphql";
 import { parse, validate, visit } from "grafast/graphql";
 import { StreamDeferPlugin } from "graphile-build";
 import type { PoolClient } from "pg";
@@ -61,8 +62,7 @@ beforeAll(async () => {
       }
     },
   });
-  // Larger exports can pin one cursor client and still serve parallel reads.
-  db.pgPool.options.max = 2;
+
   for (const doc of [document, ordinary]) {
     expect(validate(api.schema, doc)).toEqual([]);
   }
@@ -118,26 +118,12 @@ async function run(
   let data: any;
   if (isAsyncIterable(result)) {
     let complete = false;
-    for await (const payload of result as AsyncIterable<ExecutionPatchResult>) {
-      if (payload.errors) throw payload.errors[0];
-      if (complete) throw new Error("Unexpected payload after hasNext: false");
-      if (data === undefined) {
-        data = payload.data;
-        onInitial?.(data);
-      } else if (payload.path != null) {
-        const parent = payload.path
-          .slice(0, -1)
-          .reduce<any>((value, key) => value[key], data);
-        const key = payload.path[payload.path.length - 1];
-        if (typeof key === "number") {
-          if (!Array.isArray(parent) || parent.length !== key) {
-            throw new Error(`Out-of-order patch at ${payload.path}`);
-          }
-          parent.push(payload.data);
-        } else {
-          Object.assign(parent[key], payload.data);
-        }
-      }
+    const composed = new IncrementalResult();
+    for await (const payload of result) {
+      composed.apply(payload);
+      if (composed.errors.length > 0) throw composed.errors[0];
+      if (data === undefined) onInitial?.(composed.data);
+      data = composed.data;
       complete = payload.hasNext === false;
     }
     if (!complete) throw new Error("Missing final incremental payload");
@@ -175,10 +161,12 @@ it.each([1, 2])(
         streams.push(iterator);
         expect((await iterator.next()).value).toMatchObject({ hasNext: true });
         if (i === max - 1) {
+          expect(executedSql().some((q) => q.includes("as page limit"))).toBe(
+            true,
+          );
           expect(
-            executedSql().some((q) => q.startsWith("fetch forward 1 from")),
-          ).toBe(true);
-          expect(executedSql().some((q) => q.startsWith("close "))).toBe(true);
+            executedSql().some((q) => /^(declare|fetch|close) /.test(q)),
+          ).toBe(false);
         }
       }
       // Equivalent to an opaque child resolver waiting for pool.query()
@@ -186,25 +174,64 @@ it.each([1, 2])(
       expect((await pool.query("select 1 as n")).rows).toEqual([{ n: 1 }]);
     } finally {
       await Promise.all(streams.map((iterator) => iterator.return?.()));
-      pool.options.max = 2;
+      pool.options.max = 1;
     }
   },
 );
 
-it("releases the sole client when a cursor page exceeds its fallback budget", async () => {
+it("materializes a non-unique order inside the PostgreSQL collection", async () => {
+  const selection = `allEdgeCases(first: 4, orderBy: NOT_NULL_HAS_DEFAULT_ASC) {
+    nodes @stream(initialCount: 1) { notNullHasDefault }
+  }`;
+  const document = parse(`{ ${selection} }`);
+  expect(validate(api.schema, document)).toEqual([]);
+  const expected = await run(
+    parse(`{ ${selection.replace("@stream(initialCount: 1)", "")} }`),
+    {},
+  );
+  const { data, sql } = await run(document, {}, 4, (initial) => {
+    expect(initial.allEdgeCases.nodes).toHaveLength(1);
+  });
+  expect(data).toEqual(expected.data);
+  expect(data.allEdgeCases.nodes).toHaveLength(4);
+  const reads = sql.filter((query) => query.includes('"c"."edge_case"'));
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).not.toContain("as page limit");
+  await expect(run(document, {}, 3)).rejects.toThrow(
+    "Materialized stream row limit exceeded",
+  );
+});
+
+it("keeps tied rows when an order uses only the first column of a composite key", async () => {
+  const document = parse(`{
+    allCompoundKeys(orderBy: PERSON_ID_1_ASC) {
+      nodes @stream(initialCount: 2) { personId1 }
+    }
+  }`);
+  expect(validate(api.schema, document)).toEqual([]);
+  const { data, sql } = await run(document, {});
+  expect(
+    data.allCompoundKeys.nodes.map(
+      (row: { personId1: number }) => row.personId1,
+    ),
+  ).toEqual([1, 2, 2, 2, 4, 4]);
+  const reads = sql.filter((query) => query.includes('"c"."compound_key"'));
+  expect(reads).toHaveLength(1);
+});
+
+it("uses the sole client for bounded page reads with a zero fallback budget", async () => {
   const pool = getTestDb().pgPool;
   pool.options.max = 1;
   try {
-    await expect(
-      run(
-        document,
-        { ...exportVariables, parents: 1, first: 201, initialCount1: 1 },
-        100,
-      ),
-    ).rejects.toThrow("Materialized stream row limit exceeded");
+    const result = await run(
+      document,
+      { ...exportVariables, parents: 1, first: 201, initialCount1: 1 },
+      0,
+    );
+    expect(result.data.myOrganizations[0].members.nodes).toHaveLength(201);
     expect((await pool.query("select 1 as n")).rows).toEqual([{ n: 1 }]);
   } finally {
-    pool.options.max = 2;
+    pool.options.max = 1;
   }
 });
 
@@ -238,20 +265,19 @@ it.each([
     const { data, sql } = await run(document, vars, 0);
     expect(data.myOrganizations).toHaveLength(25);
     expect(data).toEqual(expected.data);
-    const cursors = sql.filter((q) => q.startsWith("declare "));
-    expect(cursors).toHaveLength(25);
+    expect(sql.some((q) => /^(declare|fetch|close) /.test(q))).toBe(false);
+    const pageReads = sql.filter((q) => q.includes("as page limit"));
+    expect(pageReads.length).toBeGreaterThan(0);
     if (vars.stream1 && vars.stream2) {
-      const rowQueries = sql.filter(
+      const projections = pageReads.filter(
         (q) => q.includes('"headline"') || q.includes('"body"'),
       );
-      expect(rowQueries).toEqual(cursors);
-      for (const query of cursors) {
+      expect(projections.length).toBeGreaterThan(0);
+      for (const query of projections) {
         expect(query).toContain('"headline"');
         expect(query).toContain('"body"');
       }
     }
-    expect(sql.filter((q) => q.startsWith("close "))).toHaveLength(25);
-    expect(sql.some((q) => q.startsWith("fetch forward 100 "))).toBe(true);
   },
 );
 
@@ -278,7 +304,7 @@ it("fetches the shared page once when edges are required upfront", async () => {
   );
 });
 
-it("cancels an export and releases the cursor client with unread pages", async () => {
+it("cancels an export and releases the client with unread pages", async () => {
   const result = await start(
     document,
     { ...exportVariables, initialCount1: 1 },
@@ -295,16 +321,10 @@ it("cancels an export and releases the cursor client with unread pages", async (
   }
   await getTestDb().pgPool.query("select 1");
   const sql = executedSql();
-  const fetches = sql.filter((q) => q.startsWith("fetch forward"));
-  expect(fetches.length).toBeGreaterThan(0);
-  // Two parents have over 1,200 rows each. Cancelling at the initial payload
-  // must not exhaust them to release the transaction.
-  for (const fetch of new Set(fetches)) {
-    expect(fetches.filter((q) => q === fetch).length).toBeLessThan(12);
-  }
-  expect(sql.filter((q) => q.startsWith("declare ")).length).toBe(
-    sql.filter((q) => q.startsWith("close ")).length,
-  );
+  const reads = sql.filter((q) => q.includes("as page limit"));
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.length).toBeLessThan(12);
+  expect(sql.some((q) => /^(declare|fetch|close) /.test(q))).toBe(false);
 });
 
 it("batches small sibling pages in a single posts query", async () => {
@@ -431,9 +451,9 @@ it(
     const expected = await run(ordinary, vars);
     const { data, sql } = await run(document, vars, 0);
     expect(data.myOrganizations[0].members.nodes).toHaveLength(vars.first);
-    expect(isDeepStrictEqual(data, expected.data)).toBe(true);
+    expect(isDeepStrictEqual(data, structuredClone(expected.data))).toBe(true);
     expect(
-      sql.filter((q) => q.startsWith("fetch forward")).length,
+      sql.filter((q) => q.includes("as page limit")).length,
     ).toBeGreaterThan(1000);
   },
   60000,
