@@ -2,16 +2,82 @@
 
 ## Protocol target
 
-Gra*fast* will replace its pre-June 2023 `@stream` and `@defer` protocol with
-the [incremental delivery draft][incremental-spec]. This is a breaking change.
-Output plans and their result types will be redesigned to emit the modern
-protocol. Protocol tests will cover pending notices, incremental results and
-completion notices, correlated by ID.
+This spike implements `@stream` and `@defer` according to the [incremental
+delivery draft (#1110)][incremental-spec]. GraphQL.js v17 is the reference
+for wire compatibility. Test the payloads a client receives, including
+pending notices, incremental results, errors and completion notices
+correlated by ID. Allow the batch sizes and delivery orderings permitted by
+the draft. See the [GraphQL.js v17 incremental execution examples][v17].
 
-GraphQL.js v17 is the likely compatibility target for incremental delivery.
-Compatibility with the existing `16.1.0-*` snapshot is not required.
+The new output plans and result types replace the pre-June 2023 protocol.
+The spike permits breaking changes to execution APIs and drops compatibility
+with the GraphQL.js v16 incremental implementation used by the existing
+`16.1.0-*` snapshot. Compatibility work for existing callers can follow
+once the new execution model has been exercised.
 
 [incremental-spec]: https://github.com/graphql/graphql-spec/pull/1110/changes
+[v17]: https://www.graphql-js.org/api-v17/execution/#experimentalexecuteincrementally
+
+## Execution priorities
+
+Gra*fast* executes incremental selections breadth-first in batches across
+parents. A materializable collection lets the source supply a whole page
+of rows for those parents in one operation. Keep synchronous reads and
+projections synchronous. When a fetch needs I/O, one promise can cover the
+batch. A producer chooses a convenient page size on each read, and the
+executor retains rows in excess of the current delivery demand. This avoids
+allocating a promise or advancing an async iterator for each item. Legacy
+iterables and async iterables returned for list execution are materialized
+up front. A stream directive can still govern delivery of that list.
+
+Share one `pages()` call when compatible projections such as `edges` and
+`nodes` can use the same list-item batch. Independent delivery groups can
+open independent readers on the same collection. In particular, deferred
+`nodes` can materialize later while streamed `edges` delivers its prefix.
+
+Gra*fast* owns scheduling, batching, reader lifetime and output. It is
+data-source independent. PostgreSQL query construction, pagination and
+client management belong in `@dataplan/pg`.
+
+### PostgreSQL connection lifetime
+
+`@dataplan/pg` replaces PostgreSQL server cursors for incremental delivery
+with source-controlled page queries. A reader keeps its pagination state
+between calls. Each page fetch finishes its database work and releases its
+client and any transaction it acquired before waiting for another page,
+downstream projection or client demand.
+
+A slow or stalled consumer holding a database client between payloads can
+exhaust the pool and deny service to other requests. To verify release, use
+a one-client pool, pause delivery between pages, and run an unrelated query
+through the pool. The query must be able to finish while delivery is paused.
+
+## Spike acceptance criteria
+
+- Migrate `PgSelectStep` to the plan-time GMC opt-in and exercise it through
+  ordinary and incremental PostGraphile queries. Remove the superseded
+  execution paths for per-item streams, stream distributors and PostgreSQL
+  server cursors. GraphQL `@stream` is delivered through the new executor.
+- Preserve the final composed GraphQL data and errors. All existing JSON5
+  files, including `*.errors.json5`, are fixed expectations. Some incremental
+  fixtures store a sequence of legacy payloads. Compose that sequence in
+  the test harness and compare it to the composed #1110 result. Assertions
+  about individual payloads can change to check the new protocol.
+- Allow local regeneration of SQL, plan diagrams, schema and module snapshots
+  with the command below. A difference in result data or errors must fail
+  the test. Check the final change set for added, modified or deleted JSON5
+  files, including snapshots created by a local test run.
+
+```sh
+UPDATE_SNAPSHOTS=sql,mermaid,graphql,mjs yarn test
+```
+
+For acceptance, run `yarn test` again with snapshot updates disabled, along
+with `yarn typecheck:tests` and `yarn lint`. All checks run by pull request
+CI must pass, including the build, PostgreSQL test matrix, PostGraphile
+export suites, ESLint, Prettier, dependency and documentation checks.
+See the [test workflow](.github/workflows/test.yml) and
+[lint workflow](.github/workflows/lint.yml).
 
 ## Materializable collections
 
