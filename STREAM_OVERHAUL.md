@@ -226,18 +226,25 @@ key, the executor can request it before running that projection. A deferred
 consumer can wait until the read becomes cheap. The producer must be able
 to answer or reject a data read independently of future page requests.
 
-### Open storage and lifetime questions
+### GMC lifetime
 
-The proposed owner of the live GMC is the bucket in which the producer ran.
-Materializing one rows step releases its reader. A deferred rows step that
-can still run must retain the ability to open its own reader on that GMC.
-Item and deferred buckets can receive the populated step values. The design
-still needs to specify how the executor stores those values, signals that a
-key is ready, and recognises the last possible reader or data read. For
-example, an edge reader can finish while a deferred `endCursor` read is
-still pending. Once the cursor value or error is stored, the deferred output
-only needs that result. Exactly-once destruction and request cancellation
-must cover both stages.
+The operation plan identifies every position that can use a producer's GMC.
+During normal execution, Gra*fast* destroys each instance once every such
+position has finished using it or has been skipped for that invocation. A
+rows step that hands off a reader remains in use until the stream finishes
+with the reader. A keyed data read is finished once its value or error is
+stored. Downstream steps can then consume those results independently.
+
+For example, the deferred `nodes` position is known even before its bucket
+exists. Closing the `edges` reader leaves that position outstanding. If the
+defer runs, its rows step drains and closes its reader. If its branch is
+skipped, the executor accounts for the position without opening a reader.
+Request teardown still calls `onDestroy` immediately, including during a
+pending read.
+
+The proposed owner is the bucket in which the producer ran. How the executor
+represents outstanding uses across repeated item batches, stores the values,
+and signals that a keyed result is ready remains open.
 
 ## Page shape and exhaustion
 
