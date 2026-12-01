@@ -6,7 +6,9 @@ import type {
   CollectionPageEntry,
   CollectionPages,
 } from "../materializableCollection.ts";
-import { isPromiseLike } from "../utils.ts";
+import { arrayOfLength, isPromiseLike } from "../utils.ts";
+
+const EMPTY_ROWS: readonly never[] = Object.freeze([]);
 
 /** A single traversal. All open parents advance together, including when a
  * producer supplies several delivery batches in one page. */
@@ -70,9 +72,9 @@ export class CollectionReader<TItem> {
     partial = false,
   ): PromiseOrDirect<readonly CollectionPageEntry<TItem>[]> {
     const count = this.done.length;
-    const result: CollectionPageEntry<TItem>[] = Array.from(
-      { length: count },
-      () => [],
+    const result: CollectionPageEntry<TItem>[] = arrayOfLength(
+      count,
+      EMPTY_ROWS,
     );
     let remaining = limit;
 
@@ -148,16 +150,19 @@ export class CollectionReader<TItem> {
               const entry = this.buffered[i];
               if (!Array.isArray(entry) || this.offset >= entry.length)
                 continue;
-              const dest = result[i] as ExecutionResultValue<TItem>[];
               const stop = Math.min(end, entry.length);
-              if (
-                dest.length === 0 &&
-                this.offset === 0 &&
-                stop === entry.length &&
-                this.done[i]
-              ) {
-                result[i] = entry;
+              if (stop === this.offset) continue;
+              if (result[i] === EMPTY_ROWS) {
+                // Return a complete segment directly when nothing else can
+                // append to it during this take.
+                result[i] =
+                  this.offset === 0 &&
+                  stop === entry.length &&
+                  (this.done[i] || partial || remaining === length)
+                    ? entry
+                    : entry.slice(this.offset, stop);
               } else {
+                const dest = result[i] as ExecutionResultValue<TItem>[];
                 for (let j = this.offset; j < stop; j++) dest.push(entry[j]);
               }
             }

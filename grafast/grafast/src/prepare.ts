@@ -121,6 +121,7 @@ function processRoot(
     Object.freeze(queue);
   }
 
+  if (streams.length === 0 && queue.length === 0) return;
   const promises = new Set<PromiseLike<void>>();
   if (streams.length > 0) {
     for (const group of Map.groupBy(streams, streamForSpec).values()) {
@@ -202,7 +203,6 @@ function outputBucket(
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 >*/ {
-  const operationPlan = rootBucket.layerPlan.operationPlan;
   const root: PayloadRoot = {
     errorBehavior: requestContext.args.onError ?? "PROPAGATE",
     errors: [],
@@ -245,11 +245,7 @@ function outputBucket(
     );
     return [ctx, result ?? null];
   } catch (e) {
-    const error = coerceError(
-      e,
-      operationPlan.rootOutputPlan.locationDetails,
-      [],
-    );
+    const error = coerceError(e, outputPlan.locationDetails, path);
     ctx.root.errors.push(error);
     ctx.root.streams.length = 0;
     ctx.root.queue.length = 0;
@@ -698,8 +694,9 @@ function isStreamSpec(spec: IncrementalSpec): spec is SubsequentStreamSpec {
 
 class IncrementalPublisher {
   private nextId = 0;
+  private pendingCount = 0;
   private readonly holdings = new Map<string, CollectionExecution[]>();
-  private readonly ids = new Map<IncrementalSpec, string>();
+  private readonly ids = new WeakMap<IncrementalSpec, string>();
   readonly iterator: PushableAsyncGenerator<AsyncExecutionResult>;
 
   constructor(iterator: PushableAsyncGenerator<AsyncExecutionResult>) {
@@ -738,6 +735,7 @@ class IncrementalPublisher {
         );
       }
     }
+    this.pendingCount += pending.length;
     return pending;
   }
 
@@ -760,11 +758,14 @@ class IncrementalPublisher {
     completed: CompletedResult[],
   ) {
     if (pending.length + incremental.length + completed.length === 0) return;
+    // Completions belong to this envelope. Another group can publish while
+    // this group is still projecting a later layer in the same batch.
+    this.pendingCount -= completed.length;
     const payload = {
       ...(pending.length > 0 ? { pending } : null),
       ...(incremental.length > 0 ? { incremental } : null),
       ...(completed.length > 0 ? { completed } : null),
-      hasNext: this.ids.size > 0,
+      hasNext: this.pendingCount > 0,
     };
     for (const { id } of completed) {
       const held = this.holdings.get(id);
@@ -913,8 +914,12 @@ async function processStream(
   let active = specs;
   try {
     while (active.length > 0 && (await publisher.iterator.ready())) {
-      const entries = await delivery.take(100, true);
-      if (requestContext.abortSignal.aborted) break;
+      const entries = await abortable(
+        requestContext.abortSignal,
+        undefined,
+        delivery.take(100, true),
+      );
+      if (entries === undefined || requestContext.abortSignal.aborted) break;
       const scopes: CollectionScope[] = [];
       const completed: CompletedResult[] = [];
       const incremental: IncrementalResult[] = [];

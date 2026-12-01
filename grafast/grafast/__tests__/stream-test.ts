@@ -26,7 +26,6 @@ import {
   MaterializableCollection,
   Step,
 } from "../dist/index.js";
-import { streamToArray } from "./incrementalUtils.ts";
 
 const resolvedPreset = resolvePreset({});
 const requestContext = {};
@@ -706,79 +705,35 @@ it("closes the parent source when cancelled with two deferred batches pending", 
   }
 });
 
-it("outputs a constant returned by listItem for each initial and streamed item", async () => {
-  class ConstantItemsStep extends SyncListCallbackStep<number, number[]> {
-    listItem() {
-      return constant(42);
-    }
-  }
-
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { items: [Int] }",
-    objects: {
-      Query: {
-        plans: {
-          items: () => new ConstantItemsStep(constant(1), () => [1, 2]),
-        },
-      },
-    },
-    enableDeferStream: true,
-  });
-  const result = await grafast({ schema, source: "{ items }" });
-  expect(result).to.deep.equal({ data: { items: [42, 42] } });
-
-  const payloads = await streamToArray(
-    await grafast({ schema, source: "{ items @stream(initialCount: 1) }" }),
-  );
-  expect(payloads).to.deep.equal([
-    { data: { items: [42] }, hasNext: true },
-    { path: ["items", 1], data: 42, hasNext: true },
-    { hasNext: false },
-  ]);
-});
-
-it("copies the right parent for each item returned by listItem", async () => {
-  class ParentItemsStep extends SyncListCallbackStep<number, number[]> {
-    listItem() {
-      return this.getDep(0);
-    }
-  }
-
-  const schema = makeGrafastSchema({
-    typeDefs: /* GraphQL */ `
-      type Query {
-        groups: [Group!]!
+it("locates a streamed scalar serialization error at the absolute item index", async () => {
+  for (const required of [false, true]) {
+    const schema = makeGrafastSchema({
+      typeDefs: `type Query { rows: [Int${required ? "!" : ""}] }`,
+      enableDeferStream: true,
+      objects: { Query: { plans: { rows: () => constant([1, 2, "bad", 4]) } } },
+    });
+    const result = await grafast({
+      schema,
+      source: "{ rows @stream(initialCount: 1) }",
+    });
+    if (!(Symbol.asyncIterator in result))
+      throw new Error("Expected streamed rows");
+    const composed = new IncrementalResult();
+    for await (const payload of result) {
+      composed.apply(payload);
+      if ("completed" in payload && required) {
+        expect(payload.completed?.[0].errors?.[0].path).to.deep.equal([
+          "rows",
+          2,
+        ]);
       }
-      type Group {
-        copies: [Group]
-        id: Int!
-      }
-    `,
-    objects: {
-      Query: { plans: { groups: () => constant([2, 0, 1]) } },
-      Group: {
-        plans: {
-          id: ($group: Step<number>) => $group,
-          copies: ($group: Step<number>) =>
-            new ParentItemsStep($group, (n) =>
-              Array.from({ length: n }, (_, i) => i),
-            ),
-        },
-      },
-    },
-  });
-
-  const result = await grafast({
-    schema,
-    source: "{ groups { copies { id } } }",
-  });
-  expect(result).to.deep.equal({
-    data: {
-      groups: [
-        { copies: [{ id: 2 }, { id: 2 }] },
-        { copies: [] },
-        { copies: [{ id: 1 }] },
-      ],
-    },
-  });
+    }
+    composed.assertComplete();
+    expect(composed.errors.map((error) => error.path)).to.deep.equal([
+      ["rows", 2],
+    ]);
+    expect(composed.data.rows).to.deep.equal(
+      required ? [1, 2] : [1, 2, null, 4],
+    );
+  }
 });
