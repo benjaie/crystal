@@ -1,5 +1,4 @@
 import type {
-  ArgumentNode,
   ConstObjectFieldNode,
   ConstValueNode,
   DirectiveNode,
@@ -14,7 +13,6 @@ import type {
   GraphQLNamedType,
   GraphQLObjectTypeConfig,
   GraphQLSchema,
-  SelectionNode,
   ValueNode,
 } from "graphql";
 import * as graphql from "graphql";
@@ -853,108 +851,41 @@ export function findVariableNamesUsedInValueNode(
   }
 }
 
-function findVariableNamesUsedInDirectives(
-  directives: readonly DirectiveNode[] | undefined,
-  variableNames: Set<string>,
-) {
-  if (directives !== undefined) {
-    for (const dir of directives) {
-      if (dir.arguments !== undefined) {
-        for (const arg of dir.arguments) {
-          findVariableNamesUsedInValueNode(arg.value, variableNames);
-        }
-      }
-    }
-  }
-}
-
-function findVariableNamesUsedInArguments(
-  args: readonly ArgumentNode[] | undefined,
-  variableNames: Set<string>,
-) {
-  if (args !== undefined) {
-    for (const arg of args) {
-      findVariableNamesUsedInValueNode(arg.value, variableNames);
-    }
-  }
-}
-
-function findVariableNamesUsedInSelectionNode(
-  operationPlan: OperationPlan,
-  selection: SelectionNode,
-  variableNames: Set<string>,
-) {
-  findVariableNamesUsedInDirectives(selection.directives, variableNames);
-  switch (selection.kind) {
-    case Kind.FIELD: {
-      findVariableNamesUsedInFieldNode(operationPlan, selection, variableNames);
-      return;
-    }
-    case Kind.INLINE_FRAGMENT: {
-      findVariableNamesUsedInDirectives(selection.directives, variableNames);
-      for (const innerSelection of selection.selectionSet.selections) {
-        findVariableNamesUsedInSelectionNode(
-          operationPlan,
-          innerSelection,
-          variableNames,
-        );
-      }
-      return;
-    }
-    case Kind.FRAGMENT_SPREAD: {
-      findVariableNamesUsedInDirectives(selection.directives, variableNames);
-      const fragmentName = selection.name.value;
-      const fragment = operationPlan.fragments[fragmentName];
-      findVariableNamesUsedInDirectives(fragment.directives, variableNames);
-      if (fragment.variableDefinitions?.length) {
-        throw new SafeError(
-          "Grafast doesn't support variable definitions on fragments yet.",
-        );
-      }
-      for (const innerSelection of fragment.selectionSet.selections) {
-        findVariableNamesUsedInSelectionNode(
-          operationPlan,
-          innerSelection,
-          variableNames,
-        );
-      }
-      return;
-    }
-    default: {
-      const never: never = selection;
-      throw new Error(`Unsupported selection ${(never as any).kind}`);
-    }
-  }
-}
-function findVariableNamesUsedInFieldNode(
+/** The cached executeSync introspection path can only handle a single payload. */
+export function introspectionCacheVariables(
   operationPlan: OperationPlan,
   field: FieldNode,
-  variableNames: Set<string>,
-) {
-  findVariableNamesUsedInArguments(field.arguments, variableNames);
-  findVariableNamesUsedInDirectives(field.directives, variableNames);
-  if (field.selectionSet !== undefined) {
-    for (const selection of field.selectionSet.selections) {
-      findVariableNamesUsedInSelectionNode(
-        operationPlan,
-        selection,
-        variableNames,
+): string[] | null {
+  const variables = new Set<string>();
+  const fragments = new Set<string>();
+  let incremental = false;
+  const visitor: graphql.ASTVisitor = {
+    Variable(node) {
+      variables.add(node.name.value);
+    },
+    FragmentSpread(node) {
+      fragments.add(node.name.value);
+    },
+    Directive(node) {
+      if (node.name.value === "defer" || node.name.value === "stream") {
+        incremental = true;
+        return graphql.BREAK;
+      }
+    },
+  };
+  graphql.visit(field, visitor);
+  // Visiting a fragment can append further referenced names to this set.
+  for (const name of fragments) {
+    if (incremental) break;
+    const fragment = operationPlan.fragments[name];
+    if (fragment.variableDefinitions?.length) {
+      throw new SafeError(
+        "Grafast doesn't support variable definitions on fragments yet.",
       );
     }
+    graphql.visit(fragment, visitor);
   }
-}
-
-/**
- * Given a FieldNode, recursively walks and finds all the variable references,
- * returning a list of the (unique) variable names used.
- */
-export function findVariableNamesUsed(
-  operationPlan: OperationPlan,
-  field: FieldNode,
-): string[] {
-  const variableNames = new Set<string>();
-  findVariableNamesUsedInFieldNode(operationPlan, field, variableNames);
-  return [...variableNames].sort();
+  return incremental ? null : [...variables].sort();
 }
 
 export function isTypePlanned(

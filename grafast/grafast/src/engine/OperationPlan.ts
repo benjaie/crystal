@@ -99,8 +99,8 @@ import {
   assertNotPromise,
   defaultValueToValueNode,
   directiveArgument,
-  findVariableNamesUsed,
   hasItemPlan,
+  introspectionCacheVariables,
   isPhaseTransitionLayerPlan,
   isTypePlanned,
   layerPlanHeirarchyContains,
@@ -1166,30 +1166,40 @@ export class OperationPlan {
                     ),
                   },
                 };
-          const variableNames = findVariableNamesUsed(this, introspectionField);
-          outputPlan.addChild(objectType, responseKey, {
-            type: "outputPlan",
-            isNonNull: fieldName === "__schema",
-            outputPlan: new OutputPlan(
-              outputPlan.layerPlan,
-              this.rootValueStep,
-              {
-                mode: "introspection",
-                field: introspectionField,
-                variableNames,
-                // PERF: if variableNames.length === 0 we should be able to optimize this!
-                introspectionCacheByVariableValues: new LRU({
-                  maxLength: 3,
-                }),
-              },
+          const variableNames = introspectionCacheVariables(
+            this,
+            introspectionField,
+          );
+          if (variableNames !== null) {
+            outputPlan.addChild(objectType, responseKey, {
+              type: "outputPlan",
+              isNonNull: fieldName === "__schema",
+              outputPlan: new OutputPlan(
+                outputPlan.layerPlan,
+                this.rootValueStep,
+                {
+                  mode: "introspection",
+                  field: introspectionField,
+                  variableNames,
+                  // PERF: if variableNames.length === 0 we should be able to optimize this!
+                  introspectionCacheByVariableValues: new LRU({
+                    maxLength: 3,
+                  }),
+                },
+                locationDetails,
+              ),
               locationDetails,
-            ),
-            locationDetails,
-          });
-          continue;
+            });
+            continue;
+          }
         }
 
-        const objectField = objectTypeFields[fieldName];
+        const objectField =
+          fieldName === "__schema"
+            ? graphql.SchemaMetaFieldDef
+            : fieldName === "__type"
+              ? graphql.TypeMetaFieldDef
+              : objectTypeFields[fieldName];
         if (!objectField) {
           // Field does not exist; this should have been caught by validation
           // but the spec says to just skip it.
