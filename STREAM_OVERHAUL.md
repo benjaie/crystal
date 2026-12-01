@@ -370,7 +370,7 @@ interface CollectionPages<TItem> {
   getNextPage(options: {
     /** First read only. Minimum items per list, or null for no prefix. */
     readonly requiredPrefixLength: number | null;
-    /** Advisory item count across all lists for this read. */
+    /** Target across all lists. Infinity means a consumer needs the complete lists now. */
     readonly targetItemCount: number | null;
   }): PromiseOrDirect<CollectionPage<TItem>>;
   close?(): void;
@@ -479,12 +479,13 @@ more. For example, with `requiredPrefixLength: 3` and 50 lists that each have at
 least three items, the first page must contain at least 150 items even if
 `targetItemCount` is 100.
 
-`targetItemCount: Infinity` signals that the consumer intends to drain the
-collection. For an ordinary full-list consumer, pass
-`{ requiredPrefixLength: null, targetItemCount: Infinity }` from the first read
-and keep reading until all lists close. PostgreSQL can return the whole result
-in one statement. A chunked source can use its usual pages throughout. If only
-keyed data is needed, Gra*fast* can call `getData` without opening a reader.
+`targetItemCount: Infinity` means that steps depending on the complete lists
+need all remaining rows before they can execute. For an ordinary full-list
+consumer, pass `{ requiredPrefixLength: null, targetItemCount: Infinity }` from
+the first read and request each subsequent page as soon as the previous read
+completes, until all lists close. PostgreSQL can return the whole result in one
+statement. A chunked source can use its usual pages throughout. If only keyed
+data is needed, Gra*fast* can call `getData` without opening a reader.
 
 With `@stream(initialCount: 0)` and an upfront `firstItem` dependency, Gra*fast*
 can request `{ requiredPrefixLength: 1, targetItemCount: null }`. The initial
@@ -753,13 +754,14 @@ streaming, and the final page's rows are delivered before completion. An empty
 non-presence page that closes only one of two open parents violates the progress
 rule. Check both a terminal empty page and a valid presence read. Exercise a
 prefix whose required total exceeds the aggregate target. For unstreamed lists,
-use a source that takes several pages to satisfy `targetItemCount: Infinity`.
-Exercise a skewed tail with distinct per-parent prefix boundaries. Check that
-bucket filling takes the earlier parent's buffered rows first, skips parents
-without ready rows, and resumes at the correct position when a list spans
-buckets. With a slow counts step, verify that IDs publish when the steps they
-depend on have completed and that the next slice waits for the current batch's
-row execution to complete.
+use a source that takes several pages to satisfy `targetItemCount: Infinity` and
+verify that a step depending on the complete lists executes only after the final
+read. Exercise a skewed tail with distinct per-parent prefix boundaries. Check
+that bucket filling takes the earlier parent's buffered rows first, skips
+parents without ready rows, and resumes at the correct position when a list
+spans buckets. With a slow counts step, verify that IDs publish when the steps
+they depend on have completed and that the next slice waits for the current
+batch's row execution to complete.
 
 For PostgreSQL, exercise a zero-count presence read and a deferred
 `startCursor`. Give one parent its first row on the final page and another none
