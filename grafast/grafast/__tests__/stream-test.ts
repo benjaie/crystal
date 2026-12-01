@@ -704,3 +704,36 @@ it("closes the parent source when cancelled with two deferred batches pending", 
     await iterator.return?.();
   }
 });
+
+it("locates a streamed scalar serialization error at the absolute item index", async () => {
+  for (const required of [false, true]) {
+    const schema = makeGrafastSchema({
+      typeDefs: `type Query { rows: [Int${required ? "!" : ""}] }`,
+      enableDeferStream: true,
+      objects: { Query: { plans: { rows: () => constant([1, 2, "bad", 4]) } } },
+    });
+    const result = await grafast({
+      schema,
+      source: "{ rows @stream(initialCount: 1) }",
+    });
+    if (!(Symbol.asyncIterator in result))
+      throw new Error("Expected streamed rows");
+    const composed = new IncrementalResult();
+    for await (const payload of result) {
+      composed.apply(payload);
+      if ("completed" in payload && required) {
+        expect(payload.completed?.[0].errors?.[0].path).to.deep.equal([
+          "rows",
+          2,
+        ]);
+      }
+    }
+    composed.assertComplete();
+    expect(composed.errors.map((error) => error.path)).to.deep.equal([
+      ["rows", 2],
+    ]);
+    expect(composed.data.rows).to.deep.equal(
+      required ? [1, 2] : [1, 2, null, 4],
+    );
+  }
+});
