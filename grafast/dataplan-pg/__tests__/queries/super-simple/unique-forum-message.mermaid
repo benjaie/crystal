@@ -8,9 +8,9 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/super-simple/unique-forum-message"
-    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[36]<br />ᐳ: 8, 9, 15, 44, 10<br />2: PgSelectInlineApply[40]<br />3: PgSelect[7]<br />ᐳ: Access[41]<br />4: PgSelectRows[12]<br />ᐳ: 11, 13, 42, 43"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 13, 43<br /><br />ROOT PgSelectSingleᐸforumsᐳ[13]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 24, 37<br /><br />ROOT PgSelectSingle{1}ᐸmessagesᐳ[24]<br />1: <br />ᐳ: 25, 38, 39<br />2: PgSelectRows[32]<br />ᐳ: First[31], PgSelectSingle[33]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[36]<br />ᐳ: 8, 9, 15, 48, 10<br />2: PgSelectInlineApply[42]<br />3: PgSelect[7]<br />4: PgSelectRows[12], __Meta[43]<br />ᐳ: 11, 13, 44, 45, 46<br />5: PgInlineCollection[47]"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 13, 47<br /><br />ROOT PgSelectSingleᐸforumsᐳ[13]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 24, 38<br /><br />ROOT PgSelectSingle{1}ᐸmessagesᐳ[24]<br />1: <br />ᐳ: 25, 39, 40<br />2: PgInlineCollection[41]<br />3: PgSelectRows[32]<br />ᐳ: First[31], PgSelectSingle[33]"):::bucket
     Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 33<br /><br />ROOT PgSelectSingle{2}ᐸusersᐳ[33]"):::bucket
     end
     Bucket0 --> Bucket1
@@ -18,18 +18,18 @@ graph TD
     Bucket2 --> Bucket3
 
     %% plan dependencies
-    PgSelect7[["PgSelect[7∈0] ➊<br />ᐸforumsᐳ<br />More deps:<br />- Constantᐸ'ca700000-0000-0000-0000-000000000ca7'ᐳ[44]"]]:::plan
+    PgSelect7[["PgSelect[7∈0] ➊<br />ᐸforumsᐳ<br />More deps:<br />- Constantᐸ'ca700000-0000-0000-0000-000000000ca7'ᐳ[48]"]]:::plan
     Object10{{"Object[10∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ"}}:::plan
     Access15{{"Access[15∈0] ➊<br />ᐸ0.idᐳ"}}:::plan
-    PgSelectInlineApply40["PgSelectInlineApply[40∈0] ➊"]:::plan
-    Object10 & Access15 & PgSelectInlineApply40 --> PgSelect7
+    PgSelectInlineApply42["PgSelectInlineApply[42∈0] ➊"]:::plan
+    Object10 & Access15 & PgSelectInlineApply42 --> PgSelect7
     Access8{{"Access[8∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access9{{"Access[9∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
     Access8 & Access9 --> Object10
-    List42{{"List[42∈0] ➊<br />ᐸ41,11ᐳ"}}:::plan
-    Access41{{"Access[41∈0] ➊<br />ᐸ7.m.subqueryDetailsFor18ᐳ"}}:::plan
+    List45{{"List[45∈0] ➊<br />ᐸ44,11ᐳ"}}:::plan
+    Access44{{"Access[44∈0] ➊<br />ᐸ43.m.subqueryDetailsFor18ᐳ"}}:::plan
     First11{{"First[11∈0] ➊"}}:::plan
-    Access41 & First11 --> List42
+    Access44 & First11 --> List45
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ"]:::plan
     __Value2 --> Access8
     __Value2 --> Access9
@@ -41,32 +41,40 @@ graph TD
     __Value0["__Value[0∈0] ➊<br />ᐸvariableValuesᐳ"]:::plan
     __Value0 --> Access15
     PgSelectInlineApply36["PgSelectInlineApply[36∈0] ➊"]:::plan
-    PgSelectInlineApply36 --> PgSelectInlineApply40
-    PgSelect7 --> Access41
-    Lambda43{{"Lambda[43∈0] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
-    List42 --> Lambda43
+    PgSelectInlineApply36 --> PgSelectInlineApply42
+    __Meta43[["__Meta[43∈0] ➊"]]:::plan
+    PgSelect7 --> __Meta43
+    __Meta43 --> Access44
+    Lambda46{{"Lambda[46∈0] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
+    List45 --> Lambda46
+    PgInlineCollection47[["PgInlineCollection[47∈0] ➊"]]:::plan
+    Lambda46 --> PgInlineCollection47
     PgClassExpression14{{"PgClassExpression[14∈1] ➊<br />ᐸ__forums__.”name”ᐳ"}}:::plan
     PgSelectSingle13 --> PgClassExpression14
     First22{{"First[22∈1] ➊"}}:::plan
     PgSelectRows23[["PgSelectRows[23∈1] ➊"]]:::plan
     PgSelectRows23 --> First22
-    Lambda43 --> PgSelectRows23
+    PgInlineCollection47 --> PgSelectRows23
     PgSelectSingle24{{"PgSelectSingle[24∈1] ➊<br />ᐸmessagesᐳ"}}:::plan
     First22 --> PgSelectSingle24
-    Access37{{"Access[37∈1] ➊<br />ᐸ43.m.joinDetailsFor27ᐳ"}}:::plan
-    Lambda43 --> Access37
-    List38{{"List[38∈2] ➊<br />ᐸ37,24ᐳ"}}:::plan
-    Access37 & PgSelectSingle24 --> List38
+    __Meta37[["__Meta[37∈1] ➊"]]:::plan
+    PgInlineCollection47 --> __Meta37
+    Access38{{"Access[38∈1] ➊<br />ᐸ37.m.joinDetailsFor27ᐳ"}}:::plan
+    __Meta37 --> Access38
+    List39{{"List[39∈2] ➊<br />ᐸ38,24ᐳ"}}:::plan
+    Access38 & PgSelectSingle24 --> List39
     PgClassExpression25{{"PgClassExpression[25∈2] ➊<br />ᐸ__messages__.”body”ᐳ"}}:::plan
     PgSelectSingle24 --> PgClassExpression25
     First31{{"First[31∈2] ➊"}}:::plan
     PgSelectRows32[["PgSelectRows[32∈2] ➊"]]:::plan
     PgSelectRows32 --> First31
-    Lambda39{{"Lambda[39∈2] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda39 --> PgSelectRows32
+    PgInlineCollection41[["PgInlineCollection[41∈2] ➊"]]:::plan
+    PgInlineCollection41 --> PgSelectRows32
     PgSelectSingle33{{"PgSelectSingle[33∈2] ➊<br />ᐸusersᐳ"}}:::plan
     First31 --> PgSelectSingle33
-    List38 --> Lambda39
+    Lambda40{{"Lambda[40∈2] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List39 --> Lambda40
+    Lambda40 --> PgInlineCollection41
     PgClassExpression34{{"PgClassExpression[34∈3] ➊<br />ᐸ__users__.”username”ᐳ"}}:::plan
     PgSelectSingle33 --> PgClassExpression34
     PgClassExpression35{{"PgClassExpression[35∈3] ➊<br />ᐸ__users__....vatar_url”ᐳ"}}:::plan
@@ -74,11 +82,11 @@ graph TD
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value0,__Value2,PgSelect7,Access8,Access9,Object10,First11,PgSelectRows12,PgSelectSingle13,Access15,PgSelectInlineApply36,PgSelectInlineApply40,Access41,List42,Lambda43 bucket0
+    class Bucket0,__Value0,__Value2,PgSelect7,Access8,Access9,Object10,First11,PgSelectRows12,PgSelectSingle13,Access15,PgSelectInlineApply36,PgSelectInlineApply42,__Meta43,Access44,List45,Lambda46,PgInlineCollection47 bucket0
     classDef bucket1 stroke:#00bfff
-    class Bucket1,PgClassExpression14,First22,PgSelectRows23,PgSelectSingle24,Access37 bucket1
+    class Bucket1,PgClassExpression14,First22,PgSelectRows23,PgSelectSingle24,__Meta37,Access38 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,PgClassExpression25,First31,PgSelectRows32,PgSelectSingle33,List38,Lambda39 bucket2
+    class Bucket2,PgClassExpression25,First31,PgSelectRows32,PgSelectSingle33,List39,Lambda40,PgInlineCollection41 bucket2
     classDef bucket3 stroke:#ffa500
     class Bucket3,PgClassExpression34,PgClassExpression35 bucket3
 

@@ -27,10 +27,10 @@ order by __single_table_items__."id" asc;
 select
   __single_table_items_topics__."id"::text as "0",
   __single_table_items_topics__."title" as "1"
-from "polymorphic"."single_table_items_topics"($1::"polymorphic"."single_table_items") as __single_table_items_topics__
-limit 2;
+from "polymorphic"."single_table_items_topics"($1::"polymorphic"."single_table_items") as __single_table_items_topics__;
 
 select
   __single_table_items_topics__."id"::text as "0",
   __single_table_items_topics__."title" as "1"
-from "polymorphic"."single_table_items_topics"($1::"polymorphic"."single_table_items") as __single_table_items_topics__;
+from "polymorphic"."single_table_items_topics"($1::"polymorphic"."single_table_items") as __single_table_items_topics__
+limit 2;

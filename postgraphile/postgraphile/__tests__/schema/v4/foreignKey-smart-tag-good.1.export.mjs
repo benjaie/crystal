@@ -521,7 +521,7 @@ const int8ArrayDomainCodec = domainOfCodec(LIST_TYPES.bigint, "int8ArrayDomain",
     }
   }
 });
-const typesAttributes_ltree_codec_ltree = {
+const spec_types_attributes_ltree_codec_ltree = {
   name: "ltree",
   sqlType: sql.identifier("a", "ltree"),
   toPg(str) {
@@ -533,7 +533,7 @@ const typesAttributes_ltree_codec_ltree = {
   executor: null,
   attributes: undefined
 };
-const typesAttributes_ltree_array_codec_ltree_ = listOfCodec(typesAttributes_ltree_codec_ltree);
+const spec_types_attributes_ltree_array_codec_ltree_ = listOfCodec(spec_types_attributes_ltree_codec_ltree);
 const typesCodec = recordCodec({
   name: "types",
   identifier: sql.identifier("b", "types"),
@@ -716,10 +716,10 @@ const typesCodec = recordCodec({
       codec: LIST_TYPES.bytea
     },
     ltree: {
-      codec: typesAttributes_ltree_codec_ltree
+      codec: spec_types_attributes_ltree_codec_ltree
     },
     ltree_array: {
-      codec: typesAttributes_ltree_array_codec_ltree_
+      codec: spec_types_attributes_ltree_array_codec_ltree_
     },
     tsvector: {
       codec: TYPES.tsvector
@@ -1504,7 +1504,10 @@ const registryConfig_pgCodecs_SearchTestSummariesRecord_SearchTestSummariesRecor
   executor,
   isAnonymous: true
 });
-const compound_keyUniques_0_attributes = ["person_id_1", "person_id_2"];
+const compound_keyUniques = [{
+  attributes: ["person_id_1", "person_id_2"],
+  isPrimary: true
+}];
 const compound_key_resourceOptionsConfig = {
   executor: executor,
   name: "compound_key",
@@ -1518,12 +1521,12 @@ const compound_key_resourceOptionsConfig = {
       name: "compound_key"
     }
   },
-  uniques: [{
-    attributes: compound_keyUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: compound_keyUniques
 };
-const issue756Uniques_0_attributes = ["id"];
+const issue756Uniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const issue756_resourceOptionsConfig = {
   executor: executor,
   name: "issue756",
@@ -1537,12 +1540,14 @@ const issue756_resourceOptionsConfig = {
       name: "issue756"
     }
   },
-  uniques: [{
-    attributes: issue756Uniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: issue756Uniques
 };
-const left_armUniques_0_attributes = ["id"];
+const left_armUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["person_id"]
+}];
 const left_arm_resourceOptionsConfig = {
   executor: executor,
   name: "left_arm",
@@ -1556,17 +1561,25 @@ const left_arm_resourceOptionsConfig = {
       name: "left_arm"
     }
   },
-  uniques: [{
-    attributes: left_armUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["person_id"]
-  }],
+  uniques: left_armUniques,
   description: "Tracks metadata about the left arms of various people"
 };
-const my_tableUniques_0_attributes = ["id"];
-const null_test_recordUniques_0_attributes = ["id"];
-const personUniques_0_attributes = ["id"];
+const my_tableUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
+const null_test_recordUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
+const personUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["about"]
+}, {
+  attributes: ["email"]
+}];
 const person_resourceOptionsConfig = {
   executor: executor,
   name: "person",
@@ -1580,18 +1593,13 @@ const person_resourceOptionsConfig = {
       name: "person"
     }
   },
-  uniques: [{
-    attributes: personUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["email"],
-    isIdentifier: true
-  }, {
-    attributes: ["about"]
-  }],
+  uniques: personUniques,
   description: "Person test comment"
 };
-const person_secretUniques_0_attributes = ["person_id"];
+const person_secretUniques = [{
+  attributes: ["person_id"],
+  isPrimary: true
+}];
 const person_secret_resourceOptionsConfig = {
   executor: executor,
   name: "person_secret",
@@ -1609,10 +1617,7 @@ const person_secret_resourceOptionsConfig = {
       deprecated: "This is deprecated (comment on table c.person_secret)."
     }
   },
-  uniques: [{
-    attributes: person_secretUniques_0_attributes,
-    isPrimary: true
-  }],
+  uniques: person_secretUniques,
   description: "Tracks the person's secret"
 };
 const badly_behaved_functionFunctionIdentifer = sql.identifier("c", "badly_behaved_function");
@@ -1786,8 +1791,8 @@ const registry = makeRegistry({
     int8ArrayDomain: int8ArrayDomainCodec,
     bytea: TYPES.bytea,
     byteaArray: LIST_TYPES.bytea,
-    ltree: typesAttributes_ltree_codec_ltree,
-    "ltree[]": typesAttributes_ltree_array_codec_ltree_,
+    ltree: spec_types_attributes_ltree_codec_ltree,
+    "ltree[]": spec_types_attributes_ltree_array_codec_ltree_,
     tsvector: TYPES.tsvector,
     tsvectorArray: LIST_TYPES.tsvector,
     tsquery: TYPES.tsquery,
@@ -1867,10 +1872,7 @@ const registry = makeRegistry({
           name: "my_table"
         }
       },
-      uniques: [{
-        attributes: my_tableUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: my_tableUniques
     },
     null_test_record: {
       executor: executor,
@@ -1885,10 +1887,7 @@ const registry = makeRegistry({
           name: "null_test_record"
         }
       },
-      uniques: [{
-        attributes: null_test_recordUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: null_test_recordUniques
     },
     person: person_resourceOptionsConfig,
     person_secret: person_secret_resourceOptionsConfig,
@@ -4242,7 +4241,7 @@ const nodeIdHandler_CompoundKey = makeTableNodeIdHandler({
   identifier: "compound_keys",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_compound_keyPgResource,
-  pk: compound_keyUniques_0_attributes
+  pk: compound_keyUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -4276,7 +4275,7 @@ const nodeIdHandler_Issue756 = makeTableNodeIdHandler({
   identifier: "issue756S",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_issue756PgResource,
-  pk: issue756Uniques_0_attributes
+  pk: issue756Uniques[0].attributes
 });
 const nodeFetcher_Issue756 = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Issue756));
@@ -4287,7 +4286,7 @@ const nodeIdHandler_LeftArm = makeTableNodeIdHandler({
   identifier: "left_arms",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_left_armPgResource,
-  pk: left_armUniques_0_attributes
+  pk: left_armUniques[0].attributes
 });
 const nodeFetcher_LeftArm = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_LeftArm));
@@ -4298,7 +4297,7 @@ const nodeIdHandler_MyTable = makeTableNodeIdHandler({
   identifier: "my_tables",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_my_tablePgResource,
-  pk: my_tableUniques_0_attributes
+  pk: my_tableUniques[0].attributes
 });
 const nodeFetcher_MyTable = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_MyTable));
@@ -4309,7 +4308,7 @@ const nodeIdHandler_NullTestRecord = makeTableNodeIdHandler({
   identifier: "null_test_records",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_null_test_recordPgResource,
-  pk: null_test_recordUniques_0_attributes
+  pk: null_test_recordUniques[0].attributes
 });
 const nodeFetcher_NullTestRecord = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_NullTestRecord));
@@ -4320,7 +4319,7 @@ const nodeIdHandler_Person = makeTableNodeIdHandler({
   identifier: "people",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_personPgResource,
-  pk: personUniques_0_attributes
+  pk: personUniques[0].attributes
 });
 const nodeFetcher_Person = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Person));
@@ -4331,7 +4330,7 @@ const nodeIdHandler_PersonSecret = makeTableNodeIdHandler({
   identifier: "person_secrets",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_person_secretPgResource,
-  pk: person_secretUniques_0_attributes,
+  pk: person_secretUniques[0].attributes,
   deprecationReason: "This is deprecated (comment on table c.person_secret)."
 });
 const nodeFetcher_PersonSecret = (handler => {
@@ -4693,6 +4692,20 @@ function applyAttributeCondition(attributeName, attributeCodec, $condition, val)
   });
 }
 const PersonSecretCondition_personIdApply = ($condition, val) => applyAttributeCondition("person_id", TYPES.int, $condition, val);
+const PersonSecretsOrderBy_PERSON_ID_ASCApply = queryBuilder => {
+  queryBuilder.orderBy({
+    attribute: "person_id",
+    direction: "ASC"
+  });
+  queryBuilder.setOrderIsUnique();
+};
+const PersonSecretsOrderBy_PERSON_ID_DESCApply = queryBuilder => {
+  queryBuilder.orderBy({
+    attribute: "person_id",
+    direction: "DESC"
+  });
+  queryBuilder.setOrderIsUnique();
+};
 const FuncOutOutRecord_firstOutPlan = $record => {
   return $record.get("first_out");
 };
@@ -4965,8 +4978,8 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const Issue756MutationPayload_issue756EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_issue756PgResource, issue756Uniques_0_attributes, $mutation, fieldArgs);
-const LeftArmIdentityPayload_leftArmEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_left_armPgResource, left_armUniques_0_attributes, $mutation, fieldArgs);
+const Issue756MutationPayload_issue756EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_issue756PgResource, issue756Uniques[0].attributes, $mutation, fieldArgs);
+const LeftArmIdentityPayload_leftArmEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_left_armPgResource, left_armUniques[0].attributes, $mutation, fieldArgs);
 const LeftArmIdentityPayload_personByPersonIdPlan = $record => resource_personPgResource.get({
   id: $record.get("result").get("person_id")
 });
@@ -4982,7 +4995,7 @@ function LeftArmBaseInput_lengthInMetresApply(obj, val, info) {
 function LeftArmBaseInput_moodApply(obj, val, info) {
   obj.set("mood", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const MutationOutTablePayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_personPgResource, personUniques_0_attributes, $mutation, fieldArgs);
+const MutationOutTablePayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_personPgResource, personUniques[0].attributes, $mutation, fieldArgs);
 function getClientMutationIdForCreatePlan($mutation) {
   const $insert = $mutation.getStepForKey("result");
   return $insert.getMeta("clientMutationId");
@@ -4990,7 +5003,7 @@ function getClientMutationIdForCreatePlan($mutation) {
 function planCreatePayloadResult($object) {
   return $object.get("result");
 }
-const CreateCompoundKeyPayload_compoundKeyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_compound_keyPgResource, compound_keyUniques_0_attributes, $mutation, fieldArgs);
+const CreateCompoundKeyPayload_compoundKeyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_compound_keyPgResource, compound_keyUniques[0].attributes, $mutation, fieldArgs);
 const CreateCompoundKeyPayload_personByPersonId1Plan = $record => resource_personPgResource.get({
   id: $record.get("result").get("person_id_1")
 });
@@ -5014,11 +5027,11 @@ function CompoundKeyInput_extraApply(obj, val, info) {
 function Issue756Input_tsApply(obj, val, info) {
   obj.set("ts", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateMyTablePayload_myTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_my_tablePgResource, my_tableUniques_0_attributes, $mutation, fieldArgs);
+const CreateMyTablePayload_myTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_my_tablePgResource, my_tableUniques[0].attributes, $mutation, fieldArgs);
 function MyTableInput_jsonDataApply(obj, val, info) {
   obj.set("json_data", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateNullTestRecordPayload_nullTestRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_null_test_recordPgResource, null_test_recordUniques_0_attributes, $mutation, fieldArgs);
+const CreateNullTestRecordPayload_nullTestRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_null_test_recordPgResource, null_test_recordUniques[0].attributes, $mutation, fieldArgs);
 function NullTestRecordInput_nullableTextApply(obj, val, info) {
   obj.set("nullable_text", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -5058,7 +5071,7 @@ function PersonInput_userMacApply(obj, val, info) {
 function PersonInput_createdAtApply(obj, val, info) {
   obj.set("created_at", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreatePersonSecretPayload_personSecretEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_person_secretPgResource, person_secretUniques_0_attributes, $mutation, fieldArgs);
+const CreatePersonSecretPayload_personSecretEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_person_secretPgResource, person_secretUniques[0].attributes, $mutation, fieldArgs);
 const CreatePersonSecretPayload_personBySecretPlan = $record => resource_personPgResource.get({
   about: $record.get("result").get("sekrit")
 });
@@ -5110,10 +5123,10 @@ type Query implements Node {
   personById(id: Int!): Person
 
   """Get a single \`Person\`."""
-  personByEmail(email: Email!): Person
+  personByAbout(about: String!): Person
 
   """Get a single \`Person\`."""
-  personByAbout(about: String!): Person
+  personByEmail(email: Email!): Person
 
   """Get a single \`PersonSecret\`."""
   personSecretByPersonId(personId: Int!): PersonSecret @deprecated(reason: "This is deprecated (comment on table c.person_secret).")
@@ -7489,19 +7502,19 @@ type Mutation {
   ): UpdatePersonPayload
 
   """Updates a single \`Person\` using a unique key and a patch."""
-  updatePersonByEmail(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: UpdatePersonByEmailInput!
-  ): UpdatePersonPayload
-
-  """Updates a single \`Person\` using a unique key and a patch."""
   updatePersonByAbout(
     """
     The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
     """
     input: UpdatePersonByAboutInput!
+  ): UpdatePersonPayload
+
+  """Updates a single \`Person\` using a unique key and a patch."""
+  updatePersonByEmail(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: UpdatePersonByEmailInput!
   ): UpdatePersonPayload
 
   """
@@ -7627,19 +7640,19 @@ type Mutation {
   ): DeletePersonPayload
 
   """Deletes a single \`Person\` using a unique key."""
-  deletePersonByEmail(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: DeletePersonByEmailInput!
-  ): DeletePersonPayload
-
-  """Deletes a single \`Person\` using a unique key."""
   deletePersonByAbout(
     """
     The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
     """
     input: DeletePersonByAboutInput!
+  ): DeletePersonPayload
+
+  """Deletes a single \`Person\` using a unique key."""
+  deletePersonByEmail(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: DeletePersonByEmailInput!
   ): DeletePersonPayload
 
   """Deletes a single \`PersonSecret\` using its globally unique id."""
@@ -9283,21 +9296,6 @@ input UpdatePersonByIdInput {
   personPatch: PersonPatch!
 }
 
-"""All input for the \`updatePersonByEmail\` mutation."""
-input UpdatePersonByEmailInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-  email: Email!
-
-  """
-  An object where the defined keys will be set on the \`Person\` being updated.
-  """
-  personPatch: PersonPatch!
-}
-
 """All input for the \`updatePersonByAbout\` mutation."""
 input UpdatePersonByAboutInput {
   """
@@ -9306,6 +9304,21 @@ input UpdatePersonByAboutInput {
   """
   clientMutationId: String
   about: String!
+
+  """
+  An object where the defined keys will be set on the \`Person\` being updated.
+  """
+  personPatch: PersonPatch!
+}
+
+"""All input for the \`updatePersonByEmail\` mutation."""
+input UpdatePersonByEmailInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  email: Email!
 
   """
   An object where the defined keys will be set on the \`Person\` being updated.
@@ -9696,16 +9709,6 @@ input DeletePersonByIdInput {
   id: Int!
 }
 
-"""All input for the \`deletePersonByEmail\` mutation."""
-input DeletePersonByEmailInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-  email: Email!
-}
-
 """All input for the \`deletePersonByAbout\` mutation."""
 input DeletePersonByAboutInput {
   """
@@ -9714,6 +9717,16 @@ input DeletePersonByAboutInput {
   """
   clientMutationId: String
   about: String!
+}
+
+"""All input for the \`deletePersonByEmail\` mutation."""
+input DeletePersonByEmailInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  email: Email!
 }
 
 """The output of our delete \`PersonSecret\` mutation."""
@@ -10583,7 +10596,7 @@ export const objects = {
           const selectArgs = makeArgs_int_set_mutation(args, ["input"]);
           const $result = resource_int_set_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10595,7 +10608,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_issue756_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10607,7 +10620,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_issue756_set_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10619,7 +10632,7 @@ export const objects = {
           const selectArgs = makeArgs_jsonb_identity_mutation(args, ["input"]);
           const $result = resource_jsonb_identity_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10631,7 +10644,7 @@ export const objects = {
           const selectArgs = makeArgs_jsonb_identity_mutation_plpgsql(args, ["input"]);
           const $result = resource_jsonb_identity_mutation_plpgsqlPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10643,7 +10656,7 @@ export const objects = {
           const selectArgs = makeArgs_jsonb_identity_mutation_plpgsql_with_default(args, ["input"]);
           const $result = resource_jsonb_identity_mutation_plpgsql_with_defaultPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10655,7 +10668,7 @@ export const objects = {
           const selectArgs = makeArgs_json_identity_mutation(args, ["input"]);
           const $result = resource_json_identity_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10667,7 +10680,7 @@ export const objects = {
           const selectArgs = makeArgs_left_arm_identity(args, ["input"]);
           const $result = resource_left_arm_identityPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10679,7 +10692,7 @@ export const objects = {
           const selectArgs = makeArgs_list_of_compound_types_mutation(args, ["input"]);
           const $result = resource_list_of_compound_types_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10691,7 +10704,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_in_inout(args, ["input"]);
           const $result = resource_mutation_in_inoutPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10703,7 +10716,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_in_out(args, ["input"]);
           const $result = resource_mutation_in_outPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10715,7 +10728,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_outPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10727,7 +10740,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_out_complex(args, ["input"]);
           const $result = resource_mutation_out_complexPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10739,7 +10752,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_out_complex_setof(args, ["input"]);
           const $result = resource_mutation_out_complex_setofPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10751,7 +10764,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_outPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10763,7 +10776,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_out_out_compound_type(args, ["input"]);
           const $result = resource_mutation_out_out_compound_typePgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10775,7 +10788,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_out_setofPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10787,7 +10800,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_out_unnamedPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10799,7 +10812,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_setofPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10811,7 +10824,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_tablePgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10823,7 +10836,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_table_setofPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10835,7 +10848,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_unnamedPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10847,7 +10860,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_mutation_out_unnamed_out_out_unnamedPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10859,7 +10872,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_returns_table_multi_col(args, ["input"]);
           const $result = resource_mutation_returns_table_multi_colPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10871,7 +10884,7 @@ export const objects = {
           const selectArgs = makeArgs_mutation_returns_table_one_col(args, ["input"]);
           const $result = resource_mutation_returns_table_one_colPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10883,7 +10896,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_no_args_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10895,7 +10908,7 @@ export const objects = {
           const selectArgs = makeArgs_table_mutation(args, ["input"]);
           const $result = resource_table_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10907,7 +10920,7 @@ export const objects = {
           const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
           const $result = resource_table_set_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -10919,7 +10932,7 @@ export const objects = {
           const selectArgs = makeArgs_types_mutation(args, ["input"]);
           const $result = resource_types_mutationPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -11179,7 +11192,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of compound_keyUniques_0_attributes) {
+      for (const pkCol of compound_keyUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_compound_keyPgResource.get(spec);
@@ -11522,7 +11535,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of issue756Uniques_0_attributes) {
+      for (const pkCol of issue756Uniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_issue756PgResource.get(spec);
@@ -11598,7 +11611,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of left_armUniques_0_attributes) {
+      for (const pkCol of left_armUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_left_armPgResource.get(spec);
@@ -11817,7 +11830,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of my_tableUniques_0_attributes) {
+      for (const pkCol of my_tableUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_my_tablePgResource.get(spec);
@@ -11876,7 +11889,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of null_test_recordUniques_0_attributes) {
+      for (const pkCol of null_test_recordUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_null_test_recordPgResource.get(spec);
@@ -12072,7 +12085,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of personUniques_0_attributes) {
+      for (const pkCol of personUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_personPgResource.get(spec);
@@ -12122,7 +12135,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of person_secretUniques_0_attributes) {
+      for (const pkCol of person_secretUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_person_secretPgResource.get(spec);
@@ -13442,7 +13455,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        compound_keyUniques_0_attributes.forEach(attributeName => {
+        compound_keyUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13451,7 +13464,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        compound_keyUniques_0_attributes.forEach(attributeName => {
+        compound_keyUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13532,7 +13545,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        issue756Uniques_0_attributes.forEach(attributeName => {
+        issue756Uniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13541,7 +13554,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        issue756Uniques_0_attributes.forEach(attributeName => {
+        issue756Uniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13591,20 +13604,10 @@ export const enums = {
           direction: "DESC"
         });
       },
-      PERSON_ID_ASC(queryBuilder) {
-        queryBuilder.orderBy({
-          attribute: "person_id",
-          direction: "ASC"
-        });
-      },
-      PERSON_ID_DESC(queryBuilder) {
-        queryBuilder.orderBy({
-          attribute: "person_id",
-          direction: "DESC"
-        });
-      },
+      PERSON_ID_ASC: PersonSecretsOrderBy_PERSON_ID_ASCApply,
+      PERSON_ID_DESC: PersonSecretsOrderBy_PERSON_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        left_armUniques_0_attributes.forEach(attributeName => {
+        left_armUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13613,7 +13616,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        left_armUniques_0_attributes.forEach(attributeName => {
+        left_armUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13640,7 +13643,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        my_tableUniques_0_attributes.forEach(attributeName => {
+        my_tableUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13649,7 +13652,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        my_tableUniques_0_attributes.forEach(attributeName => {
+        my_tableUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13700,7 +13703,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        null_test_recordUniques_0_attributes.forEach(attributeName => {
+        null_test_recordUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13709,7 +13712,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        null_test_recordUniques_0_attributes.forEach(attributeName => {
+        null_test_recordUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13726,12 +13729,14 @@ export const enums = {
           attribute: "about",
           direction: "ASC"
         });
+        queryBuilder.setOrderIsUnique();
       },
       ABOUT_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "about",
           direction: "DESC"
         });
+        queryBuilder.setOrderIsUnique();
       },
       COMPUTED_OUT_ASC(queryBuilder) {
         applyOrderByCustomField(resource_person_computed_outPgResource, "asc", queryBuilder);
@@ -13822,7 +13827,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        personUniques_0_attributes.forEach(attributeName => {
+        personUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13831,7 +13836,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        personUniques_0_attributes.forEach(attributeName => {
+        personUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -13867,22 +13872,10 @@ export const enums = {
   },
   PersonSecretsOrderBy: {
     values: {
-      PERSON_ID_ASC(queryBuilder) {
-        queryBuilder.orderBy({
-          attribute: "person_id",
-          direction: "ASC"
-        });
-        queryBuilder.setOrderIsUnique();
-      },
-      PERSON_ID_DESC(queryBuilder) {
-        queryBuilder.orderBy({
-          attribute: "person_id",
-          direction: "DESC"
-        });
-        queryBuilder.setOrderIsUnique();
-      },
+      PERSON_ID_ASC: PersonSecretsOrderBy_PERSON_ID_ASCApply,
+      PERSON_ID_DESC: PersonSecretsOrderBy_PERSON_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        person_secretUniques_0_attributes.forEach(attributeName => {
+        person_secretUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -13891,7 +13884,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        person_secretUniques_0_attributes.forEach(attributeName => {
+        person_secretUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"

@@ -49,15 +49,12 @@ select __posts_result__.*
 from __posts_identifiers__,
 lateral (
   select
-    __posts__."id"::text as "0",
+    (count(*))::text as "0",
     __posts_identifiers__.idx as "1"
   from "refs"."posts" as __posts__
   where (
     __posts__."user_id" = __posts_identifiers__."id0"
   )
-  order by __posts__."id" asc
-  limit 2
-  offset 1
 ) as __posts_result__;
 
 with __posts_identifiers__ as materialized (
@@ -67,10 +64,13 @@ select __posts_result__.*
 from __posts_identifiers__,
 lateral (
   select
-    (count(*))::text as "0",
+    __posts__."id"::text as "0",
     __posts_identifiers__.idx as "1"
   from "refs"."posts" as __posts__
   where (
     __posts__."user_id" = __posts_identifiers__."id0"
   )
+  order by __posts__."id" asc
+  limit 2
+  offset 1
 ) as __posts_result__;
