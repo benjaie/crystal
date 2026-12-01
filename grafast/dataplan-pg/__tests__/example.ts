@@ -14,6 +14,7 @@
  * column, but shows integration of external data into query planning.)
  */
 
+import type { AsyncExecutionResult } from "grafast";
 import {
   __TrackedValueStep,
   __ValueStep,
@@ -21,7 +22,7 @@ import {
   isAsyncIterable,
   stripAnsi,
 } from "grafast";
-import type { AsyncExecutionResult, ExecutionResult } from "grafast/graphql";
+import type { ExecutionResult } from "grafast/graphql";
 import { planToMermaid } from "grafast/mermaid";
 import { resolve } from "path";
 import { Pool } from "pg";

@@ -9,19 +9,19 @@ if (process.env.DEBUG) {
   jest.setTimeout(60000);
 }
 
+import {
+  composeIncremental,
+  isIncrementalSnapshot,
+} from "@localrepo/test-helpers";
 import { promises as fsp } from "fs";
+import type { AsyncExecutionResult } from "grafast";
 import {
   execute as grafastExecute,
   noop,
   stringifyPayload,
   subscribe as grafastSubscribe,
 } from "grafast";
-import type {
-  AsyncExecutionResult,
-  ExecutionPatchResult,
-  GraphQLError,
-  GraphQLSchema,
-} from "grafast/graphql";
+import type { GraphQLError, GraphQLSchema } from "grafast/graphql";
 import {
   getOperationAST,
   parse,
@@ -158,7 +158,7 @@ export async function runTestQuery(
   options: {
     callback?: (
       client: PoolClient | null,
-      payloads: Omit<AsyncExecutionResult, "hasNext">[],
+      payloads: AsyncExecutionResult[],
     ) => Promise<void>;
     path: string;
     deoptimize?: boolean;
@@ -252,8 +252,7 @@ export async function runTestQuery(
 
         if (isAsyncIterable(result)) {
           let errors: GraphQLError[] | undefined = undefined;
-          // hasNext changes based on payload order; remove it.
-          const originalPayloads: Omit<AsyncExecutionResult, "hasNext">[] = [];
+          const originalPayloads: AsyncExecutionResult[] = [];
 
           // Start collecting the payloads
           const promise = (async () => {
@@ -263,11 +262,7 @@ export async function runTestQuery(
                     stringifyPayload(rawEntry as any, outputDataAsString),
                   )
                 : rawEntry;
-              const { hasNext, ...rest } = entry;
-              if (Object.keys(rest).length > 0 || hasNext) {
-                // Do not add the trailing `{hasNext: false}` entry to the snapshot
-                originalPayloads.push(rest);
-              }
+              originalPayloads.push(entry);
               if (entry.errors) {
                 if (!errors) {
                   errors = [];
@@ -312,61 +307,13 @@ export async function runTestQuery(
           // Now wait for all payloads to have been collected
           await promise;
 
-          // Now we're going to reorder the payloads so that they're always in a
-          // consistent order for the snapshots.
-          const sortPayloads = (
-            payload1: ExecutionPatchResult,
-            payload2: ExecutionPatchResult,
-          ): number => {
-            const ONE_AFTER_TWO = 1;
-            if (!payload1.path) {
-              return 0;
-            }
-            if (!payload2.path) {
-              return 0;
-            }
-
-            // Make it so we can assume payload1 has the longer (or equal) path
-            if (payload2.path.length > payload1.path.length) {
-              return -sortPayloads(payload2, payload1);
-            }
-
-            for (let i = 0, l = payload1.path.length; i < l; i++) {
-              let key1 = payload1.path[i];
-              let key2 = payload2.path[i];
-              if (key2 === undefined) {
-                return ONE_AFTER_TWO;
-              }
-              if (key1 === key2) {
-                /* continue */
-              } else if (typeof key1 === "number" && typeof key2 === "number") {
-                const res = key1 - key2;
-                if (res !== 0) {
-                  return res;
-                }
-              } else if (typeof key1 === "string" && typeof key2 === "string") {
-                const res = key1.localeCompare(key2, "en-US");
-                if (res !== 0) {
-                  return res;
-                }
-              } else {
-                throw new Error("Type mismatch");
-              }
-            }
-            // We should do canonical JSON... but whatever.
-            return JSON.stringify(payload1).localeCompare(
-              JSON.stringify(payload2),
-              "en-US",
-            );
-          };
-          const payloads = [
-            originalPayloads[0],
-            ...originalPayloads.slice(1).sort(sortPayloads as never),
-          ];
-
+          // Pending IDs and nested paths are interpreted in delivery order.
+          const payloads = originalPayloads;
           return {
             payloads,
-            errors,
+            errors: originalPayloads.some((p) => "pending" in p)
+              ? composeIncremental(originalPayloads).errors
+              : errors,
             queries,
             extensions: payloads[0].extensions,
           };
@@ -407,7 +354,31 @@ async function snapshot(actual: string, filePath: string) {
   } catch (e) {
     /* noop */
   }
-  if (!process.env.CI && (expected == null || shouldUpdateSnapshot(filePath))) {
+  if (
+    expected !== null &&
+    filePath.endsWith(".json5") &&
+    !filePath.endsWith(".errors.json5")
+  ) {
+    const before = JSON5.parse(expected);
+    const after = JSON5.parse(actual);
+    if (isIncrementalSnapshot(before) || isIncrementalSnapshot(after)) {
+      expect(
+        isIncrementalSnapshot(after)
+          ? composeIncremental(after)
+          : { data: after },
+      ).toEqual(
+        isIncrementalSnapshot(before)
+          ? composeIncremental(before)
+          : { data: before },
+      );
+      return;
+    }
+  }
+  if (
+    !process.env.CI &&
+    ((expected == null && UPDATE_SNAPSHOTS === undefined) ||
+      shouldUpdateSnapshot(filePath))
+  ) {
     if (expected !== actual) {
       console.warn(`Updated snapshot in '${filePath}'`);
       await fsp.writeFile(filePath, actual);

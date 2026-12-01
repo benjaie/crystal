@@ -1,4 +1,4 @@
-import type { ExecutionPatchResult } from "grafast/graphql";
+import { composeIncremental } from "@localrepo/test-helpers";
 
 import { runTestQuery } from "./helpers.ts";
 
@@ -12,21 +12,9 @@ const fields = `
 const variables = "($nodes: Boolean!, $edges: Boolean!, $defer: Boolean!)";
 
 function assemble(result: Awaited<ReturnType<typeof runTestQuery>>) {
-  const data = structuredClone(result.payloads?.[0].data ?? result.data);
-  for (const payload of result.payloads?.slice(1) ?? []) {
-    const path = (payload as ExecutionPatchResult).path!;
-    let target = data!;
-    for (const key of path.slice(0, -1)) {
-      target = target[key];
-    }
-    const key = path[path.length - 1];
-    if (target[key] == null) {
-      target[key] = payload.data;
-    } else {
-      Object.assign(target[key], payload.data);
-    }
-  }
-  return data;
+  return result.payloads === undefined
+    ? result.data
+    : composeIncremental(result.payloads).data;
 }
 
 it.each([0, 1, 3, 1000])(
@@ -60,36 +48,34 @@ it.each([0, 1, 3, 1000])(
       }
       expect(assemble(result)).toEqual(ordinary.data);
       if (first > 0 && mask === 7) {
-        expect(result.queries.some((q) => q.text.startsWith("declare "))).toBe(
-          true,
-        );
+        expect(
+          result.queries.every((q) => !q.text.startsWith("declare ")),
+        ).toBe(true);
       }
     }
   },
 );
 
-it("probes an upfront page flag before opening its cursor", async () => {
+it("reads upfront lookahead and then fetches visible page rows", async () => {
   const fields = "nodes @stream { id } pageInfo { hasNextPage }";
   const query = `{ allMessagesConnection(first: 2) { ${fields} } }`;
   const ordinary = await runTestQuery(query.replace("@stream", ""), {});
   const streamed = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
   expect(streamed.errors).toBeUndefined();
   expect(assemble(streamed)).toEqual(ordinary.data);
-  expect(
-    streamed.queries.findIndex((q) => q.text.startsWith("select 1 from (")),
-  ).toBe(0);
-  // The upfront probe owns lookahead; the cursor only needs the two page rows.
-  expect(
-    streamed.queries
-      .filter((q) => q.text.startsWith("fetch "))
-      .map((q) => q.text),
-  ).toEqual([expect.stringMatching(/^fetch forward 2 from /)]);
-  expect(streamed.queries.some((q) => q.text.startsWith("declare "))).toBe(
-    true,
+  const reads = streamed.queries.filter((q) =>
+    q.text.includes("from app_public.messages"),
   );
+  expect(reads.map((q) => q.values)).toEqual([
+    [1, 2],
+    [2, 0],
+  ]);
+  expect(
+    streamed.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
+  ).toBe(false);
 });
 
-it("enforces the fallback row budget for upfront endCursor", async () => {
+it("reads an upfront endCursor without materializing the page", async () => {
   const result = await runTestQuery(
     `{ allMessagesConnection(first: 3) { nodes @stream { id } pageInfo { endCursor } } }`,
     {
@@ -97,9 +83,15 @@ it("enforces the fallback row budget for upfront endCursor", async () => {
       checkErrorSnapshots: true,
     },
   );
-  expect(result.errors?.[0].message).toContain(
-    "Materialized stream row limit exceeded",
-  );
+  expect(result.errors).toBeUndefined();
+  expect(
+    assemble(result).allMessagesConnection.pageInfo.endCursor,
+  ).toBeTruthy();
+  expect(
+    result.queries.some((q) =>
+      q.text.includes("order by boundary.pos desc limit 1"),
+    ),
+  ).toBe(true);
 });
 
 it("uses one overflow row for an unbounded materialized page", async () => {
@@ -170,15 +162,13 @@ it("uses the streamed lookahead when only hasPreviousPage is needed upfront", as
   const result = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(ordinary.data);
-  expect(
-    result.queries
-      .filter((q) => q.text.startsWith("fetch "))
-      .map((q) => q.text),
-  ).toEqual([expect.stringMatching(/^fetch forward 3 from /)]);
-  expect(result.queries.some((q) => q.text.startsWith("declare "))).toBe(true);
-  expect(result.queries.some((q) => q.text.startsWith("select 1 from ("))).toBe(
-    false,
+  const reads = result.queries.filter((q) =>
+    q.text.includes("from app_public.messages"),
   );
+  expect(reads.map((q) => q.values)).toContainEqual([3, 0]);
+  expect(
+    result.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
+  ).toBe(false);
 });
 
 it("preserves nested, conditional delivery groups for each parent", async () => {
@@ -211,7 +201,7 @@ it("preserves nested, conditional delivery groups for each parent", async () => 
   }
 });
 
-it("executes nested selects while the parent cursor holds the test client", async () => {
+it("executes nested selects between parent page reads", async () => {
   const query = `{
     allMessagesConnection(first: 5) {
       nodes @stream(initialCount: 1) { id }
@@ -228,7 +218,9 @@ it("executes nested selects while the parent cursor holds the test client", asyn
   const result = await runTestQuery(query, {}, options);
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(plain.data);
-  expect(result.queries.some((q) => q.text.startsWith("declare "))).toBe(true);
+  expect(result.queries.every((q) => !q.text.startsWith("declare "))).toBe(
+    true,
+  );
 });
 
 it("streams one list with an upfront start cursor and deferred end cursor", async () => {
@@ -240,8 +232,10 @@ it("streams one list with an upfront start cursor and deferred end cursor", asyn
   const result = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(plain.data);
-  expect(result.payloads![0].data!.allMessagesConnection.nodes).toHaveLength(1);
-  expect(result.queries.some((q) => q.text.startsWith("declare "))).toBe(true);
+  expect(result.payloads![0].data!.allMessagesConnection.nodes).toHaveLength(0);
+  expect(result.queries.every((q) => !q.text.startsWith("declare "))).toBe(
+    true,
+  );
 });
 
 it("can skip either row projection and either page boundary in a cached plan", async () => {
