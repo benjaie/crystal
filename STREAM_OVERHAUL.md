@@ -447,3 +447,174 @@ Upfront keyed data can also influence the hint. For example, when the initial
 payload needs a start cursor, Gra*fast* can hint at least one row even with
 `initialCount: 0`. A present list still appears empty in the initial payload,
 and the reader retains any fetched items for later delivery.
+
+## Implementation decisions for review
+
+### Collection planning and lifetime
+
+Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
+[selection steps](grafast/grafast/src/steps/collection.ts) and
+[ownership during execution](grafast/grafast/src/engine/CollectionExecution.ts).
+
+- A step can opt in through a `CollectionPlan` member. `CollectionStep` supplies
+  that member and the accessors for new producers. Keeping the plan helper
+  usable independently lets an existing producer retain its base class, for
+  example the shared PostgreSQL statement base.
+- A page and a keyed data result align with the inputs that actually reached the
+  producer's `execute()`. The executor can filter out parents with failed
+  dependencies before calling it. Each surviving bucket entry carries its index
+  into that invocation. Copying a dependency into a descendant bucket preserves
+  the index, including when a parent occurs more than once.
+- The reader keeps one source page and an offset shared by the active parents. A
+  prefix can span several synchronous reads without allocating promises. A
+  terminal page can serve several delivery batches after its query finishes.
+- Empty page entries can share a frozen array. A traversal forwards a source
+  array when it fits the delivery batch and no further read will append to it. A
+  prefix assembled across reads owns the array it appends to.
+- Each batch retains its newly created GMCs during projection. Once the output
+  plans have identified the actual pending work, the executor transfers
+  ownership using the producer IDs copied into each pending layer. A reader
+  survives the batch only when an output position claimed it. This accounts for
+  omitted branches without counting individual rows.
+- An embedding application can pass `abortSignal` to `grafast` or `execute`
+  while the initial response is pending. A collection yielded after cancellation
+  goes directly to destruction. Returning the result iterator also cancels the
+  request. A closed reader drops its reference to the producer's traversal.
+- Connection objects use the producer's prepared meta as a dependency so that
+  invalid pagination arguments can reach the connection field. Edge planning
+  still refers to the connection to build cursors. An initial attempt kept that
+  reference as an ordinary ancestor reference. A real connection query exposed
+  the mistake: the edge item and the connection now depend on sibling selections
+  of the same producer. The edge now uses a planning reference and reads the
+  actual rows through its rows step.
+- A delivery step also needs planning-time deduplication. Creating a wrapper per
+  concrete GraphQL type divided one polymorphic item layer into five and broke
+  nested list output. Matching wrappers now merge their demands before the item
+  layers are planned.
+
+### Incremental execution and wire results
+
+The [page reader](grafast/grafast/src/engine/CollectionReader.ts) supplies rows
+to the [incremental publisher](grafast/grafast/src/prepare.ts).
+
+- After the initial prefix, a ready page can be projected immediately, up to 100
+  items per active parent. A slow following page must not hold back this batch.
+  Keyed reads can wait for an already-running page read that satisfies their
+  scheduling hint. If no such read exists, the producer answers the request
+  independently. Waiting for future consumer demand could deadlock.
+- Dispatching the children of each deferred parent separately let two parents
+  advance a shared list reader concurrently. Deferred projection now gathers the
+  child delivery work for the whole batch before dispatching it.
+- A batch of deferred projections can publish all its ready results in one
+  envelope. Each position keeps its own pending ID, path and errors.
+- Subsequent payloads carry ordinary data objects even when the initial output
+  plan serializes directly to JSON. This lets a batch combine data, item errors,
+  new pending notices and completions in one envelope.
+- Pending IDs count as complete when the publisher sends their completion
+  notices. A projection can finish an ID and then wait for another layer before
+  it publishes that batch. Another branch can publish during that wait.
+- A comparison against GraphQL.js 17.1 exposed a case the composed snapshots
+  missed. If an initial selection yielded `rows { x }` and a deferred fragment
+  selected `rows { y }`, the first implementation sent the entire list twice.
+  The spike now plans overlapping response keys once in the nearest common
+  delivery group. Independent fields in either fragment can still be deferred.
+  This can deliver a subfield earlier than GraphQL.js, which can send a separate
+  `subPath` patch for each row. The choice avoids retaining the projected rows
+  for a second pass. The wire test rejects subsequent patches that overwrite
+  previously delivered fields. Introspection uses a separate GraphQL document,
+  so its output plan passes every merged subfield into that document.
+- Stream count validation belongs to each field's output plan. When two aliases
+  share rows, a negative count on one produces an error at that alias and its
+  sibling can still use the shared rows.
+- A wire comparison with GraphQL.js exposed an error-path bug that error counts
+  could not detect. When scalar serialization threw while projecting a streamed
+  item, the executor reported the operation root. It now reports the field and
+  absolute list index. For a nullable item the error accompanies the items
+  patch. For a non-null item it accompanies the stream's completion notice.
+- The spike uses the installed GraphQL.js for schema construction and document
+  validation. Its fallback directive declarations use the draft's non-null
+  arguments and defaults. The wire comparison uses GraphQL.js 17.1 separately.
+  Moving the repository's validator to v17 and adopting its additional document
+  validation rules remains a compatibility decision.
+
+### PostgreSQL pagination
+
+The [PostgreSQL producer](grafast/dataplan-pg/src/steps/pgSelect.ts) owns the
+SQL and the choice of pagination strategy.
+
+- The first PostgreSQL implementation paged with limits and increasing offsets.
+  The local PostgreSQL backend aborted during a deep page read in the
+  100,001-row export. The server log identified the statement but did not
+  establish the cause. Forward traversal now resumes from each parent's last
+  ordering tuple using the same comparison as an `after` cursor, including null
+  ordering. This avoids rescanning the prefix as the export grows. The original
+  offset applies once. Each traversal keeps its own tuples. Reverse slicing
+  materializes inside the GMC.
+- The PostgreSQL connection planner's unique-order flag alone is insufficient
+  for resuming independent statements. For example, the first column of a
+  composite primary key can be marked unique by a field's order plan. Rows tied
+  at the end of a page would disappear on the next comparison. The GMC checks
+  that the SQL order covers every column of a declared primary key or non-null
+  unique key. Other orders materialize, including nullable unique constraints
+  whose null semantics the resource metadata cannot establish. Repeated reads of
+  the same continuation size reuse their compiled SQL with fresh key values.
+- Ordinary connections initially ran independent boundary probes alongside the
+  full rows query. Existing query-count assertions caught the redundant
+  statements. For ordinary execution, rows and keyed data now share the same
+  materialization promise.
+- An early implementation read all rows to answer an upfront `endCursor`. The
+  zero-row fallback budget test exposed that cost. PostgreSQL can select the
+  last visible row independently when the reader has yet to reach it.
+- The initial object-payload plan for set-returning mutation functions still
+  depended directly on the PostgreSQL producer. The mutation integration suite
+  caught this even for queries whose result field used a rows step. The payload
+  now selects rows, and its plan-time helpers can still reach the producing
+  statement to apply arguments and read the client mutation ID.
+- The PostgreSQL adaptor lets an already-submitted SQL statement finish on its
+  client. A page checks cancellation before submitting work and again before
+  processing the rows, and observes any per-parent rejections. Safely cancelling
+  an individual server-side statement on a shared client would require a
+  query-scoped cancellation API in the adaptor. Delivery never holds that client
+  between statements.
+- The PostgreSQL exported-example runner also had an independent comparison of
+  raw legacy patches. It now uses the shared response composer, checks errors
+  and uses a temporary database for each exported schema run.
+
+### Questions for follow-up
+
+1. Should overlapping selections eventually use per-item `subPath` patches when
+   the deferred projection is expensive? The spike coalesces only the shared
+   response key. Distinct response keys can retain independent readers.
+2. Which additional PostgreSQL orders justify a resumable implementation?
+   Reverse traversal, explicitly guaranteed custom orders and unique indexes
+   with `nulls not distinct` could each avoid materialization given sufficient
+   ordering metadata.
+3. Should a GraphQL.js v17 upgrade supply the draft's document validation rules
+   for every entry point? The spike targets its wire format and preserves the
+   repository's existing GraphQL.js dependency.
+
+### Verification
+
+- `yarn test` and the PostGraphile GraphQL.js operation exports passed on
+  PostgreSQL 12, 14 and 18 with Node.js 22. This includes the schema and
+  typeDefs export suites.
+- On all three versions, a 100,001-row stream matched ordinary execution with a
+  zero fallback budget. Unrelated SQL completed while delivery was paused on a
+  one-client pool.
+- `yarn --immutable`, `yarn build`, `yarn typecheck:tests`, `yarn lint`,
+  `yarn doccheck` and the dependency check passed.
+- The website builds, HTTP example smoke tests and exported example queries
+  passed. The PostgreSQL example schema exports ran on all three versions.
+- Ran with `UPDATE_SNAPSHOTS=sql,mermaid,graphql,mjs` and with updates disabled.
+  The branch has no added, changed or deleted JSON5 files, including error
+  snapshots.
+- Compared six successful operations and four error cases against GraphQL.js
+  17.1. Checked composed values, paths, error placement and completion.
+  Overlapping defers can deliver fields earlier as described above.
+
+To run the large export locally from a built checkout with the test database
+template, run the command in its test name.
+
+```sh
+POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001
+```
