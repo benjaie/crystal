@@ -3886,7 +3886,7 @@ export const objects = {
           const selectArgs = makeArgs_person_full_name(args, ["input"]);
           const $result = resource_getflamblePgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {
@@ -3898,7 +3898,7 @@ export const objects = {
           const selectArgs = makeArgs_login(args, ["input"]);
           const $result = resource_loginPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {

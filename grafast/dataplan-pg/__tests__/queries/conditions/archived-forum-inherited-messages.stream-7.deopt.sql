@@ -33,7 +33,8 @@ from __users_identifiers__,
 lateral (
   select
     __users__."username" as "0",
-    __users_identifiers__.idx as "1"
+    __users__."gravatar_url" as "1",
+    __users_identifiers__.idx as "2"
   from app_public.users as __users__
   where
     (
@@ -51,8 +52,7 @@ from __users_identifiers__,
 lateral (
   select
     __users__."username" as "0",
-    __users__."gravatar_url" as "1",
-    __users_identifiers__.idx as "2"
+    __users_identifiers__.idx as "1"
   from app_public.users as __users__
   where
     (

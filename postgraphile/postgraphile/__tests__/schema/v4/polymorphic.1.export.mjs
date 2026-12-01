@@ -15879,7 +15879,7 @@ export const objects = {
           const selectArgs = makeArgs_custom_delete_relational_item(args, ["input"]);
           const $result = resource_custom_delete_relational_itemPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {

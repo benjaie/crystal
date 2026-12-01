@@ -3,13 +3,13 @@ Directs the executor to stream plural fields when the `if` argument is true or u
 """
 directive @stream(
   """Stream when true or undefined."""
-  if: Boolean
+  if: Boolean! = true
 
   """Unique name"""
   label: String
 
   """Number of items to return immediately"""
-  initialCount: Int = 0
+  initialCount: Int! = 0
 ) on FIELD
 
 """
@@ -17,7 +17,7 @@ Directs the executor to defer this fragment when the `if` argument is true or un
 """
 directive @defer(
   """Deferred when true or undefined."""
-  if: Boolean
+  if: Boolean! = true
 
   """Unique name"""
   label: String

@@ -13,8 +13,17 @@ on (
 order by __measurements__."timestamp" asc, __measurements__."key" asc;
 
 select
-  (count(*))::text as "0"
-from "partitions"."measurements" as __measurements__;
+  __location_tags__."entity_kind"::text as "0",
+  __location_tags__."entity_id" as "1",
+  __location_tags__."tag" as "2",
+  __locations__."id" as "3"
+from "partitions"."location_tags" as __location_tags__
+left outer join "partitions"."locations" as __locations__
+on (
+/* WHERE becoming ON */ (
+  __locations__."id" = __location_tags__."entity_id"
+))
+order by __location_tags__."entity_kind" asc, __location_tags__."entity_id" asc, __location_tags__."tag" asc;
 
 select
   __photo_tags__."entity_kind"::text as "0",
@@ -73,19 +82,6 @@ from "partitions"."profiles" as __profiles__
 order by __profiles__."id" asc;
 
 select
-  __location_tags__."entity_kind"::text as "0",
-  __location_tags__."entity_id" as "1",
-  __location_tags__."tag" as "2",
-  __locations__."id" as "3"
-from "partitions"."location_tags" as __location_tags__
-left outer join "partitions"."locations" as __locations__
-on (
-/* WHERE becoming ON */ (
-  __locations__."id" = __location_tags__."entity_id"
-))
-order by __location_tags__."entity_kind" asc, __location_tags__."entity_id" asc, __location_tags__."tag" asc;
-
-select
   __locations__."id" as "0",
   array(
     select array[
@@ -99,3 +95,7 @@ select
   )::text as "1"
 from "partitions"."locations" as __locations__
 order by __locations__."id" asc;
+
+select
+  (count(*))::text as "0"
+from "partitions"."measurements" as __measurements__;

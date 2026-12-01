@@ -2848,7 +2848,7 @@ export const objects = {
           const selectArgs = makeArgs_left_arm_identity(args, ["input"]);
           const $result = resource_left_arm_identityPgResource.execute(selectArgs, "mutation");
           return object({
-            result: $result
+            result: $result instanceof PgSelectStep ? $result.items() : $result
           });
         },
         args: {

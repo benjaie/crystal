@@ -9,12 +9,12 @@ graph TD
 
     subgraph "Buckets for mutations/basics/delete-relational-post"
     Bucket0("Bucket 0 (root)"):::bucket
-    Bucket1("Bucket 1 (mutationField)<br />Deps: 11, 118"):::bucket
-    Bucket2("Bucket 2 (mutationField)<br />Deps: 119, 2<br /><br />1: Access[15]<br />2: Access[16]<br />3: Object[17]<br />4: PgDeleteSingle[14]"):::bucket
-    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 8, 11<br /><br />ROOT PgDeleteSingle{1}ᐸrelational_posts(id)ᐳ[8]<br />1: 92, 101<br />ᐳ: 19, 100, 18, 22<br />2: PgSelectInlineApply[96]<br />3: PgSelect[23]<br />ᐳ: Access[97], Access[102]<br />4: PgSelectRows[28]<br />ᐳ: 27, 29, 98, 99"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 14, 17<br /><br />ROOT PgDeleteSingle{2}ᐸrelational_posts(id)ᐳ[14]<br />1: 105, 114<br />ᐳ: 21, 113, 20, 30<br />2: PgSelectInlineApply[109]<br />3: PgSelect[31]<br />ᐳ: Access[110], Access[115]<br />4: PgSelectRows[36]<br />ᐳ: 35, 37, 111, 112"):::bucket
-    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 29, 99, 102<br /><br />ROOT PgSelectSingle{3}ᐸrelational_postsᐳ[29]<br />1: PgSelectRows[69]<br />ᐳ: 38, 40, 42, 44, 93, 103, 68, 70, 94, 95, 104<br />2: PgSelectRows[53], PgSelectRows[75]<br />ᐳ: 52, 54, 55, 74, 76"):::bucket
-    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 37, 112, 115<br /><br />ROOT PgSelectSingle{4}ᐸrelational_postsᐳ[37]<br />1: PgSelectRows[80]<br />ᐳ: 39, 41, 43, 45, 106, 116, 79, 81, 107, 108, 117<br />2: PgSelectRows[63], PgSelectRows[86]<br />ᐳ: 62, 64, 65, 85, 87"):::bucket
+    Bucket1("Bucket 1 (mutationField)<br />Deps: 11, 128"):::bucket
+    Bucket2("Bucket 2 (mutationField)<br />Deps: 129, 2<br /><br />1: Access[15]<br />2: Access[16]<br />3: Object[17]<br />4: PgDeleteSingle[14]"):::bucket
+    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 8, 11<br /><br />ROOT PgDeleteSingle{1}ᐸrelational_posts(id)ᐳ[8]<br />1: 92, 105<br />ᐳ: 19, 104, 18, 22<br />2: PgSelectInlineApply[98]<br />3: PgSelect[23]<br />4: PgSelectRows[28], __Meta[99]<br />ᐳ: 27, 29, 100, 101, 102, 106<br />5: PgInlineCollection[103]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 14, 17<br /><br />ROOT PgDeleteSingle{2}ᐸrelational_posts(id)ᐳ[14]<br />1: 110, 123<br />ᐳ: 21, 122, 20, 30<br />2: PgSelectInlineApply[116]<br />3: PgSelect[31]<br />4: PgSelectRows[36], __Meta[117]<br />ᐳ: 35, 37, 118, 119, 120, 124<br />5: PgInlineCollection[121]"):::bucket
+    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 29, 103, 106<br /><br />ROOT PgSelectSingle{3}ᐸrelational_postsᐳ[29]<br />1: PgSelectRows[69], __Meta[93]<br />ᐳ: 38, 40, 42, 44, 107, 68, 70, 94, 95, 96, 108<br />2: 97, 109<br />3: PgSelectRows[53], PgSelectRows[75]<br />ᐳ: 52, 54, 55, 74, 76"):::bucket
+    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 37, 121, 124<br /><br />ROOT PgSelectSingle{4}ᐸrelational_postsᐳ[37]<br />1: PgSelectRows[80], __Meta[111]<br />ᐳ: 39, 41, 43, 45, 125, 79, 81, 112, 113, 114, 126<br />2: 115, 127<br />3: PgSelectRows[63], PgSelectRows[86]<br />ᐳ: 62, 64, 65, 85, 87"):::bucket
     Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 76<br /><br />ROOT PgSelectSingle{5}ᐸpeopleᐳ[76]"):::bucket
     Bucket8("Bucket 8 (nullableBoundary)<br />Deps: 87<br /><br />ROOT PgSelectSingle{6}ᐸpeopleᐳ[87]"):::bucket
     end
@@ -32,8 +32,8 @@ graph TD
     Access10{{"Access[10∈0] ➊<br />ᐸ2.withPgClientᐳ<br />More deps:<br />- __Value[2]"}}:::plan
     Access9 & Access10 --> Object11
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ<br />Dependents: 4"]:::plan
-    PgDeleteSingle8[["PgDeleteSingle[8∈1] ➊<br />ᐸrelational_posts(id)ᐳ<br />More deps:<br />- Object[11]<br />- Constantᐸ4ᐳ[118]"]]:::sideeffectplan
-    PgDeleteSingle14[["PgDeleteSingle[14∈2] ➊<br />ᐸrelational_posts(id)ᐳ<br />More deps:<br />- Constantᐸ3141592ᐳ[119]"]]:::sideeffectplan
+    PgDeleteSingle8[["PgDeleteSingle[8∈1] ➊<br />ᐸrelational_posts(id)ᐳ<br />More deps:<br />- Object[11]<br />- Constantᐸ4ᐳ[128]"]]:::sideeffectplan
+    PgDeleteSingle14[["PgDeleteSingle[14∈2] ➊<br />ᐸrelational_posts(id)ᐳ<br />More deps:<br />- Constantᐸ3141592ᐳ[129]"]]:::sideeffectplan
     Object17{{"Object[17∈2] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ"}}:::plan
     Object17 --> PgDeleteSingle14
     Access15{{"Access[15∈2] ➊<br />ᐸ2.pgSettingsᐳ<br />More deps:<br />- __Value[2]"}}:::plan
@@ -41,14 +41,14 @@ graph TD
     Access15 & Access16 --> Object17
     PgSelect23[["PgSelect[23∈3] ➊<br />ᐸrelational_postsᐳ<br />More deps:<br />- Object[11]"]]:::plan
     PgClassExpression22{{"PgClassExpression[22∈3] ➊<br />ᐸ__relational_posts__ᐳ"}}:::plan
-    PgSelectInlineApply96["PgSelectInlineApply[96∈3] ➊"]:::plan
-    PgFromExpression100{{"PgFromExpression[100∈3] ➊"}}:::plan
-    PgSelectInlineApply101["PgSelectInlineApply[101∈3] ➊"]:::plan
-    PgClassExpression22 & PgSelectInlineApply96 & PgFromExpression100 & PgSelectInlineApply101 --> PgSelect23
-    List98{{"List[98∈3] ➊<br />ᐸ97,27ᐳ"}}:::plan
-    Access97{{"Access[97∈3] ➊<br />ᐸ23.m.subqueryDetailsFor66ᐳ"}}:::plan
+    PgSelectInlineApply98["PgSelectInlineApply[98∈3] ➊"]:::plan
+    PgFromExpression104{{"PgFromExpression[104∈3] ➊"}}:::plan
+    PgSelectInlineApply105["PgSelectInlineApply[105∈3] ➊"]:::plan
+    PgClassExpression22 & PgSelectInlineApply98 & PgFromExpression104 & PgSelectInlineApply105 --> PgSelect23
+    List101{{"List[101∈3] ➊<br />ᐸ100,27ᐳ"}}:::plan
+    Access100{{"Access[100∈3] ➊<br />ᐸ99.m.subqueryDetailsFor66ᐳ"}}:::plan
     First27{{"First[27∈3] ➊"}}:::plan
-    Access97 & First27 --> List98
+    Access100 & First27 --> List101
     PgClassExpression18{{"PgClassExpression[18∈3] ➊<br />ᐸ__relation...sts__.”id”ᐳ"}}:::plan
     Access19{{"Access[19∈3] ➊<br />ᐸ8.tᐳ"}}:::plan
     Access19 --> PgClassExpression18
@@ -60,22 +60,26 @@ graph TD
     PgSelectSingle29{{"PgSelectSingle[29∈3] ➊<br />ᐸrelational_postsᐳ"}}:::plan
     First27 --> PgSelectSingle29
     PgSelectInlineApply92["PgSelectInlineApply[92∈3] ➊"]:::plan
-    PgSelectInlineApply92 --> PgSelectInlineApply96
-    PgSelect23 --> Access97
-    Lambda99{{"Lambda[99∈3] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
-    List98 --> Lambda99
-    Access102{{"Access[102∈3] ➊<br />ᐸ23.m.joinDetailsFor47ᐳ"}}:::plan
-    PgSelect23 --> Access102
+    PgSelectInlineApply92 --> PgSelectInlineApply98
+    __Meta99[["__Meta[99∈3] ➊"]]:::plan
+    PgSelect23 --> __Meta99
+    __Meta99 --> Access100
+    Lambda102{{"Lambda[102∈3] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
+    List101 --> Lambda102
+    PgInlineCollection103[["PgInlineCollection[103∈3] ➊"]]:::plan
+    Lambda102 --> PgInlineCollection103
+    Access106{{"Access[106∈3] ➊<br />ᐸ99.m.joinDetailsFor47ᐳ"}}:::plan
+    __Meta99 --> Access106
     PgSelect31[["PgSelect[31∈4] ➊<br />ᐸrelational_postsᐳ"]]:::plan
     PgClassExpression30{{"PgClassExpression[30∈4] ➊<br />ᐸ__relational_posts__ᐳ"}}:::plan
-    PgSelectInlineApply109["PgSelectInlineApply[109∈4] ➊"]:::plan
-    PgFromExpression113{{"PgFromExpression[113∈4] ➊"}}:::plan
-    PgSelectInlineApply114["PgSelectInlineApply[114∈4] ➊"]:::plan
-    Object17 & PgClassExpression30 & PgSelectInlineApply109 & PgFromExpression113 & PgSelectInlineApply114 --> PgSelect31
-    List111{{"List[111∈4] ➊<br />ᐸ110,35ᐳ"}}:::plan
-    Access110{{"Access[110∈4] ➊<br />ᐸ31.m.subqueryDetailsFor77ᐳ"}}:::plan
+    PgSelectInlineApply116["PgSelectInlineApply[116∈4] ➊"]:::plan
+    PgFromExpression122{{"PgFromExpression[122∈4] ➊"}}:::plan
+    PgSelectInlineApply123["PgSelectInlineApply[123∈4] ➊"]:::plan
+    Object17 & PgClassExpression30 & PgSelectInlineApply116 & PgFromExpression122 & PgSelectInlineApply123 --> PgSelect31
+    List119{{"List[119∈4] ➊<br />ᐸ118,35ᐳ"}}:::plan
+    Access118{{"Access[118∈4] ➊<br />ᐸ117.m.subqueryDetailsFor77ᐳ"}}:::plan
     First35{{"First[35∈4] ➊"}}:::plan
-    Access110 & First35 --> List111
+    Access118 & First35 --> List119
     PgClassExpression20{{"PgClassExpression[20∈4] ➊<br />ᐸ__relation...sts__.”id”ᐳ"}}:::plan
     Access21{{"Access[21∈4] ➊<br />ᐸ14.tᐳ"}}:::plan
     Access21 --> PgClassExpression20
@@ -86,19 +90,23 @@ graph TD
     PgSelect31 --> PgSelectRows36
     PgSelectSingle37{{"PgSelectSingle[37∈4] ➊<br />ᐸrelational_postsᐳ"}}:::plan
     First35 --> PgSelectSingle37
-    PgSelectInlineApply105["PgSelectInlineApply[105∈4] ➊"]:::plan
-    PgSelectInlineApply105 --> PgSelectInlineApply109
-    PgSelect31 --> Access110
-    Lambda112{{"Lambda[112∈4] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
-    List111 --> Lambda112
-    Access115{{"Access[115∈4] ➊<br />ᐸ31.m.joinDetailsFor57ᐳ"}}:::plan
-    PgSelect31 --> Access115
-    List94{{"List[94∈5] ➊<br />ᐸ93,70ᐳ"}}:::plan
-    Access93{{"Access[93∈5] ➊<br />ᐸ99.m.joinDetailsFor72ᐳ"}}:::plan
+    PgSelectInlineApply110["PgSelectInlineApply[110∈4] ➊"]:::plan
+    PgSelectInlineApply110 --> PgSelectInlineApply116
+    __Meta117[["__Meta[117∈4] ➊"]]:::plan
+    PgSelect31 --> __Meta117
+    __Meta117 --> Access118
+    Lambda120{{"Lambda[120∈4] ➊<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
+    List119 --> Lambda120
+    PgInlineCollection121[["PgInlineCollection[121∈4] ➊"]]:::plan
+    Lambda120 --> PgInlineCollection121
+    Access124{{"Access[124∈4] ➊<br />ᐸ117.m.joinDetailsFor57ᐳ"}}:::plan
+    __Meta117 --> Access124
+    List95{{"List[95∈5] ➊<br />ᐸ94,70ᐳ"}}:::plan
+    Access94{{"Access[94∈5] ➊<br />ᐸ93.m.joinDetailsFor72ᐳ"}}:::plan
     PgSelectSingle70{{"PgSelectSingle[70∈5] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
-    Access93 & PgSelectSingle70 --> List94
-    List103{{"List[103∈5] ➊<br />ᐸ102,29ᐳ"}}:::plan
-    Access102 & PgSelectSingle29 --> List103
+    Access94 & PgSelectSingle70 --> List95
+    List107{{"List[107∈5] ➊<br />ᐸ106,29ᐳ"}}:::plan
+    Access106 & PgSelectSingle29 --> List107
     PgClassExpression38{{"PgClassExpression[38∈5] ➊<br />ᐸ__relation...sts__.”id”ᐳ"}}:::plan
     PgSelectSingle29 --> PgClassExpression38
     PgClassExpression40{{"PgClassExpression[40∈5] ➊<br />ᐸ__relation...__.”title”ᐳ"}}:::plan
@@ -110,8 +118,8 @@ graph TD
     First52{{"First[52∈5] ➊"}}:::plan
     PgSelectRows53[["PgSelectRows[53∈5] ➊"]]:::plan
     PgSelectRows53 --> First52
-    Lambda104{{"Lambda[104∈5] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda104 --> PgSelectRows53
+    PgInlineCollection109[["PgInlineCollection[109∈5] ➊"]]:::plan
+    PgInlineCollection109 --> PgSelectRows53
     PgSelectSingle54{{"PgSelectSingle[54∈5] ➊<br />ᐸtextᐳ"}}:::plan
     First52 --> PgSelectSingle54
     PgClassExpression55{{"PgClassExpression[55∈5] ➊<br />ᐸ__relation..._lower__.vᐳ"}}:::plan
@@ -119,24 +127,30 @@ graph TD
     First68{{"First[68∈5] ➊"}}:::plan
     PgSelectRows69[["PgSelectRows[69∈5] ➊"]]:::plan
     PgSelectRows69 --> First68
-    Lambda99 --> PgSelectRows69
+    PgInlineCollection103 --> PgSelectRows69
     First68 --> PgSelectSingle70
     First74{{"First[74∈5] ➊"}}:::plan
     PgSelectRows75[["PgSelectRows[75∈5] ➊"]]:::plan
     PgSelectRows75 --> First74
-    Lambda95{{"Lambda[95∈5] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda95 --> PgSelectRows75
+    PgInlineCollection97[["PgInlineCollection[97∈5] ➊"]]:::plan
+    PgInlineCollection97 --> PgSelectRows75
     PgSelectSingle76{{"PgSelectSingle[76∈5] ➊<br />ᐸpeopleᐳ"}}:::plan
     First74 --> PgSelectSingle76
-    Lambda99 --> Access93
-    List94 --> Lambda95
-    List103 --> Lambda104
-    List107{{"List[107∈6] ➊<br />ᐸ106,81ᐳ"}}:::plan
-    Access106{{"Access[106∈6] ➊<br />ᐸ112.m.joinDetailsFor83ᐳ"}}:::plan
+    __Meta93[["__Meta[93∈5] ➊"]]:::plan
+    PgInlineCollection103 --> __Meta93
+    __Meta93 --> Access94
+    Lambda96{{"Lambda[96∈5] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List95 --> Lambda96
+    Lambda96 --> PgInlineCollection97
+    Lambda108{{"Lambda[108∈5] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List107 --> Lambda108
+    Lambda108 --> PgInlineCollection109
+    List113{{"List[113∈6] ➊<br />ᐸ112,81ᐳ"}}:::plan
+    Access112{{"Access[112∈6] ➊<br />ᐸ111.m.joinDetailsFor83ᐳ"}}:::plan
     PgSelectSingle81{{"PgSelectSingle[81∈6] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
-    Access106 & PgSelectSingle81 --> List107
-    List116{{"List[116∈6] ➊<br />ᐸ115,37ᐳ"}}:::plan
-    Access115 & PgSelectSingle37 --> List116
+    Access112 & PgSelectSingle81 --> List113
+    List125{{"List[125∈6] ➊<br />ᐸ124,37ᐳ"}}:::plan
+    Access124 & PgSelectSingle37 --> List125
     PgClassExpression39{{"PgClassExpression[39∈6] ➊<br />ᐸ__relation...sts__.”id”ᐳ"}}:::plan
     PgSelectSingle37 --> PgClassExpression39
     PgClassExpression41{{"PgClassExpression[41∈6] ➊<br />ᐸ__relation...__.”title”ᐳ"}}:::plan
@@ -148,8 +162,8 @@ graph TD
     First62{{"First[62∈6] ➊"}}:::plan
     PgSelectRows63[["PgSelectRows[63∈6] ➊"]]:::plan
     PgSelectRows63 --> First62
-    Lambda117{{"Lambda[117∈6] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda117 --> PgSelectRows63
+    PgInlineCollection127[["PgInlineCollection[127∈6] ➊"]]:::plan
+    PgInlineCollection127 --> PgSelectRows63
     PgSelectSingle64{{"PgSelectSingle[64∈6] ➊<br />ᐸtextᐳ"}}:::plan
     First62 --> PgSelectSingle64
     PgClassExpression65{{"PgClassExpression[65∈6] ➊<br />ᐸ__relation..._lower__.vᐳ"}}:::plan
@@ -157,18 +171,24 @@ graph TD
     First79{{"First[79∈6] ➊"}}:::plan
     PgSelectRows80[["PgSelectRows[80∈6] ➊"]]:::plan
     PgSelectRows80 --> First79
-    Lambda112 --> PgSelectRows80
+    PgInlineCollection121 --> PgSelectRows80
     First79 --> PgSelectSingle81
     First85{{"First[85∈6] ➊"}}:::plan
     PgSelectRows86[["PgSelectRows[86∈6] ➊"]]:::plan
     PgSelectRows86 --> First85
-    Lambda108{{"Lambda[108∈6] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda108 --> PgSelectRows86
+    PgInlineCollection115[["PgInlineCollection[115∈6] ➊"]]:::plan
+    PgInlineCollection115 --> PgSelectRows86
     PgSelectSingle87{{"PgSelectSingle[87∈6] ➊<br />ᐸpeopleᐳ"}}:::plan
     First85 --> PgSelectSingle87
-    Lambda112 --> Access106
-    List107 --> Lambda108
-    List116 --> Lambda117
+    __Meta111[["__Meta[111∈6] ➊"]]:::plan
+    PgInlineCollection121 --> __Meta111
+    __Meta111 --> Access112
+    Lambda114{{"Lambda[114∈6] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List113 --> Lambda114
+    Lambda114 --> PgInlineCollection115
+    Lambda126{{"Lambda[126∈6] ➊<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List125 --> Lambda126
+    Lambda126 --> PgInlineCollection127
     PgClassExpression88{{"PgClassExpression[88∈7] ➊<br />ᐸ__people__.”person_id”ᐳ"}}:::plan
     PgSelectSingle76 --> PgClassExpression88
     PgClassExpression90{{"PgClassExpression[90∈7] ➊<br />ᐸ__people__.”username”ᐳ"}}:::plan
@@ -186,13 +206,13 @@ graph TD
     classDef bucket2 stroke:#7f007f
     class Bucket2,PgDeleteSingle14,Access15,Access16,Object17 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,PgClassExpression18,Access19,PgClassExpression22,PgSelect23,First27,PgSelectRows28,PgSelectSingle29,PgSelectInlineApply92,PgSelectInlineApply96,Access97,List98,Lambda99,PgFromExpression100,PgSelectInlineApply101,Access102 bucket3
+    class Bucket3,PgClassExpression18,Access19,PgClassExpression22,PgSelect23,First27,PgSelectRows28,PgSelectSingle29,PgSelectInlineApply92,PgSelectInlineApply98,__Meta99,Access100,List101,Lambda102,PgInlineCollection103,PgFromExpression104,PgSelectInlineApply105,Access106 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,PgClassExpression20,Access21,PgClassExpression30,PgSelect31,First35,PgSelectRows36,PgSelectSingle37,PgSelectInlineApply105,PgSelectInlineApply109,Access110,List111,Lambda112,PgFromExpression113,PgSelectInlineApply114,Access115 bucket4
+    class Bucket4,PgClassExpression20,Access21,PgClassExpression30,PgSelect31,First35,PgSelectRows36,PgSelectSingle37,PgSelectInlineApply110,PgSelectInlineApply116,__Meta117,Access118,List119,Lambda120,PgInlineCollection121,PgFromExpression122,PgSelectInlineApply123,Access124 bucket4
     classDef bucket5 stroke:#7fff00
-    class Bucket5,PgClassExpression38,PgClassExpression40,PgClassExpression42,PgClassExpression44,First52,PgSelectRows53,PgSelectSingle54,PgClassExpression55,First68,PgSelectRows69,PgSelectSingle70,First74,PgSelectRows75,PgSelectSingle76,Access93,List94,Lambda95,List103,Lambda104 bucket5
+    class Bucket5,PgClassExpression38,PgClassExpression40,PgClassExpression42,PgClassExpression44,First52,PgSelectRows53,PgSelectSingle54,PgClassExpression55,First68,PgSelectRows69,PgSelectSingle70,First74,PgSelectRows75,PgSelectSingle76,__Meta93,Access94,List95,Lambda96,PgInlineCollection97,List107,Lambda108,PgInlineCollection109 bucket5
     classDef bucket6 stroke:#ff1493
-    class Bucket6,PgClassExpression39,PgClassExpression41,PgClassExpression43,PgClassExpression45,First62,PgSelectRows63,PgSelectSingle64,PgClassExpression65,First79,PgSelectRows80,PgSelectSingle81,First85,PgSelectRows86,PgSelectSingle87,Access106,List107,Lambda108,List116,Lambda117 bucket6
+    class Bucket6,PgClassExpression39,PgClassExpression41,PgClassExpression43,PgClassExpression45,First62,PgSelectRows63,PgSelectSingle64,PgClassExpression65,First79,PgSelectRows80,PgSelectSingle81,First85,PgSelectRows86,PgSelectSingle87,__Meta111,Access112,List113,Lambda114,PgInlineCollection115,List125,Lambda126,PgInlineCollection127 bucket6
     classDef bucket7 stroke:#808000
     class Bucket7,PgClassExpression88,PgClassExpression90 bucket7
     classDef bucket8 stroke:#dda0dd
