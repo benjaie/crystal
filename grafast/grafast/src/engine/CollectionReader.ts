@@ -21,7 +21,7 @@ export class CollectionReader<TItem> {
   private available = 0;
   private started = false;
   pending: PromiseLike<unknown> | null = null;
-  pendingLimit = 0;
+  pendingLimit: number | null = 0;
 
   private onClose: (() => void) | undefined;
 
@@ -66,17 +66,21 @@ export class CollectionReader<TItem> {
     }
   }
 
-  /** Called serially by the owner. A limit of zero checks list presence. */
+  /** Deliver the buffered remainder or one source-chosen page. */
+  nextBatch() {
+    return this.take(null);
+  }
+
+  /** Zero checks presence, a finite limit fills the prefix, and Infinity drains. */
   take(
-    limit: number,
-    partial = false,
+    limit: number | null,
   ): PromiseOrDirect<readonly CollectionPageEntry<TItem>[]> {
     const count = this.done.length;
     const result: CollectionPageEntry<TItem>[] = arrayOfLength(
       count,
       EMPTY_ROWS,
     );
-    let remaining = limit;
+    let remaining = limit ?? Infinity;
 
     const failOpen = (error: Error) => {
       const failure = flagError(error);
@@ -158,7 +162,7 @@ export class CollectionReader<TItem> {
                 result[i] =
                   this.offset === 0 &&
                   stop === entry.length &&
-                  (this.done[i] || partial || remaining === length)
+                  (this.done[i] || limit === null || remaining === length)
                     ? entry
                     : entry.slice(this.offset, stop);
               } else {
@@ -173,12 +177,12 @@ export class CollectionReader<TItem> {
             if (
               remaining === 0 ||
               this.source === null ||
-              (partial && length > 0)
+              (limit === null && length > 0)
             )
               break;
           }
           const page = this.source.getNextPage({
-            sizeHint: remaining === Infinity ? null : remaining,
+            sizeHint: limit === null ? null : remaining,
           });
           if (isPromiseLike(page)) {
             return Promise.resolve(page)
