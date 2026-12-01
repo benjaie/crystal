@@ -737,3 +737,18 @@ it("locates a streamed scalar serialization error at the absolute item index", a
     );
   }
 });
+
+it("retains every introspection subfield when deferred selections overlap", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { id: Int }",
+    enableDeferStream: true,
+  });
+  const result = await grafast({
+    schema,
+    source:
+      '{ t: __type(name: "Query") { name } ... @defer { t: __type(name: "Query") { kind } } }',
+  });
+  expect(result).to.deep.equal({
+    data: { t: { name: "Query", kind: "OBJECT" } },
+  });
+});
