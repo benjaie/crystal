@@ -110,11 +110,18 @@ return new MaterializableCollection({
 
 ## Ownership of page reads
 
-Each owner calls `pages()` and advances its own reader. Each reader tracks its
-position independently. The producer can fetch again for a new reader, replay
-cached rows, or replay a prefix and resume fetching from the end of the
-prefix. Keyed data, `onPrepare` and `onDestroy` belong to the GMC. Readers
-that refetch can observe changes to the source between traversals.
+Each owner calls `pages()` and advances its own reader. Within a traversal,
+Gra*fast* fetches and executes items batch-wide. Every parent with an open
+list advances through the same range of item positions in each batch. If
+two users both have more posts after their fifth, they advance to the next
+range together. A user with only five posts is finished and contributes no
+items to later batches. The same rule applies when executing stored rows.
+
+Separate readers can advance independently. The producer can fetch again for
+a new reader, replay cached rows, or replay a prefix and resume fetching
+from the end of the prefix. Keyed data, `onPrepare` and `onDestroy` belong
+to the GMC. Readers that refetch can observe changes to the source between
+traversals.
 
 A reader can implement `close?(): void`. Its owner calls `close()` when it
 finishes with that reader, including when it stops early. This lets the
@@ -242,9 +249,16 @@ skipped, the executor accounts for the position without opening a reader.
 Request teardown still calls `onDestroy` immediately, including during a
 pending read.
 
-The proposed owner is the bucket in which the producer ran. How the executor
-represents outstanding uses across repeated item batches, stores the values,
-and signals that a keyed result is ready remains open.
+The proposed owner is the bucket in which the producer ran. Use the
+[distributor lifetime logic at `eb6e56d5a`][distributor-plan] as a model.
+The planner recorded the possible consumers along each layer-plan path. The
+executor released unused positions during [bucket creation][distributor-skips].
+The distributor tracked a separate lifetime per input item. Adapt that
+accounting to one GMC per execution batch. Finishing or skipping one
+parent's rows leaves the GMC live while another parent can still use it.
+
+[distributor-plan]: https://github.com/graphile/crystal/blob/eb6e56d5a79367dcfbdeb4b02ae78311cce86bc3/grafast/grafast/src/engine/OperationPlan.ts#L5153-L5206
+[distributor-skips]: https://github.com/graphile/crystal/blob/eb6e56d5a79367dcfbdeb4b02ae78311cce86bc3/grafast/grafast/src/engine/LayerPlan.ts#L1052-L1122
 
 ## Page shape and exhaustion
 
