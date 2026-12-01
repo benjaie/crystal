@@ -1,5 +1,4 @@
 import type {
-  FieldNode,
   GraphQLFieldMap,
   GraphQLInterfaceType,
   GraphQLList,
@@ -101,7 +100,7 @@ export interface PolymorphicResolveTypeDetails
 export interface PolymorphicPlanObjectTypeDetails
   extends CommonPlanningDetails<GraphQLObjectType> {
   resolverEmulation: boolean;
-  fieldNodes: readonly FieldNode[];
+  selections: readonly SelectionNode[];
   locationDetails: LocationDetails;
   isNonNull: boolean;
 }
