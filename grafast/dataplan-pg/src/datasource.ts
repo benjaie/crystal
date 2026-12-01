@@ -1123,14 +1123,6 @@ export class PgResource<
     return this.executor.executeWithoutCache(values, options);
   }
 
-  /** @internal */
-  public executeStream<TInput = any, TOutput = any>(
-    values: GrafastValuesList<PgExecutorInput<TInput>>,
-    options: PgExecutorOptions,
-  ) {
-    return this.executor.executeStream<TInput, TOutput>(values, options);
-  }
-
   /**
    * Returns an SQL fragment that evaluates to `'true'` (string) if the row is
    * non-null and `'false'` or `null` otherwise.

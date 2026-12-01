@@ -1,38 +1,41 @@
 import { createHash } from "crypto";
 import debugFactory from "debug";
 import type {
+  CollectionPageEntry,
   ConnectionHandlingResult,
   ConnectionHandlingStep,
+  ConnectionStep,
   ExecutionDetails,
   ExecutionDetailsStream,
   ExecutionResultValue,
-  GrafastResultsList,
   Maybe,
-  OperationPlan,
-  PromiseOrDirect,
   StepOptimizeOptions,
   UnbatchedExecutionExtra,
 } from "grafast";
 import {
+  __DataStep,
   __InputListStep,
   __InputObjectStep,
   __InputStaticLeafStep,
   __ItemStep,
+  __MetaStep,
+  __RowsStep,
   __TrackedValueStep,
   access,
-  AccessStep,
   arrayOfLength,
-  ConnectionStep,
+  CollectionPlan,
+  CollectionStep,
   ConstantStep,
   currentFieldStreamDetails,
   DEFAULT_ACCEPT_FLAGS,
   exportAs,
   first,
+  flagError,
   inspect,
-  isAsyncIterable,
   isDev,
   isPromiseLike,
   lambda,
+  MaterializableCollection,
   maybeArraysMatch,
   reverseArray,
   SafeError,
@@ -52,7 +55,7 @@ import type {
   PgResourceUnique,
 } from "../datasource.ts";
 import type { PgExecutorContext } from "../executor.ts";
-import { CURSOR_BATCH_SIZE, PgExecutor } from "../executor.ts";
+import { PgExecutor } from "../executor.ts";
 import type {
   GetPgResourceAttributes,
   GetPgResourceCodec,
@@ -111,9 +114,6 @@ import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
 // they add up they become more expensive. Let's cap it at something
 // reasonable.
 const AUTO_MAX_INLINE_LEFT_JOINS = 3;
-// Only operations that can open a cursor need to coordinate their pool leases.
-const plansWithPgCursors = new WeakSet<OperationPlan>();
-
 const ALWAYS_ALLOWED = true;
 
 export type PgSelectParsedCursorStep = Step<null | readonly any[]>;
@@ -129,15 +129,6 @@ const debugPlanVerbose = debugPlan.extend("verbose");
 // const debugExecuteVerbose = debugExecute.extend("verbose");
 
 const EMPTY_ARRAY: ReadonlyArray<any> = Object.freeze([]);
-const NO_ROWS = Object.freeze({
-  hasNextPage: false,
-  hasPreviousPage: false,
-  items: [],
-  cursorDetails: undefined,
-  groupDetails: undefined,
-  m: Object.create(null),
-} as PgSelectStepResult);
-
 type PgSelectPlanJoin =
   | {
       type: "cross";
@@ -350,7 +341,11 @@ export interface PgSelectOptions<
 
 type MakeSelectQuery = (options: {
   maxRows?: number;
-  lookaheadOffset?: number;
+  pageOffset?: number;
+  pageSize?: number;
+  lastVisible?: boolean;
+  readKeys?: boolean;
+  resume?: boolean;
 }) => {
   text: string;
   rawSqlValues: SQLRawValue[];
@@ -364,8 +359,10 @@ interface QueryBuildResult {
   // Null when pagination metadata alone fully determines the result.
   makeQuery: MakeSelectQuery | null;
   usesIdentifiers: boolean;
-  /** A single forward cursor supplies both the prefix and the continuation. */
-  stream: boolean;
+  keyStart: number;
+  keyLength: number;
+  /** The order supports forward keyset pagination across independent reads. */
+  canPaginate: boolean;
   streamRequested: boolean;
   visibleBoundaryCount: number | null;
 
@@ -382,14 +379,30 @@ interface QueryBuildResult {
 }
 
 interface PgSelectStepResult extends ConnectionHandlingResult<unknown> {
-  hasNextPage: PromiseOrDirect<boolean>;
+  hasNextPage: boolean;
   hasPreviousPage: boolean;
   /** a tuple based on what is selected at runtime */
-  items: ReadonlyArray<unknown[]> | AsyncIterable<unknown[]>;
+  items: ReadonlyArray<unknown[]>;
   cursorDetails: PgCursorDetails | undefined;
   groupDetails: PgGroupDetails | undefined;
   m: Record<string, unknown>;
 }
+
+type PgCollectionMeta = Pick<
+  PgSelectStepResult,
+  "cursorDetails" | "groupDetails" | "m"
+>;
+interface PgCollectionData {
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+  firstItem: readonly unknown[] | null;
+  lastItem: readonly unknown[] | null;
+}
+type PgCollection = MaterializableCollection<
+  unknown[],
+  PgCollectionData,
+  PgCollectionMeta
+>;
 
 export interface PgGroupDetails {
   readonly indicies: ReadonlyArray<{
@@ -438,6 +451,11 @@ export class PgSelectStep<
     exportName: "PgSelectStep",
   };
 
+  readonly collectionPlan: CollectionPlan<
+    unknown[],
+    PgCollectionData,
+    PgCollectionMeta
+  > = new CollectionPlan(this);
   isSyncAndSafe = false;
 
   // FROM
@@ -699,9 +717,6 @@ export class PgSelectStep<
       $clone.firstStepId = cloneFromMatchingMode.firstStepId;
       $clone.lastStepId = cloneFromMatchingMode.lastStepId;
       $clone.fetchOneExtra = cloneFromMatchingMode.fetchOneExtra;
-      $clone.needsForwardLookahead =
-        cloneFromMatchingMode.needsForwardLookahead;
-      $clone.upfrontHasMore = cloneFromMatchingMode.upfrontHasMore;
       $clone.offsetStepId = cloneFromMatchingMode.offsetStepId;
 
       // dependencies were already added, so we can just copy the dependency references
@@ -948,7 +963,7 @@ export class PgSelectStep<
   }
 
   public getMeta(key: string) {
-    return access(this, ["m", key]);
+    return access(this.collectionPlan.getMeta(), ["m", key]);
   }
 
   /**
@@ -1143,20 +1158,26 @@ export class PgSelectStep<
     }
   }
 
+  dataHint(key: keyof PgCollectionData) {
+    return key === "hasPreviousPage"
+      ? "immediate"
+      : key === "firstItem"
+        ? "firstItem"
+        : "complete";
+  }
+
   public items() {
-    return this.withMyLayerPlan(() =>
-      this.operationPlan.cacheStep(
-        this,
-        "items",
-        "" /* Digest of our arguments */,
-        () => new PgSelectRowsStep(this),
-      ),
+    return this.operationPlan.cacheStep(
+      this,
+      "items",
+      "",
+      () => new PgSelectRowsStep(this),
     );
   }
 
   private getCursorDetails(): Step<PgCursorDetails> {
     this.needsCursor = true;
-    return access(this, "cursorDetails");
+    return access(this.collectionPlan.getMeta(), "cursorDetails");
   }
 
   /**
@@ -1173,7 +1194,7 @@ export class PgSelectStep<
   private needsGroups = false;
   public getGroupDetails(): Step<PgGroupDetails> {
     this.needsGroups = true;
-    return access(this, "groupDetails");
+    return access(this.collectionPlan.getMeta(), "groupDetails");
   }
 
   /**
@@ -1188,9 +1209,9 @@ export class PgSelectStep<
    * NOTE: we don't know what the values being fed in are, we must feed them to
    * the plans stored in this.identifiers to get actual values we can use.
    */
-  async execute(
+  execute(
     executionDetails: ExecutionDetails,
-  ): Promise<GrafastResultsList<PgSelectStepResult>> {
+  ): PgCollection | PromiseLike<PgCollection> {
     const {
       indexMap,
       count,
@@ -1201,7 +1222,9 @@ export class PgSelectStep<
       meta,
       makeQuery,
       usesIdentifiers,
-      stream,
+      keyStart,
+      keyLength,
+      canPaginate,
       streamRequested,
       visibleBoundaryCount,
       queryValues: rawQueryValues,
@@ -1231,25 +1254,6 @@ export class PgSelectStep<
       ...PgSelectStep.getStaticInfo(this),
     });
     const queryValuesLength = rawQueryValues.length;
-    if (first === 0 || last === 0) {
-      return arrayOfLength(count, NO_ROWS);
-    }
-    if (makeQuery === null) {
-      return arrayOfLength(
-        count,
-        createSelectResult(EMPTY_ARRAY, {
-          first,
-          last,
-          offset,
-          fetchOneExtra: false,
-          visibleBoundaryCount,
-          shouldReverseOrder,
-          meta,
-          cursorDetails,
-          groupDetails,
-        }),
-      );
-    }
     const context = values[this.contextId].unaryValue();
 
     const isMutation = this.mode === "mutation" || this.hasSideEffects;
@@ -1263,86 +1267,92 @@ export class PgSelectStep<
     const isSkippable = this.mode === "normal" && !this.hasSideEffects;
 
     const request = executionDetails.extra._requestContext;
-    // One batch of small sibling pages fits in a single fetch. Avoid opening
-    // a separate portal per parent when the entire result already fits.
-    const batchSmallPages =
-      count > 1 &&
-      first != null &&
-      first * count <=
-        Math.min(CURSOR_BATCH_SIZE, request.remainingStreamRows) &&
-      this.connectionOwner?.itemsInSamePayload(this.layerPlan) === true;
-    if (
-      !stream ||
-      batchSmallPages ||
-      (this._isUnary && executionDetails.extra._bucket.size > 1) ||
-      !this.canStreamRows ||
-      this.connectionOwner?.canStreamItems() === false
-    ) {
-      const keysets: (readonly unknown[])[] = [];
-      let resultIndexes: ReadonlyArray<number | null>;
-      if (!usesIdentifiers) {
-        if (isMutation) {
-          // Run them all
-          resultIndexes = indexMap((_i) => keysets.push(EMPTY_ARRAY) - 1);
-        } else {
-          // We'll add at most one keyset
-          let keysetIndex: null | number = null;
-          resultIndexes = indexMap((i) => {
-            if (
-              isSkippable &&
-              this.identifierDepIds.some(
-                (dependencyIndex) => values[dependencyIndex].at(i) == null,
-              )
-            ) {
-              // Skip!
-              return null;
-            } else {
-              if (keysetIndex === null) {
-                keysetIndex = keysets.push(EMPTY_ARRAY) - 1;
-              }
-              return keysetIndex;
-            }
-          });
-        }
+    const keysets: (readonly unknown[])[] = [];
+    let resultIndexes: ReadonlyArray<number | null>;
+    if (!usesIdentifiers) {
+      if (isMutation) {
+        // Run them all
+        resultIndexes = indexMap((_i) => keysets.push(EMPTY_ARRAY) - 1);
       } else {
-        let hasKeyset = false;
-        const queryValuesMatch =
-          getSameLengthArraysMatchFunction(queryValuesLength);
-        resultIndexes = indexMap<number | null>((i) => {
-          const queryValues: unknown[] = [];
-          for (const { dependencyIndex, codec } of rawQueryValues) {
-            let result: unknown;
-            const val = values[dependencyIndex].at(i);
-            if (val == null) {
-              if (
-                isSkippable &&
-                this.identifierDepIds.includes(dependencyIndex)
-              ) {
-                // We're using `WHERE foo = $1` and we know `$1` is null, so we know the result
-                // will yield no rows.
-                return null;
-              }
-              result = null;
-            } else {
-              result = codec.toPg(val);
+        // We'll add at most one keyset
+        let keysetIndex: null | number = null;
+        resultIndexes = indexMap((i) => {
+          if (
+            isSkippable &&
+            this.identifierDepIds.some(
+              (dependencyIndex) => values[dependencyIndex].at(i) == null,
+            )
+          ) {
+            // Skip!
+            return null;
+          } else {
+            if (keysetIndex === null) {
+              keysetIndex = keysets.push(EMPTY_ARRAY) - 1;
             }
-            queryValues.push(result);
+            return keysetIndex;
           }
-          if (!isMutation && hasKeyset) {
-            // Dedupe
-            const existingIdx = keysets.findIndex((keyset) =>
-              queryValuesMatch(queryValues, keyset),
-            );
-            if (existingIdx !== -1) {
-              return existingIdx;
-            }
-          }
-          const keysetIndex = keysets.push(queryValues) - 1;
-          hasKeyset = true;
-          return keysetIndex;
         });
       }
+    } else {
+      let hasKeyset = false;
+      const queryValuesMatch =
+        getSameLengthArraysMatchFunction(queryValuesLength);
+      resultIndexes = indexMap<number | null>((i) => {
+        const queryValues: unknown[] = [];
+        for (const { dependencyIndex, codec } of rawQueryValues) {
+          let result: unknown;
+          const val = values[dependencyIndex].at(i);
+          if (val == null) {
+            if (
+              isSkippable &&
+              this.identifierDepIds.includes(dependencyIndex)
+            ) {
+              // We're using `WHERE foo = $1` and we know `$1` is null, so we know the result
+              // will yield no rows.
+              return null;
+            }
+            result = null;
+          } else {
+            result = codec.toPg(val);
+          }
+          queryValues.push(result);
+        }
+        if (!isMutation && hasKeyset) {
+          // Dedupe
+          const existingIdx = keysets.findIndex((keyset) =>
+            queryValuesMatch(queryValues, keyset),
+          );
+          if (existingIdx !== -1) {
+            return existingIdx;
+          }
+        }
+        const keysetIndex = keysets.push(queryValues) - 1;
+        hasKeyset = true;
+        return keysetIndex;
+      });
+    }
+    // Only the JSON identifier values change across full continuation pages.
+    let resumeSize: number | undefined;
+    let resumeQuery: ReturnType<MakeSelectQuery> | undefined;
+    const fetch = async (
+      pageOffset?: number,
+      sliceSize?: number,
+      lastVisible = false,
+      keys?: (readonly unknown[] | null)[],
+    ) => {
+      executionDetails.abortSignal.throwIfAborted();
+      if (
+        keysets.length === 0 ||
+        first === 0 ||
+        last === 0 ||
+        makeQuery === null
+      ) {
+        return arrayOfLength(count, EMPTY_ARRAY) as CollectionPageEntry<
+          unknown[]
+        >[];
+      }
       const bounded =
+        pageOffset === undefined &&
         request.remainingStreamRows !== Infinity &&
         streamRequested &&
         !isMutation;
@@ -1358,12 +1368,35 @@ export class PgSelectStep<
           (pageSize != null && this.fetchOneExtra ? keysets.length : 0) +
           1
         : undefined;
-      const { text, rawSqlValues, identifierIndex } = makeQuery({ maxRows });
+      const resume = keys !== undefined && keys.length > 0;
+      const inputs = keysets.map((values, i) => ({
+        context,
+        queryValues: resume
+          ? [
+              ...values,
+              ...(keys![i] ?? arrayOfLength(keyLength, null)),
+              keys![i] !== null,
+            ]
+          : values,
+      }));
+      let query = resume && resumeSize === sliceSize ? resumeQuery : undefined;
+      if (query === undefined) {
+        query = makeQuery({
+          maxRows,
+          pageOffset: resume ? 0 : pageOffset,
+          pageSize: sliceSize,
+          lastVisible,
+          readKeys: keys !== undefined,
+          resume,
+        });
+        if (resume) {
+          resumeQuery = query;
+          resumeSize = sliceSize;
+        }
+      }
+      const { text, rawSqlValues, identifierIndex } = query;
       const common = {
         store,
-        cursorScope: plansWithPgCursors.has(this.operationPlan)
-          ? request
-          : undefined,
         text,
         rawSqlValues,
         identifierIndex,
@@ -1375,11 +1408,8 @@ export class PgSelectStep<
       const executionResult =
         keysets.length === 0
           ? null
-          : isMutation || limitQuery
-            ? await this.resource.executeWithoutCache(
-                keysets.map((queryValues) => ({ context, queryValues })),
-                common,
-              )
+          : isMutation || limitQuery || pageOffset !== undefined
+            ? await this.resource.executeWithoutCache(inputs, common)
             : {
                 values: await executionDetails.batch(
                   pgStepBatchExecutor,
@@ -1398,164 +1428,205 @@ export class PgSelectStep<
         throw new SafeError("Materialized stream row limit exceeded");
       }
 
-      return indexMap((i) => {
-        const executionResultIndex = resultIndexes[i];
-        const allVals =
-          executionResultIndex === null
-            ? EMPTY_ARRAY
-            : executionResult!.values[executionResultIndex];
-        if (isPromiseLike(allVals)) {
-          // Must be an error
-          return allVals as never;
+      if (keys !== undefined && executionResult !== null) {
+        for (let i = 0; i < executionResult.values.length; i++) {
+          const rows = executionResult.values[i];
+          keys[i] = null;
+          if (!Array.isArray(rows) || rows.length === 0) continue;
+          const last = rows[rows.length - 1] as unknown[];
+          keys[i] = last.slice(keyStart, keyStart + keyLength);
+          for (const entry of rows) {
+            const row = entry as unknown[];
+            if (usesIdentifiers) row[keyStart] = row[keyStart + keyLength];
+            row.length = usesIdentifiers ? keyStart + 1 : keyStart;
+          }
         }
-        const result = createSelectResult(allVals, {
-          first,
-          last,
-          offset,
-          fetchOneExtra: this.fetchOneExtra,
-          visibleBoundaryCount,
-          shouldReverseOrder,
-          meta,
-          cursorDetails,
-          groupDetails,
-        });
-        if (bounded && Array.isArray(result?.items)) {
-          request.retainStreamRows(result.items.length);
-        }
-        return result;
-      });
-    } else {
-      const specs: Array<{ context: typeof context; queryValues: unknown[] }> =
-        [];
-      const indexes = indexMap((i) => {
-        if (
-          isSkippable &&
-          this.identifierDepIds.some((id) => values[id].at(i) == null)
-        ) {
-          return null;
-        }
-        const queryValues = rawQueryValues.map(({ dependencyIndex, codec }) => {
-          const value = values[dependencyIndex].at(i);
-          return value == null ? null : codec.toPg(value);
-        });
-        return specs.push({ context, queryValues }) - 1;
-      });
-      if (specs.length === 0) {
-        return arrayOfLength(count, NO_ROWS);
       }
-      const bucket = executionDetails.extra._bucket;
-      // An unclaimed lookahead needs an iterator cleanup slot for its exact
-      // entry. Filtered executions and later delivery groups use the probe.
-      const checkAtEnd =
-        this.needsForwardLookahead &&
-        first != null &&
-        !this.upfrontHasMore &&
-        bucket.size === count &&
-        (this.connectionOwner?.itemsInSamePayload(this.layerPlan) ?? true);
-      let probeRows:
-        | ReadonlyArray<readonly unknown[] | PromiseLike<never>>
-        | undefined;
-      const maxRows =
-        this.fetchOneExtra && first != null && !checkAtEnd ? first : undefined;
-      if (maxRows !== undefined && this.needsForwardLookahead) {
-        // Probe inside the paginated relation for each parent. The database
-        // returns at most one identifier per page and no row projections.
-        const probe = await this.resource.executeWithoutCache(specs, {
-          ...makeQuery({ lookaheadOffset: maxRows }),
-          eventEmitter,
-          cursorScope: request,
-          store,
-        });
-        probeRows = probe.values;
+      const rows = indexMap((i) =>
+        resultIndexes[i] === null
+          ? EMPTY_ARRAY
+          : executionResult!.values[resultIndexes[i]!],
+      );
+      // The executor can report a separate failure for one keyset. Observe all
+      // those promises before publishing any row or data result.
+      if (rows.some(isPromiseLike)) {
+        return Promise.all(
+          rows.map((value) =>
+            isPromiseLike(value)
+              ? Promise.resolve(value).catch(flagError)
+              : value,
+          ),
+        ) as Promise<CollectionPageEntry<unknown[]>[]>;
       }
-      const { streams } = await this.resource.executeStream(specs, {
-        ...makeQuery({ maxRows }),
-        cursorScope: request,
-        cursorPage: {
-          rowCount: first == null ? Infinity : first + (checkAtEnd ? 1 : 0),
-          visibleCount: first ?? Infinity,
-          retainRows: (count) => request.retainStreamRows(count),
-          signal: request.abortSignal,
-        },
-        eventEmitter,
-      });
-      return indexMap((i) => {
-        const index = indexes[i];
-        if (index === null) return NO_ROWS;
-        const source = streams[index];
-        if (!isAsyncIterable(source)) return source as never;
-        const probe = probeRows?.[index];
-        if (isPromiseLike(probe)) return probe as never;
-        const hasMore = probe !== undefined && probe.length > 0;
-        const rows = pageRows(
-          source,
-          request.abortSignal,
-          checkAtEnd ? first : null,
-          checkAtEnd ? (bucket.iterators[i] ??= new Set()) : null,
-        );
+      return rows as CollectionPageEntry<unknown[]>[];
+    };
+
+    const metadata = { m: meta, cursorDetails, groupDetails };
+    let all: Promise<PgSelectStepResult[]> | undefined;
+    const materialize = () =>
+      (all ??= fetch().then((rows) =>
+        rows.map((entry) => {
+          const result = createSelectResult(entry, {
+            first,
+            last,
+            offset,
+            fetchOneExtra: this.fetchOneExtra,
+            visibleBoundaryCount,
+            shouldReverseOrder,
+            meta,
+            cursorDetails,
+            groupDetails,
+          });
+          if (streamRequested && Array.isArray(result?.items))
+            request.retainStreamRows(result.items.length);
+          return result;
+        }),
+      ));
+    const materializedItems = (entry: PgSelectStepResult) =>
+      entry?.items ?? entry;
+    const usePages = canPaginate && !isMutation && !this.forceIdentity;
+
+    let wantFirst = false;
+    let wantLast = false;
+    let wantMore = false;
+    let firstRows: unknown[] | undefined;
+    let lastRows: unknown[] | undefined;
+    let more: unknown[] | undefined;
+    const collection = new MaterializableCollection<
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >({
+      meta: metadata,
+      onPrepare({ dataKeys }) {
+        wantFirst = dataKeys.has("firstItem");
+        wantLast = dataKeys.has("lastItem");
+        wantMore = dataKeys.has("hasNextPage");
+      },
+
+      pages() {
+        let offset = 0;
+        const keys: (readonly unknown[] | null)[] = [];
+        const lastSeen = wantLast ? arrayOfLength(count, null) : null;
+
         return {
-          hasNextPage: checkAtEnd
-            ? rows.hasExtra
-            : hasNextPageCb(first, last, hasMore),
-          hasPreviousPage: hasPreviousPageCb(first, last, offset, hasMore),
-          items: rows.items,
-          cursorDetails,
-          groupDetails,
-          m: meta,
+          getNextPage({ sizeHint }) {
+            if (sizeHint === 0)
+              return { size: 0, items: arrayOfLength(count, EMPTY_ARRAY) };
+            if (!usePages || sizeHint === null || all !== undefined) {
+              return materialize().then((results) => ({
+                size: Infinity,
+                items: results.map((result) => {
+                  const entry = materializedItems(result);
+                  return offset > 0 && Array.isArray(entry)
+                    ? entry.slice(offset)
+                    : entry;
+                }),
+              }));
+            }
+            const remaining = (first ?? Infinity) - offset;
+            const size = Math.min(100, sizeHint, remaining);
+            if (size <= 0)
+              return {
+                size: Infinity,
+                items: arrayOfLength(count, EMPTY_ARRAY),
+              };
+            const terminal = size === remaining;
+            const start = offset;
+            offset += size;
+            const lookahead =
+              terminal && size < 100 && wantMore && more === undefined;
+            return fetch(start, size + (lookahead ? 1 : 0), false, keys).then(
+              (entries) => {
+                if (start === 0 && wantFirst)
+                  firstRows ??= entries.map((entry) =>
+                    Array.isArray(entry) ? (entry[0] ?? null) : entry,
+                  );
+                if (lookahead)
+                  more ??= entries.map((entry) =>
+                    Array.isArray(entry) ? entry.length > size : entry,
+                  );
+                const items = lookahead
+                  ? entries.map((entry) =>
+                      Array.isArray(entry) && entry.length > size
+                        ? entry.slice(0, size)
+                        : entry,
+                    )
+                  : entries;
+                if (lastSeen !== null) {
+                  for (let i = 0; i < count; i++) {
+                    const entry = items[i];
+                    if (!Array.isArray(entry)) lastSeen[i] = entry;
+                    else if (entry.length > 0)
+                      lastSeen[i] = entry[entry.length - 1];
+                  }
+                  if (
+                    terminal ||
+                    items.every(
+                      (entry) => !Array.isArray(entry) || entry.length < size,
+                    )
+                  )
+                    lastRows ??= lastSeen;
+                }
+                return { size: terminal ? Infinity : size, items };
+              },
+            );
+          },
         };
-      });
-    }
-  }
-
-  private canStreamRows = false;
-  private connectionOwner: ConnectionStep<any, any, any, any> | null = null;
-  private needsForwardLookahead = false;
-  private upfrontHasMore = false;
-
-  public override setNeedsHasMore(
-    forwardLookahead: "initial" | "deferred" | "unused" = "initial",
-  ) {
-    super.setNeedsHasMore();
-    this.needsForwardLookahead ||= forwardLookahead !== "unused";
-    this.upfrontHasMore ||= forwardLookahead === "initial";
+      },
+      getData(key) {
+        if (key === "firstItem" && firstRows !== undefined)
+          return firstRows as never;
+        if (key === "lastItem" && lastRows !== undefined)
+          return lastRows as never;
+        if (key === "hasNextPage" && more !== undefined) return more as never;
+        if (
+          !streamRequested ||
+          !usePages ||
+          all !== undefined ||
+          last != null ||
+          visibleBoundaryCount !== null
+        ) {
+          return materialize().then((results) =>
+            results.map((result) => pgDataValue(result, key)),
+          ) as never;
+        }
+        if (
+          key === "hasPreviousPage" ||
+          (key === "hasNextPage" && (first == null || first === 0))
+        ) {
+          return arrayOfLength(
+            count,
+            key === "hasPreviousPage" && (offset ?? 0) > 0,
+          );
+        }
+        if (key === "hasNextPage" || key === "firstItem") {
+          const start = key === "hasNextPage" ? first! : 0;
+          return fetch(start, 1).then((rows) => {
+            const values = rows.map((entry) =>
+              Array.isArray(entry)
+                ? key === "hasNextPage"
+                  ? entry.length > 0
+                  : (entry[0] ?? null)
+                : entry,
+            );
+            if (key === "hasNextPage") more ??= values;
+            else firstRows ??= values;
+            return values;
+          }) as never;
+        }
+        return fetch(0, 1, true).then((rows) =>
+          rows.map((entry) =>
+            Array.isArray(entry) ? (entry[0] ?? null) : entry,
+          ),
+        ) as never;
+      },
+    });
+    // Mutations execute as part of their step, even if no rows are selected.
+    return isMutation ? materialize().then(() => collection) : collection;
   }
 
   public finalize(): void {
-    if (
-      this.mightHaveStream() &&
-      this.mode === "normal" &&
-      !this.hasSideEffects &&
-      !this.forceIdentity &&
-      this.operationPlan.operation.operation === "query"
-    ) {
-      // Metadata access is replayable. Only one path may extract the items.
-      const owners = this.dependents.filter(
-        ({ step }) =>
-          !(
-            step instanceof AccessStep &&
-            [
-              "m",
-              "cursorDetails",
-              "groupDetails",
-              "hasPreviousPage",
-              "hasNextPage",
-            ].includes(String(step.path[0]))
-          ),
-      );
-      const owner = owners.length === 1 ? owners[0].step : null;
-      // Copying the opaque result into another list can multiply its readers
-      // even if only one step in the plan extracts the rows.
-      this.canStreamRows =
-        (owner instanceof ConnectionStep ||
-          owner instanceof PgSelectRowsStep) &&
-        owner.layerPlan.canShareListWith(this.layerPlan, true);
-      if (this.canStreamRows && owner instanceof ConnectionStep) {
-        this.connectionOwner = owner;
-      }
-      if (this.canStreamRows) {
-        plansWithPgCursors.add(this.operationPlan);
-      }
-    }
     // In case we have any lock actions in future:
     this.lock();
 
@@ -1781,8 +1852,6 @@ export class PgSelectStep<
 
     if (this.fetchOneExtra) {
       replacement.fetchOneExtra = true;
-      replacement.needsForwardLookahead ||= this.needsForwardLookahead;
-      replacement.upfrontHasMore ||= this.upfrontHasMore;
     }
     if (this.needsCursor) {
       replacement.needsCursor = true;
@@ -2176,10 +2245,8 @@ export class PgSelectStep<
         const $details = $pgSelect.getMeta(
           identifier,
         ) as Step<PgSelectInlineViaJoinDetails>;
-        return lambda(
-          [$details, $pgSelectSingle],
-          pgInlineViaJoinTransform,
-          true,
+        return new PgInlineCollectionStep(
+          lambda([$details, $pgSelectSingle], pgInlineViaJoinTransform, true),
         );
       } else {
         /*
@@ -2223,10 +2290,8 @@ export class PgSelectStep<
             identifier,
           ) as Step<PgSelectInlineViaSubqueryDetails>;
 
-          return lambda(
-            [$details, $__item],
-            pgInlineViaSubqueryTransform,
-            true,
+          return new PgInlineCollectionStep(
+            lambda([$details, $__item], pgInlineViaSubqueryTransform, true),
           );
         }
       }
@@ -2402,21 +2467,31 @@ export class PgSelectStep<
   static getStaticInfo<
     TResource extends PgResource<any, any, any, any, any, any, any>,
   >($source: PgSelectStep<TResource>): StaticInfo<TResource> {
-    const owner =
+    // A boundary-only query is safe only when no selection needs page rows.
+    // Derive the requested boundaries from the actual GMC selections, since
+    // multiple connection fields can share this producer.
+    let pageRequirements: PgSelectQueryInfo["pageRequirements"] = null;
+    if (
       $source.mode === "normal" &&
       !$source.hasSideEffects &&
-      $source.dependents.find(({ step }) => step instanceof ConnectionStep)
-        ?.step;
-    const pageRequirements =
-      owner instanceof ConnectionStep &&
-      $source.dependents.every(
-        ({ step }) =>
-          step === owner ||
-          (step instanceof AccessStep &&
-            ["cursorDetails", "m"].includes(String(step.path[0]))),
-      )
-        ? owner.forwardPageRequirements()
-        : null;
+      $source.dependents.length > 0
+    ) {
+      let start = false;
+      let end = false;
+      let next = false;
+      let needsRows = false;
+      for (const { step } of $source.dependents) {
+        if (step instanceof __DataStep) {
+          if (step.key === "firstItem") start = true;
+          else if (step.key === "lastItem") end = true;
+          else if (step.key === "hasNextPage") next = true;
+        } else if (!(step instanceof __MetaStep)) {
+          needsRows = true;
+          break;
+        }
+      }
+      if (!needsRows) pageRequirements = { start, end, next };
+    }
     return {
       sourceStepDescription: `PgSelectStep[${$source.id}]`,
       forceIdentity: $source.forceIdentity,
@@ -2463,7 +2538,8 @@ export class PgSelectStep<
 
 export class PgSelectRowsStep<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
-> extends Step {
+> extends __RowsStep<any> {
+  declare readonly _dataType: readonly any[];
   static $$export = {
     moduleName: "@dataplan/pg",
     exportName: "PgSelectRowsStep",
@@ -2472,33 +2548,19 @@ export class PgSelectRowsStep<
   public isSyncAndSafe = false;
 
   constructor($pgSelect: PgSelectStep<TResource>) {
-    super();
-    this.addStrongDependency($pgSelect);
+    super($pgSelect);
   }
 
   public getClassStep(): PgSelectStep<TResource> {
     return this.getDepOptions<PgSelectStep<TResource>>(0).step;
   }
 
+  getMeta(key: string) {
+    return this.getClassStep().getMeta(key);
+  }
+
   listItem(itemPlan: Step) {
     return this.getClassStep().listItem(itemPlan);
-  }
-
-  public deduplicate(_peers: readonly Step[]) {
-    // We don't have any properties, and dependencies is already checked, so we're the same as our kin.
-    return _peers;
-  }
-
-  optimize() {
-    if (this.getClassStep().mightHaveStream()) {
-      this.cloneStreams = true;
-    }
-    return this;
-  }
-
-  execute(executionDetails: ExecutionDetails) {
-    const pgSelect = executionDetails.values[0];
-    return executionDetails.indexMap((i) => pgSelect.at(i).items);
   }
 }
 
@@ -3308,28 +3370,12 @@ function buildTheQueryCore<
   };
 
   const { count, values } = info.executionDetails;
-  let stream = info.executionDetails.stream;
-  let streamRequested = stream != null;
-  if (rawInfo.streamDetailsDepIds != null) {
-    let allStream = true;
-    for (const depId of rawInfo.streamDetailsDepIds) {
-      const details =
-        depId === null
-          ? null
-          : (values[depId].unaryValue() as ExecutionDetailsStream | null);
-      if (details == null) {
-        allStream = false;
-      } else {
-        streamRequested = true;
-        if (stream == null || stream.initialCount < details.initialCount) {
-          stream = details;
-        }
-      }
-    }
-    if (!allStream) {
-      stream = null;
-    }
-  }
+  const streamRequested =
+    info.executionDetails.stream != null ||
+    (rawInfo.streamDetailsDepIds?.some(
+      (id) => id !== null && values[id].unaryValue() != null,
+    ) ??
+      false);
 
   for (const applyDepId of info.applyDepIds) {
     const val = values[applyDepId].unaryValue();
@@ -3414,7 +3460,6 @@ function buildTheQueryCore<
   return {
     count,
     info,
-    stream,
     streamRequested,
     meta,
   };
@@ -3429,7 +3474,7 @@ function buildTheQuery<
     fixedPlaceholderValues,
     _symbolSubstitutes,
   } = rawInfo;
-  const { count, info, stream, streamRequested, meta } = runtimeScopedSQL(() =>
+  const { count, info, streamRequested, meta } = runtimeScopedSQL(() =>
     buildTheQueryCore(rawInfo),
   );
 
@@ -3470,19 +3515,82 @@ function buildTheQuery<
   const usesIdentifiers =
     queryValues.length > 0 ||
     (count !== 1 && (forceIdentity || hasSideEffects));
-  const makeQuery: MakeSelectQuery = ({ maxRows, lookaheadOffset }) => {
+  const keys =
+    info.isOrderUnique &&
+    info.mode === "normal" &&
+    last == null &&
+    !shouldReverseOrder
+      ? info.orders.map((order) =>
+          getFragmentAndCodecFromOrder(info.alias, order, info.resource.codec),
+        )
+      : [];
+  // Plans can flag an order as unique for connection cursors. To resume an
+  // independent SQL statement we also need a complete, non-null unique key.
+  const canPaginate =
+    keys.length > 0 &&
+    info.resource.uniques.some(
+      (unique: PgResourceUnique) =>
+        unique.attributes.length > 0 &&
+        unique.attributes.every((name) => {
+          const attribute = info.resource.codec.attributes?.[name];
+          if (
+            !unique.isPrimary &&
+            !attribute?.notNull &&
+            !attribute?.codec.notNull
+          )
+            return false;
+          const column = sql`${info.alias}.${sql.identifier(name)}`;
+          return keys.some(({ fragment }) =>
+            sql.isEquivalent(fragment, column),
+          );
+        }),
+    );
+  const keyStart = info.selects.length;
+  const makeQuery: MakeSelectQuery = ({
+    maxRows,
+    pageOffset,
+    pageSize,
+    lastVisible,
+    readKeys,
+    resume,
+  }) => {
+    const sourceInfo = readKeys
+      ? {
+          ...info,
+          selects: [
+            ...info.selects,
+            ...keys.map(({ fragment }) => sql`${fragment}::text`),
+          ],
+          conditions: resume
+            ? [
+                ...info.conditions,
+                sql`${identifiersAlias}.active is true`,
+                orderBoundary(
+                  info,
+                  "after",
+                  (i) => sql`${identifiersAlias}.${sql.identifier("key" + i)}`,
+                ),
+              ]
+            : info.conditions,
+          offset: resume ? null : info.offset,
+        }
+      : info;
+    const slice = (query: SQL) =>
+      lastVisible
+        ? sql`select (boundary.item).* from (select page as item, row_number() over () as pos from (select * from (${query}) as visible${limitSQL(first)}) as page) as boundary order by boundary.pos desc limit 1`
+        : pageSize === undefined
+          ? query
+          : sql`select * from (${query}) as page limit ${sql.value(pageSize)} offset ${sql.value(pageOffset ?? 0)}`;
     const options = { placeholderValues };
-    if (usesIdentifiers) {
-      const rowIdentifierIndex = info.selects.length;
+    if (usesIdentifiers || resume) {
+      const rowIdentifierIndex = sourceInfo.selects.length;
       const baseQuery = buildQueryFromParts(
-        buildQueryParts(info, { identifier: sql`${identifiersAlias}.idx` }),
+        buildQueryParts(sourceInfo, {
+          identifier: sql`${identifiersAlias}.idx`,
+        }),
       );
-      const identifierIndex =
-        lookaheadOffset === undefined ? rowIdentifierIndex : 0;
-      const query =
-        lookaheadOffset === undefined
-          ? baseQuery
-          : sql`select page.${sql.identifier(String(rowIdentifierIndex))} from (${baseQuery}) as page offset ${sql.literal(lookaheadOffset)} limit 1`;
+      const identifierIndex = rowIdentifierIndex;
+      const query = slice(baseQuery);
 
       // PERF: if the query does not have a limit/offset; should we use an
       // `inner join` in a flattened query instead of a wrapped query with
@@ -3523,7 +3631,7 @@ with ${identifiersAliasText} as materialized (
           })
           .join(", ")}`
       : ""
-  } from json_array_elements($${
+  }${resume ? keys.map(({ codec }, i) => `, (ids.value->>${queryValues.length + i})::${sql.compile(codec.sqlType).text} as "key${i}"`).join("") + `, (ids.value->>${queryValues.length + keys.length})::bool as active` : ""} from json_array_elements($${
     rawSqlValues.length + 1
   }::json) with ordinality as ids
 )
@@ -3533,11 +3641,10 @@ ${lateralText};`;
 
       return { text, rawSqlValues, identifierIndex };
     } else {
-      const baseQuery = buildQueryFromParts(buildQueryParts(info, { maxRows }));
-      const query =
-        lookaheadOffset === undefined
-          ? baseQuery
-          : sql`select 1 from (${baseQuery}) as page offset ${sql.literal(lookaheadOffset)} limit 1`;
+      const baseQuery = buildQueryFromParts(
+        buildQueryParts(sourceInfo, { maxRows }),
+      );
+      const query = slice(baseQuery);
       const { text, values: rawSqlValues } = sql.compile(
         sql`${query};`,
         options,
@@ -3558,7 +3665,9 @@ ${lateralText};`;
     meta,
     makeQuery: needsNoPageRows(info) ? null : makeQuery,
     usesIdentifiers,
-    stream: stream != null && last == null && !shouldReverseOrder,
+    keyStart,
+    keyLength: keys.length,
+    canPaginate,
     streamRequested,
     visibleBoundaryCount: visibleBoundaryCount(info),
     shouldReverseOrder,
@@ -3807,7 +3916,7 @@ function applyConditionFromCursor<
   parsedCursor: Maybe<any[]>,
 ): void {
   if (parsedCursor == null) return;
-  const { orders, isOrderUnique, alias, resource, cursorDigest } = info;
+  const { orders, isOrderUnique, cursorDigest } = info;
   if (cursorDigest == null) {
     throw new Error(`Cursor passed, but could not determine order digest.`);
   }
@@ -3833,6 +3942,22 @@ function applyConditionFromCursor<
     );
   }
 
+  info.conditions.push(
+    orderBoundary(
+      info,
+      beforeOrAfter,
+      (i, codec) => sql`${sql.value(parsedCursor[i + 1])}::${codec.sqlType}`,
+    ),
+  );
+}
+
+function orderBoundary(
+  info: ResolvedPgSelectQueryInfo | MutablePgSelectQueryInfo,
+  beforeOrAfter: "before" | "after",
+  boundaryValue: (index: number, codec: PgCodec) => SQL,
+): SQL {
+  const { orders, alias, resource } = info;
+  const orderCount = orders.length;
   const orderFragmentAndCodecs = orders.map((order) =>
     getFragmentAndCodecFromOrder(alias, order, resource.codec),
   );
@@ -3861,17 +3986,14 @@ function applyConditionFromCursor<
     for (let i = 0; i < orderCount; i++) {
       const { fragment: orderFragment, codec: orderCodec } =
         orderFragmentAndCodecs[i];
-      const sqlValue = sql`${sql.value(parsedCursor[i + 1])}::${
-        orderCodec.sqlType
-      }`;
+      const sqlValue = boundaryValue(i, orderCodec);
       expressionTuple.push(orderFragment);
       valueTuple.push(sqlValue);
     }
     const sqlExpressions = sql.join(expressionTuple, ", ");
     const sqlValues = sql.join(valueTuple, ", ");
     const finalCondition = sql`${sql.parens(sqlExpressions, true)} ${comparator} ${sql.parens(sqlValues, true)}`;
-    info.conditions.push(finalCondition);
-    return;
+    return finalCondition;
   }
 
   const condition = (i = 0): SQL => {
@@ -3882,9 +4004,7 @@ function applyConditionFromCursor<
       isNullable: nullable,
     } = orderFragmentAndCodecs[i];
     const { nulls, direction } = order;
-    const sqlValue = sql`${sql.value(parsedCursor[i + 1])}::${
-      orderCodec.sqlType
-    }`;
+    const sqlValue = boundaryValue(i, orderCodec);
 
     // For the truth-table of this code, have a look at this spreadsheet:
     // https://docs.google.com/spreadsheets/d/1m5H-4IRAjhx_Z8v7nd2wMTbmx1dOBof9IroW3WUYE7s/edit?usp=sharing
@@ -3946,8 +4066,7 @@ and ${sql.indent(sql.parens(condition(i + 1)))}`}
     );
     const finalCondition = sql`(${condition()}) or (${cursorIsNullPlaceholder} is true)`;
     */
-  const finalCondition = condition();
-  info.conditions.push(finalCondition);
+  return condition();
 }
 
 /**
@@ -4303,79 +4422,55 @@ function buildAliases(_symbolSubstitutes: ReadonlyMap<symbol, symbol>) {
   return sql.join(sqlAliases, "");
 }
 
-/** Own the database cursor until all visible rows and requested lookahead have
- * been read, or the request is cancelled. */
-function pageRows(
-  source: AsyncIterable<unknown[]>,
-  signal: AbortSignal,
-  limit: number | null,
-  unclaimed: Set<AsyncIterator<any> | Iterator<any>> | null,
-) {
-  const cursor = source[Symbol.asyncIterator]();
-  const extra = limit == null ? null : Promise.withResolvers<boolean>();
-  extra?.promise.catch(() => {});
-  let index = 0;
-  let listening = false;
-  let closing: Promise<void> | null = null;
-  function cancel() {
-    extra?.reject(signal.reason);
-    void close().catch(() => {});
+/** SQL inlining has already fetched the child lists in the parent query. */
+class PgInlineCollectionStep extends CollectionStep<
+  unknown[],
+  PgCollectionData,
+  PgCollectionMeta
+> {
+  constructor(result: Step) {
+    super();
+    this.addDependency(result);
   }
-  function close() {
-    if (closing === null) {
-      signal.removeEventListener("abort", cancel);
-      closing = Promise.resolve(cursor.return?.()).then(() => {});
+
+  execute({
+    indexMap,
+    values: [values],
+  }: ExecutionDetails<[PgSelectStepResult]>) {
+    const { m, cursorDetails, groupDetails } = values.at(0);
+    return new MaterializableCollection<
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >({
+      meta: { m, cursorDetails, groupDetails },
+      pages: () => ({
+        getNextPage: () => ({
+          size: Infinity,
+          items: indexMap((i) => values.at(i).items),
+        }),
+      }),
+      getData: (key) =>
+        indexMap((i) => pgDataValue(values.at(i), key)) as never,
+    });
+  }
+}
+
+function pgDataValue(result: PgSelectStepResult, key: keyof PgCollectionData) {
+  if (result == null || !Array.isArray(result.items)) return result;
+  switch (key) {
+    case "firstItem":
+      return result.items[0] ?? null;
+    case "lastItem":
+      return result.items.at(-1) ?? null;
+    case "hasNextPage":
+    case "hasPreviousPage":
+      return result[key];
+    default: {
+      const never: never = key;
+      throw new Error(`Unknown collection data key ${never}`);
     }
-    return closing;
   }
-  const items: AsyncIterableIterator<unknown[]> = {
-    [Symbol.asyncIterator]() {
-      unclaimed?.delete(this);
-      return this;
-    },
-    async next() {
-      try {
-        if (closing !== null) {
-          return { done: true, value: undefined };
-        }
-        if (!listening) {
-          signal.throwIfAborted();
-          signal.addEventListener("abort", cancel, { once: true });
-          listening = true;
-        }
-        const row = await cursor.next();
-        if (row.done || (limit != null && index === limit)) {
-          extra?.resolve(!row.done);
-          await close();
-          return { done: true, value: undefined };
-        }
-        index++;
-        return row;
-      } catch (e) {
-        extra?.reject(e);
-        await close();
-        throw e;
-      }
-    },
-    async return() {
-      try {
-        while (extra !== null && closing === null && !signal.aborted) {
-          await items.next();
-        }
-      } finally {
-        await close();
-      }
-      return { done: true, value: undefined };
-    },
-  };
-  if (signal.aborted) {
-    cancel();
-  } else if (extra !== null) {
-    signal.addEventListener("abort", cancel, { once: true });
-    listening = true;
-  }
-  unclaimed?.add(items);
-  return { items, hasExtra: extra?.promise ?? false };
 }
 
 function createSelectResult(
