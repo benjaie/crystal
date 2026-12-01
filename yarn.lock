@@ -14842,6 +14842,7 @@ __metadata:
     "@graphile/lru": "workspace:^"
     "@graphql-codegen/cli": "npm:^6.1.0"
     "@graphql-codegen/plugin-helpers": "npm:^6.1.0"
+    "@localrepo/test-helpers": "workspace:*"
     "@types/chai": "npm:^5.2.3"
     "@types/jest": "npm:^30.0.0"
     "@types/lodash": "npm:^4.17.21"

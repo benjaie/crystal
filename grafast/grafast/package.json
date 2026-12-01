@@ -91,6 +91,7 @@
   "devDependencies": {
     "@graphql-codegen/cli": "^6.1.0",
     "@graphql-codegen/plugin-helpers": "^6.1.0",
+    "@localrepo/test-helpers": "workspace:*",
     "@types/chai": "^5.2.3",
     "@types/jest": "^30.0.0",
     "@types/lodash": "^4.17.21",
