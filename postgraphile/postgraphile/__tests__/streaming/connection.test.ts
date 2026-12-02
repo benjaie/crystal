@@ -74,25 +74,11 @@ beforeAll(async () => {
   }
 }, 30000);
 
-async function start(
-  doc: DocumentNode,
-  variableValues: Variables,
-  cap?: number,
-) {
+async function start(doc: DocumentNode, variableValues: Variables) {
   for (const spy of querySpies) spy.mockClear();
-  const resolvedPreset =
-    cap === undefined
-      ? api.resolvedPreset
-      : {
-          ...api.resolvedPreset,
-          grafast: {
-            ...api.resolvedPreset.grafast,
-            maxMaterializedStreamRows: cap,
-          },
-        };
   const args = await hookArgs({
     schema: api.schema,
-    resolvedPreset,
+    resolvedPreset: api.resolvedPreset,
     requestContext: {},
     document: doc,
     variableValues,
@@ -117,10 +103,9 @@ function executedSql() {
 async function run(
   doc: DocumentNode,
   variableValues: Variables,
-  cap?: number,
   onInitial?: (data: any) => void,
 ) {
-  const result = await start(doc, variableValues, cap);
+  const result = await start(doc, variableValues);
   let data: any;
   if (isAsyncIterable(result)) {
     let complete = false;
@@ -195,7 +180,7 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
     parse(`{ ${selection.replace("@stream(initialCount: 1)", "")} }`),
     {},
   );
-  const { data, sql } = await run(document, {}, 4, (initial) => {
+  const { data, sql } = await run(document, {}, (initial) => {
     expect(initial.allEdgeCases.nodes).toHaveLength(1);
   });
   expect(data).toEqual(expected.data);
@@ -203,9 +188,6 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
   const reads = sql.filter((query) => query.includes('"c"."edge_case"'));
   expect(reads).toHaveLength(1);
   expect(reads[0]).not.toContain("as page limit");
-  await expect(run(document, {}, 3)).rejects.toThrow(
-    "Materialized stream row limit exceeded",
-  );
 });
 
 it("keeps tied rows when an order uses only the first column of a composite key", async () => {
@@ -225,15 +207,16 @@ it("keeps tied rows when an order uses only the first column of a composite key"
   expect(reads).toHaveLength(1);
 });
 
-it("uses the sole client for bounded page reads with a zero fallback budget", async () => {
+it("uses the sole client for bounded page reads between payloads", async () => {
   const pool = getTestDb().pgPool;
   pool.options.max = 1;
   try {
-    const result = await run(
-      document,
-      { ...exportVariables, parents: 1, first: 201, initialCount1: 1 },
-      0,
-    );
+    const result = await run(document, {
+      ...exportVariables,
+      parents: 1,
+      first: 201,
+      initialCount1: 1,
+    });
     expect(result.data.myOrganizations[0].members.nodes).toHaveLength(201);
     expect((await pool.query("select 1 as n")).rows).toEqual([{ n: 1 }]);
   } finally {
@@ -268,7 +251,7 @@ it.each([
   "streams %s across 25 parents",
   async (_name, vars) => {
     const expected = await run(ordinary, vars);
-    const { data, sql } = await run(document, vars, 0);
+    const { data, sql } = await run(document, vars);
     expect(data.myOrganizations).toHaveLength(25);
     expect(data).toEqual(expected.data);
     expect(sql.some((q) => /^(declare|fetch|close) /.test(q))).toBe(false);
@@ -360,7 +343,7 @@ it.each([false, true])(
 it("fetches the shared page once when edges are required upfront", async () => {
   const vars = { stream1: true, skip4: true, first: 100000 };
   const expected = await run(ordinary, vars);
-  const { data, sql } = await run(document, vars, undefined, (initial) => {
+  const { data, sql } = await run(document, vars, (initial) => {
     for (const [i, { members }] of initial.myOrganizations.entries()) {
       expect(members.edges).toEqual(
         expected.data.myOrganizations[i].members.edges,
@@ -375,17 +358,13 @@ it("fetches the shared page once when edges are required upfront", async () => {
   expect(rowQueries[0]).toContain('"headline"');
   expect(rowQueries[0]).toContain('"body"');
   expect(sql.some((q) => q.startsWith("declare "))).toBe(false);
-  await expect(run(document, vars, 0)).rejects.toThrow(
-    "Materialized stream row limit exceeded",
-  );
 });
 
 it("cancels an export and releases the client with unread pages", async () => {
-  const result = await start(
-    document,
-    { ...exportVariables, initialCount1: 1 },
-    0,
-  );
+  const result = await start(document, {
+    ...exportVariables,
+    initialCount1: 1,
+  });
   if (!isAsyncIterable(result))
     throw new Error("Expected incremental delivery");
   const iterator = result[Symbol.asyncIterator]();
@@ -410,15 +389,6 @@ it("batches small sibling pages in a single posts query", async () => {
   expect(data).toEqual(expected.data);
   expect(sql.filter((q) => q.includes('"headline"'))).toHaveLength(1);
   expect(sql.some((q) => q.startsWith("declare "))).toBe(false);
-});
-
-it("only charges the fallback budget for enabled streams", async () => {
-  const vars = { first: 3 };
-  const expected = await run(ordinary, vars);
-  expect((await run(document, vars, 2)).data).toEqual(expected.data);
-  await expect(run(document, { ...vars, stream1: true }, 2)).rejects.toThrow(
-    "Materialized stream row limit exceeded",
-  );
 });
 
 it("returns just the required page boundaries and flags", async () => {
@@ -517,7 +487,7 @@ it(
 (process.env.CI === "true" || process.env.POSTGRAPHILE_STREAM_LARGE === "1"
   ? it
   : it.skip)(
-  "streams 100,001 rows through a zero-row fallback budget (POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001)",
+  "streams 100,001 rows with the default configuration (POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001)",
   async () => {
     await getTestDb().pgPool.query(`
       insert into a.post(id, author_id, headline, body)
@@ -525,7 +495,7 @@ it(
     `);
     const vars = { ...exportVariables, first: 100001 };
     const expected = await run(ordinary, vars);
-    const { data, sql } = await run(document, vars, 0);
+    const { data, sql } = await run(document, vars);
     expect(data.myOrganizations[0].members.nodes).toHaveLength(vars.first);
     expect(isDeepStrictEqual(data, structuredClone(expected.data))).toBe(true);
     expect(

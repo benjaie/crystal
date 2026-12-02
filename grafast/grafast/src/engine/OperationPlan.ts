@@ -1395,15 +1395,7 @@ export class OperationPlan {
             } else {
               checkIncrementalArgument(this, streamDirective, "if");
               checkIncrementalArgument(this, streamDirective, "initialCount");
-              const condition = streamDirective.arguments?.find(
-                (arg) => arg.name.value === "if",
-              )?.value;
               streamDetails = this.withRootLayerPlan(() => ({
-                condition:
-                  condition?.kind === graphql.Kind.VARIABLE
-                    ? condition.name.value
-                    : condition?.kind !== graphql.Kind.BOOLEAN ||
-                      condition.value,
                 initialCount: this.internalDependency(
                   directiveArgument<number>(
                     this,
@@ -2321,8 +2313,6 @@ export class OperationPlan {
           ),
       );
       $delivery.demands.push(stream ?? null);
-      if (streamDetails != null)
-        $rows._recordListStream(streamDetails.condition ?? true);
       const listOutputPlan = new OutputPlan(
         parentLayerPlan,
         $delivery,
@@ -3128,7 +3118,6 @@ export class OperationPlan {
       } else if (streamDetails != null) {
         // List with @stream
         stepStreamOptions = {
-          condition: streamDetails.condition,
           initialCountStepId: streamDetails.initialCount.id,
           ifStepId: streamDetails.if.id,
           labelStepId: streamDetails.label.id,
@@ -3569,7 +3558,6 @@ export class OperationPlan {
       isSyncAndSafe,
       implicitSideEffectStep,
     } = sstep;
-    // const streamInitialCount = sstep._stepOptions.stream?.initialCount;
     const dependencyCount = deps.length;
 
     if (dependencyCount === 0) {
@@ -3587,7 +3575,6 @@ export class OperationPlan {
           isPeerLayerPlan(possiblyPeer.layerPlan, layerPlan) &&
           possiblyPeer._stepOptions.stream !== true &&
           possiblyPeer.peerKey === peerKey
-          // && possiblyPeer._stepOptions.stream?.initialCount === streamInitialCount
         ) {
           if (allPeers === null) {
             allPeers = [possiblyPeer];
@@ -3628,7 +3615,6 @@ export class OperationPlan {
           rawPossiblyPeer._stepOptions.stream === true ||
           rawPossiblyPeer.constructor !== stepConstructor ||
           rawPossiblyPeer.peerKey !== peerKey
-          // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
         ) {
           continue;
         }
@@ -3699,7 +3685,6 @@ export class OperationPlan {
               rawPossiblyPeer._stepOptions.stream === true ||
               rawPossiblyPeer.constructor !== stepConstructor ||
               rawPossiblyPeer.peerKey !== peerKey
-              // || rawPossiblyPeer._stepOptions.stream?.initialCount !== streamInitialCount
             ) {
               continue;
             }

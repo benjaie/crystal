@@ -379,15 +379,6 @@ interface QueryBuildResult {
   // The values to feed into the query
   rawSqlValues: SQLRawValue[];
 
-  // The `DECLARE ... CURSOR` query for @stream
-  textForDeclare?: string;
-
-  // The values to feed into the `DECLARE ... CURSOR` query
-  rawSqlValuesForDeclare?: SQLRawValue[];
-
-  // If streaming, what's the initialCount
-  streamInitialCount?: number;
-
   // The attribute on the result that indicates which group the result belongs to
   identifierIndex: number | null;
 

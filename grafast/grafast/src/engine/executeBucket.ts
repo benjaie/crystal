@@ -25,7 +25,7 @@ import type {
   ExecutionExtra,
   ExecutionValue,
   ForcedValues,
-  GrafastInternalResultsOrStream,
+  GrafastInternalResults,
   IndexForEach,
   IndexMap,
   PromiseOrDirect,
@@ -35,12 +35,12 @@ import type {
 import type { Step, UnbatchedStep } from "../step.ts";
 import { __ItemStep } from "../steps/__item.ts";
 import { __ValueStep } from "../steps/__value.ts";
-import { listStreamRequested, readCachedList } from "../streamItems.ts";
 import { timeSource } from "../timeSource.ts";
 import {
   arrayOfLength,
   isPhaseTransitionLayerPlan,
   isPromiseLike,
+  readCachedList,
   sudo,
 } from "../utils.ts";
 import { CollectionScope } from "./CollectionExecution.ts";
@@ -76,7 +76,7 @@ function mergeErrorsBackIn(
   results: ReadonlyArray<any>,
   forcedValues: ForcedValues,
   resultCount: number,
-): GrafastInternalResultsOrStream<any> {
+): GrafastInternalResults<any> {
   const finalFlags: ExecutionEntryFlags[] = [];
   const finalResults: any[] = [];
   /** The index within `results`, which is shorter than `resultCount` */
@@ -110,8 +110,8 @@ export function executeBucket(
     step: Step,
     dependencies: ReadonlyArray<ExecutionValue>,
     extra: ExecutionExtra,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
-    const results = executeOrStream(size, step, dependencies, extra);
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
+    const results = invokeStep(size, step, dependencies, extra);
     const flags = arrayOfLength(size, NO_FLAGS);
     if (isPromiseLike(results)) {
       return results.then((results) => ({ flags, results }));
@@ -155,12 +155,10 @@ export function executeBucket(
      */
     let indexesPendingLoopOver: Array<number> = [];
 
-    let executePromises:
-      | PromiseLike<GrafastInternalResultsOrStream<any>>[]
-      | null = null;
+    let executePromises: PromiseLike<GrafastInternalResults<any>>[] | null =
+      null;
     let executePromiseResultIndex: number[] | null = null;
-    const resultList: Array<GrafastInternalResultsOrStream<any> | undefined> =
-      [];
+    const resultList: Array<GrafastInternalResults<any> | undefined> = [];
     if (
       phase.checkTimeout &&
       stopTime !== null &&
@@ -345,9 +343,8 @@ export function executeBucket(
             : Promise.all(pending).then(() => storeList(items));
         }
         if (list) {
-          const charge = listStreamRequested(finishedStep, requestContext);
           if (isAsyncIterable(rawValue)) {
-            return readCachedList(rawValue, requestContext, charge).then(
+            return readCachedList(rawValue, requestContext.abortSignal).then(
               storeList,
               (e) =>
                 bucket.setResult(
@@ -361,7 +358,6 @@ export function executeBucket(
             try {
               const items: any[] = [];
               for (const item of rawValue) {
-                if (charge) requestContext.retainStreamRows(1);
                 items.push(item);
               }
               storeList(items);
@@ -674,7 +670,7 @@ export function executeBucket(
 
   // Function definitions below here
 
-  function executeOrStream(
+  function invokeStep(
     count: number,
     step: Step,
     values: ReadonlyArray<ExecutionValue>,
@@ -699,7 +695,7 @@ export function executeBucket(
       indexMap: makeIndexMap(count),
       indexForEach: makeIndexForEach(count),
       batch,
-      stream: evaluateStream(bucket, step),
+      stream: extra.stream,
       extra,
     };
     const result =
@@ -729,7 +725,7 @@ export function executeBucket(
     dependencyOnReject: ReadonlyArray<Error | null | undefined>,
     polymorphicPathList: readonly (string | null)[],
     extra: ExecutionExtra,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
     const expectedSize = step._isUnary ? 1 : size;
     const forcedValues: ForcedValues = {
       flags: arrayOfLength(expectedSize, undefined),
@@ -877,9 +873,9 @@ export function executeBucket(
 
     if (newSize === 0) {
       // Everything is errors; we can skip execution
-      return forcedValues as GrafastInternalResultsOrStream<any>;
+      return forcedValues as GrafastInternalResults<any>;
     } else if (needsTransform) {
-      const resultWithoutErrors = executeOrStream(
+      const resultWithoutErrors = invokeStep(
         newSize,
         step,
         dependencies,
@@ -917,7 +913,7 @@ export function executeBucket(
    */
   function executeStep(
     step: Step,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
     // DELIBERATE SHADOWING!
     const size = step._isUnary ? 1 : bucket.size;
     try {

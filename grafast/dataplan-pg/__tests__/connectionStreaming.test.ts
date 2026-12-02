@@ -60,7 +60,7 @@ it("reads upfront lookahead and then fetches visible page rows", async () => {
   const fields = "nodes @stream { id } pageInfo { hasNextPage }";
   const query = `{ allMessagesConnection(first: 2) { ${fields} } }`;
   const ordinary = await runTestQuery(query.replace("@stream", ""), {});
-  const streamed = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
+  const streamed = await runTestQuery(query, {});
   expect(streamed.errors).toBeUndefined();
   expect(assemble(streamed)).toEqual(ordinary.data);
   const reads = streamed.queries.filter((q) =>
@@ -79,7 +79,6 @@ it("reads an upfront endCursor without materializing the page", async () => {
   const result = await runTestQuery(
     `{ allMessagesConnection(first: 3) { nodes @stream { id } pageInfo { endCursor } } }`,
     {
-      maxMaterializedStreamRows: 2,
       checkErrorSnapshots: true,
     },
   );
@@ -94,72 +93,13 @@ it("reads an upfront endCursor without materializing the page", async () => {
   ).toBe(true);
 });
 
-it("uses one overflow row for an unbounded materialized page", async () => {
-  const query = `{ allMessagesConnection {
-    nodes @stream { id }
-    edges { cursor }
-    pageInfo { hasNextPage }
-  } }`;
-  const ordinary = await runTestQuery(query.replace("@stream", ""), {});
-  const budget = ordinary.data!.allMessagesConnection.nodes.length;
-  const result = await runTestQuery(query, {
-    maxMaterializedStreamRows: budget,
-  });
-  expect(result.errors).toBeUndefined();
-  expect(assemble(result)).toEqual(ordinary.data);
-  const page = result.queries.find((q) =>
-    q.text.includes("from app_public.messages"),
-  );
-  expect(page?.text).toContain(
-    `order by __messages__."id" asc\nlimit ${budget + 1};`,
-  );
-
-  const overflow = await runTestQuery(query, {
-    maxMaterializedStreamRows: budget - 1,
-    checkErrorSnapshots: true,
-  });
-  expect(overflow.errors?.[0].message).toBe(
-    "Materialized stream row limit exceeded",
-  );
-});
-
-it("applies the batch budget after each forum's paginated lookahead", async () => {
-  const query = `{ forums(includeArchived: YES) {
-    name
-    messagesConnection(first: 1, condition: { featured: true }) {
-      nodes @stream { id }
-      edges { cursor }
-      pageInfo { hasNextPage }
-    }
-  } }`;
-  const ordinary = await runTestQuery(query.replace("@stream", ""), {});
-  const result = await runTestQuery(query, { maxMaterializedStreamRows: 2 });
-  expect(result.errors).toBeUndefined();
-  expect(assemble(result)).toEqual(ordinary.data);
-  const page = result.queries.find((q) =>
-    q.text.includes("from app_public.messages"),
-  );
-  // Two forums contribute a visible row, and one also has a lookahead.
-  expect(page?.text).toMatch(
-    /limit 2\s*\) as __messages_result__\nlimit \d+;$/,
-  );
-
-  const overflow = await runTestQuery(query, {
-    maxMaterializedStreamRows: 1,
-    checkErrorSnapshots: true,
-  });
-  expect(overflow.errors?.[0].message).toBe(
-    "Materialized stream row limit exceeded",
-  );
-});
-
 it("uses the streamed lookahead when only hasPreviousPage is needed upfront", async () => {
   const query = `{ allMessagesConnection(first: 2) {
     nodes @stream { id }
     pageInfo { hasPreviousPage ... @defer { hasNextPage } }
   } }`;
   const ordinary = await runTestQuery(query.replace(/@stream|@defer/g, ""), {});
-  const result = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
+  const result = await runTestQuery(query, {});
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(ordinary.data);
   const reads = result.queries.filter((q) =>
@@ -229,7 +169,7 @@ it("streams one list with an upfront start cursor and deferred end cursor", asyn
     nodes @stream { id }
   } }`;
   const plain = await runTestQuery(query.replace(/@defer|@stream/g, ""), {});
-  const result = await runTestQuery(query, { maxMaterializedStreamRows: 0 });
+  const result = await runTestQuery(query, {});
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(plain.data);
   expect(result.payloads![0].data!.allMessagesConnection.nodes).toHaveLength(0);

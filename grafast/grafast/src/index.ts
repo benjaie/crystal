@@ -1013,10 +1013,6 @@ declare global {
        * limit should be set quite high - e.g. 6x the selection set depth.
        */
       maxPlanningDepth?: number;
-
-      /** Maximum rows materialized in streaming fallbacks across one request.
-       * Defaults to 100,000. Use Infinity to disable the limit. */
-      maxMaterializedStreamRows?: number;
     }
     interface Preset {
       /**

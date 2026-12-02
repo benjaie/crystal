@@ -1,10 +1,8 @@
 import { isAsyncIterable, isIterable } from "iterall";
 
 import * as assert from "../assert.ts";
-import type { RequestTools } from "../bucket.ts";
 import type { LayerPlan } from "../engine/LayerPlan.ts";
 import {
-  currentFieldStreamCondition,
   currentFieldStreamDetails,
   currentLayerPlan,
 } from "../engine/lib/withGlobalLayerPlan.ts";
@@ -20,7 +18,6 @@ import type {
 } from "../interfaces.ts";
 import { promiseWithResolve } from "../promiseWithResolve.ts";
 import { Step, UnbatchedStep } from "../step.ts";
-import { listStreamRequested } from "../streamItems.ts";
 import {
   asyncIteratorWithCleanup,
   isPromiseLike,
@@ -797,9 +794,6 @@ export class ConnectionStep<
 
       this._mightStream = false;
     } else {
-      const condition = currentFieldStreamCondition();
-      this._recordListStream(condition);
-      this.getSubplan()._recordListStream(condition);
       this.getHandler(true).addStreamDetails?.($streamDetails);
 
       if (this._mightStream === null) {
@@ -899,14 +893,6 @@ export class ConnectionStep<
     return this;
   }
   deduplicatedWith(replacement: ConnectionStep<any, any, any, any, any>) {
-    const conditions = this._listStreamConditions;
-    if (conditions === true) {
-      replacement._recordListStream(true);
-    } else if (conditions !== null) {
-      for (const condition of conditions) {
-        replacement._recordListStream(condition);
-      }
-    }
     replacement.needsStart ||= this.needsStart;
     replacement.needsEnd ||= this.needsEnd;
     replacement.needsAllItems ||= this.needsAllItems;
@@ -933,7 +919,6 @@ export class ConnectionStep<
   public execute({
     values,
     indexMap,
-    extra,
   }: ExecutionDetails): GrafastResultsList<ConnectionResult<TItem> | null> {
     if (!this.neededCollection) {
       // The main collection is not actually fetched, so we don't need to do
@@ -953,9 +938,6 @@ export class ConnectionStep<
             this.paramsDepId
           ].unaryValue() as PaginationParams<TCursorValue>)
         : null;
-    const budget = listStreamRequested(this, extra._requestContext)
-      ? extra._requestContext
-      : null;
     return indexMap((i) => {
       const collectionValue = collectionDep.at(i);
 
@@ -979,7 +961,7 @@ export class ConnectionStep<
           return (async () => {
             const items = Array.isArray(result.items)
               ? result.items
-              : await iterableToArray(result.items, budget);
+              : await iterableToArray(result.items);
             return {
               ...result,
               items,
@@ -1039,16 +1021,11 @@ export class ConnectionStep<
         return null;
       }
 
-      const tailBudget =
-        typeof params.__hasMore !== "boolean" && params.__hasMore[0] === "l"
-          ? budget
-          : null;
       const result = makeProcessedCollection(
         mode,
         collection,
         params,
         !this.collectionPaginationSupport?.cursor,
-        tailBudget,
       );
       if (
         !Array.isArray(result.items) &&
@@ -1057,10 +1034,7 @@ export class ConnectionStep<
       ) {
         // Consume the paginated iterator, so skipped rows and lookahead are
         // never retained and a forward page can close an unbounded source.
-        return iterableToArray(
-          result.items,
-          tailBudget === null ? budget : null,
-        ).then(async (items) => ({
+        return iterableToArray(result.items).then(async (items) => ({
           items,
           hasNextPage: await result.hasNextPage,
           hasPreviousPage: await result.hasPreviousPage,
@@ -1085,7 +1059,6 @@ function makeProcessedCollection<TItem>(
   collection: Array<TItem> | Iterable<TItem> | AsyncIterable<TItem>,
   params: PaginationParams<any>,
   wrapIndicies: boolean,
-  tailBudget: RequestTools | null,
 ): ConnectionResult<TItem> {
   const { __isForwardPagination, __hasMore, __skipOver, __limit } = params;
 
@@ -1166,7 +1139,6 @@ function makeProcessedCollection<TItem>(
                   didHaveNext = true;
                   break;
                 } else if (accumulator.length < limit) {
-                  tailBudget?.retainStreamRows(1);
                   accumulator.push(item);
                 } else {
                   accumulator[oldest] = item;
@@ -1847,11 +1819,9 @@ export class ConnectionItemsStep extends Step {
 
 async function iterableToArray<T>(
   input: Iterable<T> | AsyncIterable<T>,
-  budget: RequestTools | null,
 ): Promise<ReadonlyArray<T>> {
   const items: T[] = [];
   for await (const item of input) {
-    budget?.retainStreamRows(1);
     items.push(item);
   }
   return items;
