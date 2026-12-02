@@ -425,6 +425,57 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
     }
   }
 
+  /** Values needed to project this item and announce any nested work. */
+  private streamDependencies:
+    | ReadonlyMap<number, ReadonlySet<number>>
+    | undefined;
+  getStreamDependencies() {
+    if (this.streamDependencies !== undefined) return this.streamDependencies;
+    const dependencies = new Map<number, Set<number>>();
+    const add = (layer: LayerPlan, id: number) => {
+      const ids = dependencies.get(layer.id);
+      if (ids === undefined) dependencies.set(layer.id, new Set([id]));
+      else ids.add(id);
+    };
+    const visit = (plan: OutputPlan) => {
+      const layer = plan.layerPlan;
+      add(layer, plan.rootStep.id);
+      for (const step of [plan.sideEffectStep, layer.parentSideEffectStep]) {
+        if (step !== null) add(step.layerPlan, step.id);
+      }
+      if (plan.stream !== undefined) {
+        for (const id of [
+          plan.stream.ifStepId,
+          plan.stream.labelStepId,
+          plan.stream.initialCountStepId,
+        ]) {
+          if (id != null) add(layer, id);
+        }
+      }
+      // Announcing nested work retains its collections. Its ordinary copied
+      // inputs are read later, after this batch finishes executing.
+      for (const deferred of plan.deferredOutputPlans) {
+        for (const id of deferred.layerPlan.collectionCopyIds) add(layer, id);
+      }
+      if (plan.child !== null) {
+        if (plan.stream !== undefined) {
+          const tail = plan.streamTail?.child ?? plan.child;
+          const itemLayer = getDirectLayerPlanChild(layer, tail.layerPlan);
+          for (const id of itemLayer.collectionCopyIds) add(layer, id);
+        }
+        visit(plan.child);
+      }
+      for (const field of Object.values(plan.keys)) {
+        if (field.type === "outputPlan") visit(field.outputPlan);
+      }
+      if (plan.childByTypeName !== undefined) {
+        for (const child of Object.values(plan.childByTypeName)) visit(child);
+      }
+    };
+    visit(this);
+    return (this.streamDependencies = dependencies);
+  }
+
   getLayerPlans(layerPlans = new Set<LayerPlan>()): Set<LayerPlan> {
     // Find all the layerPlans referenced
     layerPlans.add(this.layerPlan);

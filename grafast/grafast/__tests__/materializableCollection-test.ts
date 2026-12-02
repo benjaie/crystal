@@ -1070,3 +1070,72 @@ it("destroys a collection returned after its GraphQL request was aborted", async
   await destroyed.promise;
   assert.deepEqual(calls, ["abort", "destroy"]);
 });
+
+for (const nested of [false, true]) {
+  it(`publishes ready IDs before counts and finishes both projections before the next stream batch (child list: ${nested})`, async () => {
+    const gate = Promise.withResolvers<void>();
+    const batches: number[] = [];
+    class Counts extends Step<number> {
+      isSyncAndSafe = false;
+      constructor(item: Step) {
+        super();
+        this.addDependency(item);
+      }
+      execute({ count, values, indexMap }: ExecutionDetails<[number]>) {
+        batches.push(count);
+        return nested
+          ? indexMap((i) => gate.promise.then(() => values[0].at(i) * 10))
+          : gate.promise.then(() => indexMap((i) => values[0].at(i) * 10));
+      }
+    }
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs:
+        "type Query { posts: [Post!]! } type Post { id: Int!, count: Int!, children: [Post!]!, empty: [Post!]! }",
+      objects: {
+        Query: {
+          plans: {
+            posts: () => constant(Array.from({ length: 1001 }, (_, i) => i)),
+          },
+        },
+        Post: {
+          plans: {
+            id: ($post) => $post,
+            count: ($post) => new Counts($post),
+            children: ($post) => lambda($post, (id) => [id], true),
+            empty: ($post) => lambda($post, () => [], true),
+          },
+        },
+      },
+    });
+    const response = await grafast({
+      schema,
+      source: nested
+        ? "{ ids: posts @stream { children { id } empty { id } } counts: posts @stream { children { count } } }"
+        : "{ ids: posts @stream { id } counts: posts @stream { count } }",
+    });
+    assert.ok(Symbol.asyncIterator in response);
+    const iterator = response[Symbol.asyncIterator]();
+    const composed = new IncrementalResult();
+    try {
+      composed.apply((await iterator.next()).value!);
+      composed.apply((await iterator.next()).value!);
+      assert.equal(composed.data.ids.length, 1000);
+      assert.equal(composed.data.counts.length, 0);
+      assert.deepEqual(batches, [1000]);
+      gate.resolve();
+      for await (const packet of response) composed.apply(packet);
+      composed.assertComplete();
+      assert.deepEqual(composed.errors, []);
+      const ids = composed.data.ids[1000];
+      const counts = composed.data.counts[1000];
+      if (nested) assert.deepEqual(ids.empty, []);
+      assert.equal((nested ? ids.children[0] : ids).id, 1000);
+      assert.equal((nested ? counts.children[0] : counts).count, 10000);
+      assert.deepEqual(batches, [1000, 1]);
+    } finally {
+      gate.resolve();
+      await iterator.return?.();
+    }
+  });
+}
