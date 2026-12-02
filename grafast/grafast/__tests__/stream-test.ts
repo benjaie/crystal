@@ -516,15 +516,15 @@ async function streamRowsWithDeferredDetail(
                   pages() {
                     const iterator = rows();
                     return {
-                      getNextPage({ sizeHint }) {
-                        const size = Math.min(100, sizeHint ?? 100);
+                      getNextPage({ requiredPrefixLength }) {
+                        const size = requiredPrefixLength ?? 100;
                         const items: number[] = [];
                         while (items.length < size) {
                           const entry = iterator.next();
                           if (entry.done) break;
                           items.push(entry.value);
                         }
-                        return { size, items: [items] };
+                        return { done: items.length < size, results: [items] };
                       },
                       close() {
                         iterator.return?.();

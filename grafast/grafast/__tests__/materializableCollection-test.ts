@@ -24,17 +24,22 @@ import {
 } from "../dist/index.js";
 
 it("reads presence, uneven pages and buffered terminal results batch-wide", () => {
+  const alice = Array.from({ length: 750 }, (_, i) => i);
+  const bob = alice.map((id) => id + 1000);
   const pages: CollectionPage<number>[] = [
-    { size: 0, items: [[], [], null] },
-    { size: 2, items: [[1, 2], [10], [99]] },
-    { size: Infinity, items: [[3, 4, 5], [99], [99]] },
+    { done: false, results: [[], [], null] },
+    { done: false, results: [alice, bob, [99]] },
+    { done: false, results: [null, [2000], null] },
+    { done: true, results: [[99], [2001], null] },
   ];
-  const hints: (number | null)[] = [];
   let closed = 0;
   const reader = new CollectionReader(
     {
-      getNextPage({ sizeHint }) {
-        hints.push(sizeHint);
+      getNextPage(options) {
+        assert.deepEqual(options, {
+          requiredPrefixLength: pages.length === 4 ? 0 : null,
+          targetItemCount: null,
+        });
         return pages.shift()!;
       },
       close() {
@@ -44,27 +49,125 @@ it("reads presence, uneven pages and buffered terminal results batch-wide", () =
     3,
   );
   assert.deepEqual(reader.take(0), [[], [], null]);
-  assert.deepEqual(reader.take(3), [[1, 2, 3], [10], []]);
-  assert.equal(reader.hasMore(0), true);
-  assert.equal(reader.hasMore(1), false);
-  assert.deepEqual(reader.take(100), [[4, 5], [], []]);
-  assert.deepEqual(hints, [0, 3, 1]);
+  assert.deepEqual(reader.nextBatch(), [alice, bob.slice(0, 250), []]);
+  assert.deepEqual(reader.nextBatch(), [[], bob.slice(250), []]);
+  assert.deepEqual(reader.nextBatch(), [[], [2000], []]);
+  assert.equal(reader.hasMore(0), false);
+  assert.deepEqual(reader.nextBatch(), [[], [2001], []]);
   assert.equal(closed, 1);
 });
 
-it("preserves completed parents when the next page fails", async () => {
+it("requires tail progress and preserves closed parents if a later read fails", async () => {
   const error = new Error("read failed");
   let reads = 0;
   const reader = new CollectionReader(
     {
-      getNextPage() {
-        if (reads++ === 0) return { size: 2, items: [[1], [2, 3]] };
+      getNextPage({ targetItemCount }) {
+        assert.equal(targetItemCount, Infinity);
+        if (reads++ === 0) return { done: false, results: [[1], []] };
+        if (reads === 2) return { done: false, results: [null, [2, 3]] };
         return Promise.reject(error);
       },
     },
     2,
   );
   assert.deepEqual(await reader.take(Infinity), [[1], flagError(error)]);
+  const invalid = new CollectionReader(
+    {
+      getNextPage: () => ({ done: false, results: [null, []] }),
+    },
+    2,
+  );
+  const result = await invalid.nextBatch();
+  assert.match(
+    (result[1] as ReturnType<typeof flagError>).value.message,
+    /no progress/,
+  );
+});
+
+it("keeps the delivery count independent of the required prefix and closes short lists", () => {
+  let reads = 0;
+  const reader = new CollectionReader<number>(
+    {
+      getNextPage({ requiredPrefixLength, targetItemCount }) {
+        assert.equal(targetItemCount, null);
+        if (reads++ === 0) {
+          assert.equal(requiredPrefixLength, 1);
+          return { done: false, results: [[], [10, 11]] };
+        }
+        assert.equal(requiredPrefixLength, null);
+        return { done: true, results: [[999], [12]] };
+      },
+    },
+    2,
+  );
+  assert.deepEqual(reader.take(0, true), [[], []]);
+  assert.equal(reader.hasMore(0), false);
+  assert.deepEqual(reader.nextBatch(), [[], [10, 11]]);
+  assert.equal(reads, 1);
+  assert.deepEqual(reader.nextBatch(), [[], [12]]);
+  assert.equal(reader.hasMore(1), false);
+});
+
+it("delivers the required prefix for each parent even when the total exceeds the stream batch target", () => {
+  const rows = Array.from({ length: 601 }, (_, i) => i);
+  const reader = new CollectionReader<number>(
+    {
+      getNextPage({ requiredPrefixLength }) {
+        assert.equal(requiredPrefixLength, 600);
+        return { done: true, results: [rows, rows, null] };
+      },
+    },
+    3,
+  );
+  assert.deepEqual(reader.take(600), [
+    rows.slice(0, 600),
+    rows.slice(0, 600),
+    null,
+  ]);
+  assert.deepEqual(reader.nextBatch(), [[600], [600], []]);
+});
+
+it("waits for every parent's first item before scheduling deferred collection data", async () => {
+  let n = 0;
+  let dataReads = 0;
+  const scope = new CollectionScope();
+  const execution = new CollectionExecution(
+    new MaterializableCollection<number, { first: number }>({
+      meta: undefined,
+      pages: () => ({
+        getNextPage() {
+          return [
+            { done: false, results: [[], []] },
+            { done: false, results: [[1], []] },
+            { done: false, results: [[], [2]] },
+            { done: true, results: [[], []] },
+          ][n++];
+        },
+      }),
+      getData: () => {
+        dataReads++;
+        return [1, 2];
+      },
+    }),
+    2,
+    new AbortController().signal,
+    { pageReaders: "one", dataKeys: new Set(["first"]) },
+    [1, 2],
+    scope,
+  );
+  const reader = execution.openReader(scope);
+  reader.take(0);
+  reader.claim!();
+  const data = execution.readData("first", "firstItem", true);
+  assert.deepEqual(reader.nextBatch(), [[1], []]);
+  await Promise.resolve();
+  assert.equal(dataReads, 0);
+  assert.deepEqual(reader.nextBatch(), [[], [2]]);
+  assert.deepEqual(await data, [1, 2]);
+  assert.equal(n, 3);
+  reader.close();
+  scope.finish();
 });
 
 it("checks active directive argument types when document validation is skipped", async () => {
@@ -140,8 +243,8 @@ it("executes one synchronous collection for a batch of parents", () => {
                   pages() {
                     return {
                       getNextPage: () => ({
-                        size: Infinity,
-                        items: indexMap((i) => [values[0].at(i)]),
+                        done: true,
+                        results: indexMap((i) => [values[0].at(i)]),
                       }),
                     };
                   },
@@ -192,12 +295,12 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
                   pages() {
                     let n = 0;
                     return {
-                      getNextPage({ sizeHint }) {
-                        hints.push(sizeHint);
+                      getNextPage({ requiredPrefixLength }) {
+                        hints.push(requiredPrefixLength);
                         const offset = n++;
                         return {
-                          size: offset === 0 ? 1 : Infinity,
-                          items: indexMap((i) =>
+                          done: offset > 0,
+                          results: indexMap((i) =>
                             offset === 0
                               ? [values[0].at(i)]
                               : tail.map((n) => values[0].at(i) + n),
@@ -263,10 +366,10 @@ it("keeps only the announced collection consumers alive across defer and stream"
         },
         pages() {
           return {
-            getNextPage({ sizeHint }) {
-              return sizeHint === 0
-                ? { size: 0, items: [[]] }
-                : { size: Infinity, items: [[1, 2]] };
+            getNextPage({ requiredPrefixLength }) {
+              return requiredPrefixLength === 0
+                ? { done: false, results: [[]] }
+                : { done: true, results: [[1, 2]] };
             },
           };
         },
@@ -427,12 +530,12 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
           opened.push(hints);
           let offset = 0;
           return {
-            getNextPage({ sizeHint }) {
-              hints.push(sizeHint);
-              const size = sizeHint ?? 4;
+            getNextPage({ requiredPrefixLength, targetItemCount }) {
+              hints.push(requiredPrefixLength ?? targetItemCount);
+              const size = requiredPrefixLength ?? 4;
               const page = [10, 20, 30, 40].slice(offset, offset + size);
               offset += page.length;
-              return { size, items: [page] };
+              return { done: offset === 4, results: [page] };
             },
           };
         },

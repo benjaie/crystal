@@ -75,7 +75,7 @@ it("reads upfront lookahead and then fetches visible page rows", async () => {
   ).toBe(false);
 });
 
-it("reads an upfront endCursor without materializing the page", async () => {
+it("buffers the page for an upfront endCursor and reuses it for delivery", async () => {
   const result = await runTestQuery(
     `{ allMessagesConnection(first: 3) { nodes @stream { id } pageInfo { endCursor } } }`,
     {
@@ -87,10 +87,9 @@ it("reads an upfront endCursor without materializing the page", async () => {
     assemble(result).allMessagesConnection.pageInfo.endCursor,
   ).toBeTruthy();
   expect(
-    result.queries.some((q) =>
-      q.text.includes("order by boundary.pos desc limit 1"),
-    ),
-  ).toBe(true);
+    result.queries.filter((q) => q.text.includes("from app_public.messages")),
+  ).toHaveLength(1);
+  expect(assemble(result).allMessagesConnection.nodes).toHaveLength(3);
 });
 
 it("uses the streamed lookahead when only hasPreviousPage is needed upfront", async () => {
@@ -173,6 +172,13 @@ it("streams one list with an upfront start cursor and deferred end cursor", asyn
   expect(result.errors).toBeUndefined();
   expect(assemble(result)).toEqual(plain.data);
   expect(result.payloads![0].data!.allMessagesConnection.nodes).toHaveLength(0);
+  const reads = result.queries.filter((q) =>
+    q.text.includes("from app_public.messages"),
+  );
+  // The upfront cursor and subsequent delivery share the one-row prefix.
+  expect(
+    reads.filter((q) => q.values?.[0] === 1 && q.values?.[1] === 0),
+  ).toHaveLength(1);
   expect(result.queries.every((q) => !q.text.startsWith("declare "))).toBe(
     true,
   );

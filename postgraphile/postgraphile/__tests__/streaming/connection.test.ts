@@ -190,21 +190,20 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
   expect(reads[0]).not.toContain("as page limit");
 });
 
-it("keeps tied rows when an order uses only the first column of a composite key", async () => {
-  const document = parse(`{
-    allCompoundKeys(orderBy: PERSON_ID_1_ASC) {
-      nodes @stream(initialCount: 2) { personId1 }
-    }
-  }`);
-  expect(validate(api.schema, document)).toEqual([]);
-  const { data, sql } = await run(document, {});
+it("resumes a declared composite order when the leading column repeats", async () => {
+  const selection = `allCompoundKeys(orderBy: [PERSON_ID_1_ASC, PERSON_ID_2_ASC]) {
+    nodes @stream(initialCount: 2) { personId1 personId2 }
+  }`;
+  const expected = await run(
+    parse(`{ ${selection.replace("@stream(initialCount: 2)", "")} }`),
+    {},
+  );
+  const result = await run(parse(`{ ${selection} }`), {});
+  expect(result.data).toEqual(expected.data);
+  expect(result.data.allCompoundKeys.nodes).toHaveLength(6);
   expect(
-    data.allCompoundKeys.nodes.map(
-      (row: { personId1: number }) => row.personId1,
-    ),
-  ).toEqual([1, 2, 2, 2, 4, 4]);
-  const reads = sql.filter((query) => query.includes('"c"."compound_key"'));
-  expect(reads).toHaveLength(1);
+    result.sql.filter((q) => q.includes("as page limit")).length,
+  ).toBeGreaterThan(1);
 });
 
 it("uses the sole client for bounded page reads between payloads", async () => {
@@ -296,7 +295,7 @@ it.each([false, true])(
     const result = await start(
       parse(`{ allPeople(first: 3) {
       nodes @stream(initialCount: 1) { id }
-      pageInfo { startCursor endCursor hasNextPage }
+      ... @defer { pageInfo { startCursor endCursor hasNextPage } }
     } }`),
       {},
     ).finally(() => spy.mockRestore());
@@ -306,14 +305,34 @@ it.each([false, true])(
       await pool.query(`insert into c.person(id, person_full_name, email)
         values (-1, 'Earlier person', 'earlier@example.test')`);
       const replay = collection.pages();
-      const { items } = await replay.getNextPage({ sizeHint: Infinity });
+      const { results } = await replay.getNextPage({
+        requiredPrefixLength: null,
+        targetItemCount: Infinity,
+      });
       replay.close?.();
-      expect(items[0]).toEqual(
+      expect(results[0]).toEqual(
         [-1, 1, 2].map((id) => expect.arrayContaining([String(id)])),
       );
       if (closeEarly) {
-        owner.close?.();
-        for (const key of ["firstItem", "lastItem", "hasNextPage"] as const) {
+        // Hold the only client while a page and an urgent end cursor wait.
+        const client = await pool.connect();
+        let latePage, lastItem;
+        try {
+          latePage = owner.getNextPage({
+            requiredPrefixLength: null,
+            targetItemCount: null,
+          });
+          lastItem = collection.getData("lastItem");
+          owner.close?.();
+        } finally {
+          client.release();
+        }
+        await latePage;
+        expect(await lastItem).toEqual(await collection.getData("lastItem"));
+        expect(await collection.getData("firstItem")).toEqual([
+          expect.arrayContaining(["1"]),
+        ]);
+        for (const key of ["lastItem", "hasNextPage"] as const) {
           expect(await collection.getData(key)).toEqual([
             expect.objectContaining({
               value: expect.objectContaining({
@@ -323,8 +342,14 @@ it.each([false, true])(
           ]);
         }
       } else {
+        // An urgent read drives the original traversal from its own boundary.
+        expect(await collection.getData("lastItem")).toEqual([
+          expect.arrayContaining(["3"]),
+        ]);
+        const readsBeforeDelivery = executedSql().length;
         const composed = new IncrementalResult();
         for await (const payload of result) composed.apply(payload);
+        expect(executedSql()).toHaveLength(readsBeforeDelivery);
         composed.assertComplete();
         expect(composed.errors).toEqual([]);
         expect(composed.data.allPeople.nodes).toEqual([
@@ -504,3 +529,17 @@ it(
   },
   60000,
 );
+
+it("fetches a required prefix larger than a normal page and applies the connection offset once", async () => {
+  const connection = `allPosts(first: 215, offset: 3, orderBy: ID_ASC) {
+    nodes @stream(initialCount: 105) { id }
+  }`;
+  const expected = await run(
+    parse(`{ ${connection.replace("@stream(initialCount: 105)", "")} }`),
+    {},
+  );
+  const result = await run(parse(`{ ${connection} }`), {}, (initial) => {
+    expect(initial.allPosts.nodes).toHaveLength(105);
+  });
+  expect(result.data).toEqual(expected.data);
+});
