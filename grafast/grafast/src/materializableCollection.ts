@@ -21,14 +21,17 @@ export type CollectionPageEntry<TItem> =
   | FlaggedValue<Error>;
 
 export interface CollectionPage<TItem> {
-  /** A short array exhausts its list. Infinity exhausts every list. */
-  readonly size: number;
-  readonly items: readonly CollectionPageEntry<TItem>[];
+  /** Close every open list after appending this page. */
+  readonly done: boolean;
+  readonly results: readonly CollectionPageEntry<TItem>[];
 }
 
 export interface CollectionPages<TItem> {
   getNextPage(options: {
-    readonly sizeHint: number | null;
+    /** Minimum per list on the first read. Zero requests presence. */
+    readonly requiredPrefixLength: number | null;
+    /** Soft aggregate target. Infinity requests full materialization now. */
+    readonly targetItemCount: number | null;
   }): PromiseOrDirect<CollectionPage<TItem>>;
   close?(): void;
 }

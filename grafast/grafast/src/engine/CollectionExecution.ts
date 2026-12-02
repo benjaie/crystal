@@ -40,6 +40,9 @@ export class CollectionExecution {
     string,
     PromiseOrDirect<readonly unknown[]>
   >();
+  // Undefined until the first traversal opens, null after it closes.
+  private primary: CollectionReader<any> | null | undefined;
+  private primaryClaimed = false;
   private holds = 0;
   private readonly scope: CollectionScope;
   private readonly pending: Set<number>;
@@ -91,9 +94,21 @@ export class CollectionExecution {
   readData(
     key: string,
     hint: CollectionDataHint,
+    independentDefer = false,
   ): PromiseOrDirect<readonly unknown[]> {
     const cached = this.data.get(key);
     if (cached !== undefined) return cached;
+    const primary = this.primary;
+    if (
+      independentDefer &&
+      this.primaryClaimed &&
+      primary != null &&
+      (hint === "complete" || hint === "firstItem")
+    ) {
+      const ready = primary.whenCheap(hint);
+      if (ready !== null)
+        return ready.then(() => this.readData(key, "immediate"));
+    }
     const validate = (values: readonly unknown[]) => {
       if (!Array.isArray(values) || values.length !== this.count) {
         throw new Error(
@@ -108,12 +123,12 @@ export class CollectionExecution {
     try {
       let ready: PromiseLike<unknown> | null = null;
       if (hint !== "immediate") {
-        for (const reader of this.readers) {
-          if (reader.pending === null) continue;
-          if (hint === "firstItem" && reader.pendingLimit === 0) continue;
-          if (hint === "complete" && reader.pendingLimit !== Infinity) continue;
-          ready = reader.pending;
-          break;
+        if (
+          primary?.pending != null &&
+          (hint !== "firstItem" || primary.pendingLimit !== 0) &&
+          (hint !== "complete" || primary.pendingLimit === Infinity)
+        ) {
+          ready = primary.pending;
         }
       }
       const read = () => this.source!.getData(key);
@@ -128,19 +143,26 @@ export class CollectionExecution {
     return result;
   }
 
-  openReader(scope: CollectionScope): CollectionReader<any> {
+  openReader(
+    scope: CollectionScope,
+    inProducerGroup = true,
+  ): CollectionReader<any> {
     const reader = new CollectionReader(
       this.source!.pages(),
       this.count,
       () => {
         scope.readers?.delete(reader);
         this.readers.delete(reader);
+        if (this.primary === reader) this.primary = null;
         this.checkFinished();
       },
       () => {
         scope.readers?.delete(reader);
+        if (inProducerGroup && this.primary === reader)
+          this.primaryClaimed = true;
       },
     );
+    if (this.primary === undefined) this.primary = reader;
     this.readers.add(reader);
     (scope.readers ??= new Set()).add(reader);
     return reader;

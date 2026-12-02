@@ -83,12 +83,37 @@ export class CollectionPlan<TItem, TData, TMeta> {
         const key = step.key as CollectionDataKey<TData>;
         dataKeys.add(key);
         step.hint = this.producer.dataHint?.(key) ?? "complete";
+        const producerLayer = this.producer.layerPlan;
+        step.independentDefer =
+          step.layerPlan.deferBoundaryDepth > producerLayer.depth &&
+          step.layerPlan.ancestry
+            .slice(producerLayer.depth + 1)
+            .every(
+              (layer) =>
+                layer.reason.type !== "listItem" ||
+                layer.reason.stream === undefined,
+            );
       } else if (!(step instanceof __MetaStep)) {
         throw new Error(
           `${step} depends directly on ${this.producer}; select its rows, data or meta instead`,
         );
       }
       positions.push(step.id);
+    }
+    if (dataKeys.size > 0) {
+      for (const { step } of this.producer.dependents) {
+        if (step instanceof __RowsStep) {
+          const group =
+            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth];
+          step.needsFirstItem = this.producer.dependents.some(
+            ({ step: data }) =>
+              data instanceof __DataStep &&
+              data.hint === "firstItem" &&
+              data.layerPlan.ancestry[data.layerPlan.deferBoundaryDepth] ===
+                group,
+          );
+        }
+      }
     }
     this.preparation = {
       pageReaders: readers === 0 ? "none" : readers === 1 ? "one" : "many",
@@ -236,6 +261,7 @@ export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
 
 export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
   hint: CollectionDataHint = "complete";
+  independentDefer = false;
   readonly key: string;
   constructor(producer: Step, key: string) {
     super(producer);
@@ -248,18 +274,23 @@ export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
     return peers.filter((peer) => peer.key === this.key);
   }
   protected select(execution: CollectionExecution) {
-    return execution.readData(this.key, this.hint) as PromiseOrDirect<
-      readonly ExecutionResultValue<TValue>[]
-    >;
+    return execution.readData(
+      this.key,
+      this.hint,
+      this.independentDefer,
+    ) as PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
   }
 }
 
 export class __RowsStep<TItem> extends CollectionSelectionStep<
   readonly TItem[] | null
 > {
+  needsFirstItem = false;
   protected select(execution: CollectionExecution, details: ExecutionDetails) {
     const reader = execution.openReader(
       details.extra._bucket.sharedState.collectionScope,
+      this.layerPlan.deferBoundaryDepth ===
+        this.getDepOptions(0).step.layerPlan.deferBoundaryDepth,
     );
     const owner =
       this.dependents.length === 1 ? this.dependents[0].step : undefined;
@@ -267,7 +298,7 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
       owner instanceof __ListDeliveryStep
         ? owner.initialCount(details.extra._bucket)
         : Infinity;
-    const rows = reader.take(limit);
+    const rows = reader.take(limit, this.needsFirstItem);
     if (limit === Infinity) return rows;
     const prefix = (batch: readonly CollectionPageEntry<any>[]) =>
       batch.map((entry, index) => {
