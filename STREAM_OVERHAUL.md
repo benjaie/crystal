@@ -220,10 +220,11 @@ buckets. Publish the resulting patch. IDs can then reach the client while the
 step producing counts is still executing. For the spike, finish evaluating the
 current batch's rows before evaluating the next batch on this traversal. This
 bounds retention even if the client pulls again immediately. Publish ready
-outputs independently of separately announced nested defers. How much work from
-those defers can overlap the next stream batch is a spike decision. Compare
-finishing them within the batch with allowing bounded overlap. Check peak
-retention with a slow defer and a slow consumer before choosing a limit.
+outputs independently of separately announced nested defers. Allow up to two
+parent batches with outstanding descendant work. Once both are occupied, wait
+for one to finish before fetching or projecting another. Consumer backpressure
+also applies before each batch. The limit counts batches per traversal. An
+ordinary nested list still executes in the bucket sized for all its rows.
 
 Use the executor's step-completion point, when it has written the step's results
 and flags for that bucket. Track which of those completions an output plan
@@ -588,6 +589,16 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
 - After the initial prefix, the executor slices ready items to the bucket target
   and publishes each output when the steps it depends on have completed. A later
   source page must not delay a ready slice.
+- Only a streamed item bucket with multiple output projections tracks step
+  completion. Its output plans cache the step IDs they read by layer, including
+  descendant buckets and the values needed to announce nested work. A bucket
+  reports copied inputs on entry and reports each executed step after writing
+  its results and flags. Disjoint projections can publish in either order.
+- A slow-consumer experiment used three pages of 1,000 rows and held each item's
+  deferred field open. Pausing before the first pull started zero tail rows. A
+  one-batch limit retained 1,000 outstanding deferred rows. Two batches let the
+  second batch of parents through and retained 2,000. The third waited for a
+  batch to finish. The spike uses two batches.
 - Dispatching the children of each deferred parent separately let two parents
   advance a shared list reader concurrently. Deferred projection now gathers the
   child delivery work for the whole batch before dispatching it.
@@ -633,7 +644,10 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
 - Check directive argument types during planning even when document validation
   was skipped. A non-Boolean `if` or a non-Int `initialCount` on a directive the
   planner uses is a planning error. Either field-level or operation-level
-  reporting is acceptable for such an invalid request.
+  reporting is acceptable for such an invalid request. A nullable variable with
+  a non-null directive argument needs an explicit null check. Register it with
+  the root layer's tracked variables so a cached plan also checks that condition
+  on the next execution.
 - A wire comparison with GraphQL.js exposed an error-path bug that error counts
   could not detect. When scalar serialization threw while projecting a streamed
   item, the executor reported the operation root. It now reports the field and
@@ -694,6 +708,15 @@ SQL and the choice of pagination strategy.
   in one batch, applying each list's bounds and ordering. Keep already known
   results and share the in-flight data read. This probe leaves the page
   traversal at its existing position.
+- An upfront `firstItem` step can execute in the producer's bucket before the
+  nullable connection's rows step opens a reader. Waiting on an in-flight page
+  alone missed this case and issued the one-row SQL twice. The producer saves
+  the probe's rows and continuation keys so the first reader can reuse them when
+  it requests the same prefix. GraphQL can still deliver zero rows initially.
+- The first page honours a required prefix greater than the usual 100 rows per
+  PostgreSQL page. Continuations resume after the last ordering tuple. Clearing
+  only the numeric offset left its step dependency active and reapplied the
+  original offset on each page. The continuation now omits both.
 - For `lastItem`, which supplies `endCursor`, remember the most recent row per
   parent as the traversal advances. Its last row becomes authoritative when that
   list ends. The batch-wide result is ready when all lists have ended. An
@@ -783,28 +806,41 @@ parent's first row is known and verify one probe for the missing parents.
 Request `lastItem` before completion and verify that the remaining fetch
 supplies the final cursor for each parent and preserves the tail for delivery.
 
-Results from the preceding spike implementation follow.
+Verification of the revised page contract included the following cases.
 
-- `yarn test` and the PostGraphile GraphQL.js operation exports passed on
-  PostgreSQL 12, 14 and 18 with Node.js 22. This includes the schema and
-  typeDefs export suites.
-- On all three versions, a 100,001-row stream matched ordinary execution with a
-  zero fallback budget. Unrelated SQL completed while delivery was paused on a
-  one-client pool.
-- `yarn --immutable`, `yarn build`, `yarn typecheck:tests`, `yarn lint`,
-  `yarn doccheck` and the dependency check passed.
-- The website builds, HTTP example smoke tests and exported example queries
-  passed. The PostgreSQL example schema exports ran on all three versions.
-- Ran with `UPDATE_SNAPSHOTS=sql,mermaid,graphql,mjs` and with updates disabled.
-  The branch has no added, changed or deleted JSON5 files, including error
-  snapshots.
-- Compared six successful operations and four error cases against GraphQL.js
-  17.1. Checked composed values, paths, error placement and completion.
-- Compared 300 combinations of overlapping fields and nested defers against
-  GraphQL.js 17.1.0. Initial data, initial pending labels and paths, and
-  composed data matched. A gated count step checked execution timing and
-  batching. A 130,000-post run delivered each count at its item path with one
-  completion.
+- Ten operations were compared with GraphQL.js 17.1.0. Initial data, pending
+  paths and labels, composed data, error paths and errors on completion matched
+  for zero and positive prefixes, disabled streams, shared aliases, overlapping
+  selections, nested streams and defers, and nullable and non-null item errors.
+- A gated counts step returned either a batch promise or a promise per child.
+  IDs for the first 1,000 posts reached the client while counts were pending,
+  including through a child list. The next post ran after counts completed.
+- PostgreSQL served a 105-row prefix and resumed a 215-row page with an offset
+  of three. A separate reader observed a newly inserted row while the original
+  reader retained its boundary. An urgent `lastItem` read finished the original
+  page. Its stream delivered the buffered tail without issuing another query.
+- Closing the primary reader while a page query and an urgent `lastItem` read
+  wait for the only PostgreSQL client preserves the known first row. Releasing
+  the client lets the query finish. The unknown final row and page flag still
+  carry the closure error.
+
+The local CI checks ran with Node.js 22.
+
+- `yarn test` and the additional PostGraphile GraphQL.js operation exports
+  passed on PostgreSQL 12, 14 and 18. The 100,001-row export matched ordinary
+  execution with default settings on each version. A one-client pool served an
+  unrelated query while delivery was paused.
+- The immutable install, build, test type checks, lint, dependency and
+  documentation checks passed. The post-test checks also exercised the websites,
+  HTTP examples and exported PostgreSQL schemas.
+- The allowed snapshot update changed two SQL fixtures to remove the old
+  overflow limit. The suites also passed with snapshot updates disabled. All
+  JSON5 data and error fixtures are unchanged.
+
+The preceding spike also compared 300 combinations of overlapping fields and
+nested defers against GraphQL.js 17.1.0. Initial data, initial pending labels
+and paths, and composed data matched. A 130,000-post run delivered each count at
+its item path with one completion.
 
 To run the large export locally from a built checkout with the test database
 template, run the command in its test name.
