@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 
 import { IncrementalResult } from "@localrepo/test-helpers";
+import { parse } from "graphql";
 import { it } from "mocha";
 
 import {
@@ -12,6 +13,7 @@ import type { CollectionPage, ExecutionDetails } from "../dist/index.js";
 import {
   CollectionStep,
   constant,
+  execute,
   flagError,
   grafast,
   grafastSync,
@@ -63,6 +65,46 @@ it("preserves completed parents when the next page fails", async () => {
     2,
   );
   assert.deepEqual(await reader.take(Infinity), [[1], flagError(error)]);
+});
+
+it("checks active directive argument types when document validation is skipped", async () => {
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: "type Query { rows: [Int!]! }",
+    objects: { Query: { plans: { rows: () => constant([1, 2]) } } },
+  });
+  for (const [source, p] of [
+    ['{ rows @stream(initialCount: "1") }', null],
+    ["query($p: String) { rows @stream(if: $p) }", "x"],
+    ["query($p: String) { ... @defer(if: $p) { rows } }", "x"],
+    ["query($p: Boolean) { rows @stream(if: $p) }", null],
+    ["query($p: Int) { rows @stream(initialCount: $p) }", null],
+  ] as const) {
+    const result = await execute({
+      schema,
+      document: parse(source),
+      variableValues: { p },
+    });
+    assert.ok(!(Symbol.asyncIterator in result));
+    assert.match(
+      result.errors![0].message,
+      /requires a value of type (Boolean|Int)/,
+    );
+  }
+  const document = parse("query($n: Int) { rows @stream(initialCount: $n) }");
+  for (const n of [1, null, 0]) {
+    const result = await execute({ schema, document, variableValues: { n } });
+    if (n === null) {
+      assert.ok(!(Symbol.asyncIterator in result));
+      assert.match(result.errors![0].message, /requires a value of type Int/);
+    } else {
+      assert.ok(Symbol.asyncIterator in result);
+      const composed = new IncrementalResult();
+      for await (const packet of result) composed.apply(packet);
+      composed.assertComplete();
+      assert.deepEqual(composed.data, { rows: [1, 2] });
+    }
+  }
 });
 
 it("executes one synchronous collection for a batch of parents", () => {

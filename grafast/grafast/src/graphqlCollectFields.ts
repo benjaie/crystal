@@ -101,6 +101,47 @@ export function evalDirectiveArgDirect<T = unknown>(
   }
 }
 
+/** Execution can be invoked on a document that has skipped validation. */
+export function checkIncrementalArgument(
+  plan: OperationPlan,
+  directive: DirectiveNode,
+  name: "if" | "initialCount",
+) {
+  const value = directive.arguments?.find(
+    (arg) => arg.name.value === name,
+  )?.value;
+  if (value === undefined) return;
+  const boolean = name === "if";
+  const type = boolean ? "Boolean" : "Int";
+  if (value.kind === graphql.Kind.VARIABLE) {
+    const variable = value.name.value;
+    const declared = plan.operation.variableDefinitions?.find(
+      (def) => def.variable.name.value === variable,
+    )?.type;
+    const nonNull = declared?.kind === graphql.Kind.NON_NULL_TYPE;
+    const inner = nonNull ? declared.type : declared;
+    if (
+      inner?.kind === graphql.Kind.NAMED_TYPE &&
+      inner.name.value === type &&
+      (nonNull ||
+        !plan.withRootLayerPlan(() =>
+          plan.trackedVariableValuesStep.get(variable).evalIs(null),
+        ))
+    )
+      return;
+  } else if (
+    boolean
+      ? value.kind === graphql.Kind.BOOLEAN
+      : value.kind === graphql.Kind.INT &&
+        graphql.GraphQLInt.parseLiteral(value) !== undefined
+  ) {
+    return;
+  }
+  throw new SafeError(
+    `@${directive.name.value}(${name}:) requires a value of type ${type}`,
+  );
+}
+
 /**
  * Implements the `DoesFragmentTypeApply` algorithm from the GraphQL
  * specification.
@@ -195,6 +236,7 @@ const processFragment = (
 ) => {
   const trackedVariableValuesStep = operationPlan.trackedVariableValuesStep;
   const defer = selection.directives?.find((d) => d.name.value === "defer");
+  if (defer !== undefined) checkIncrementalArgument(operationPlan, defer, "if");
   const deferIf = defer
     ? (evalDirectiveArgDirect<boolean | null>(
         defer,
