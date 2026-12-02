@@ -27,6 +27,7 @@ import {
 import type { Constraint } from "../constraints.ts";
 import { planningErrorOrFallback } from "../error.ts";
 import {
+  checkIncrementalArgument,
   collectSubfields,
   graphqlCollectFields,
   newSelectionSetDigest,
@@ -1392,6 +1393,8 @@ export class OperationPlan {
               // Validation promises the values are the same
               continue;
             } else {
+              checkIncrementalArgument(this, streamDirective, "if");
+              checkIncrementalArgument(this, streamDirective, "initialCount");
               const condition = streamDirective.arguments?.find(
                 (arg) => arg.name.value === "if",
               )?.value;
