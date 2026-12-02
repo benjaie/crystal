@@ -69,6 +69,10 @@ through the pool. The query must be able to finish while delivery is paused.
   ordinary and incremental PostGraphile queries. Remove the superseded execution
   paths for per-item streams, stream distributors and PostgreSQL server cursors.
   GraphQL `@stream` is delivered through the new executor.
+- Remove `maxMaterializedStreamRows` and its request-wide row accounting. Adding
+  `@stream` to a list must preserve the number of rows it can return. Keep the
+  100,001-row export in CI and compare its composed result with ordinary
+  execution using the default configuration.
 - Preserve the final composed GraphQL data and errors. All existing JSON5 files,
   including `*.errors.json5`, are fixed expectations. Some incremental fixtures
   store a sequence of legacy payloads. Compose that sequence in the test harness
@@ -720,6 +724,8 @@ SQL and the choice of pagination strategy.
 
 ### Out of scope tasks
 
+- Consider a general limit on rows that Gra*fast* materializes, applicable to
+  both ordinary and streamed execution. A GMC owns its internal buffers.
 - Explore a single globally limited PostgreSQL tail query for multiple parents
   when there is no per-list `first`, `last` or `offset`. For example,
   `where author_id = any($1) order by date, id limit 1000` can return rows
@@ -745,13 +751,6 @@ SQL and the choice of pagination strategy.
   https://github.com/graphile/crystal/blob/058455965ac0301a373ff01c093f22d8511b628e/graphile-build/graphile-build-pg/src/plugins/PgOrderAllAttributesPlugin.ts#L108-L110
 [main-tie-breaker]:
   https://github.com/graphile/crystal/blob/058455965ac0301a373ff01c093f22d8511b628e/grafast/dataplan-pg/src/steps/pgSelect.ts#L2447
-
-### Questions for follow-up
-
-Should the spike retain the request-wide `maxMaterializedStreamRows` guard for
-streaming fallbacks that Gra*fast* itself materializes? The old setting counts
-rows cumulatively. It measures neither current memory use nor buffers inside a
-GMC.
 
 ### Verification
 
