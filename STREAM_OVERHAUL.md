@@ -215,9 +215,11 @@ on has completed in the relevant bucket, including steps it reads in child
 buckets. Publish the resulting patch. IDs can then reach the client while the
 step producing counts is still executing. For the spike, finish evaluating the
 current batch's rows before evaluating the next batch on this traversal. This
-bounds retention even if the client pulls again immediately. The precise
-interaction with separately announced nested defers is a scheduling detail to
-revisit.
+bounds retention even if the client pulls again immediately. Publish ready
+outputs independently of separately announced nested defers. How much work from
+those defers can overlap the next stream batch is a spike decision. Compare
+finishing them within the batch with allowing bounded overlap. Check peak
+retention with a slow defer and a slow consumer before choosing a limit.
 
 Use the executor's step-completion point, when it has written the step's results
 and flags for that bucket. Track which of those completions an output plan
@@ -317,9 +319,12 @@ final page establishes an empty list.
 `"initialCount"` refers to fetching the initial prefix and `"complete"` to
 finishing the collection. Gra*fast* assumes `"complete"` when the method is
 absent or returns `undefined` for a key. If an item projection needs a data key,
-the executor can request it before running that projection. A deferred consumer
-can wait until the read becomes cheap. The producer must be able to answer or
-reject a data read independently of future page requests.
+the executor can request it before running that projection. If only deferred
+`pageInfo` needs `lastItem`, Gra*fast* can schedule that deferred bucket after
+the neighbouring streamed list has finished fetching. This lets the traversal
+supply the last rows. Only defer the call while the stream can advance
+independently. Once called, the producer must answer or reject the data read
+independently of future page requests.
 
 ### GMC lifetime
 
@@ -522,8 +527,12 @@ Track consumption and output indexes per parent. Feed each slice into batched
 execution and retain any surplus for later pulls. This limits concurrent
 projection work. Initial buffering still depends on the source page size and on
 how the producer obtains the initial prefixes. The number 1,000 is a starting
-point for experiments, with the setting and its application to nested and
-initial execution still to review.
+point for experiments. Apply the target only to subsequent batches of streamed
+items. Execute all rows due in the initial payload together, even when their
+total exceeds the target. Materialize an unstreamed list in full before
+executing its item steps. For example, a stream batch of 1,000 posts with 20
+ordinary comments per post produces one child bucket of 20,000 comments. A
+nested list with its own active stream gets its own target for its tail.
 
 ## Implementation decisions for review
 
@@ -617,6 +626,10 @@ to the [incremental publisher](grafast/grafast/src/prepare.ts).
 - Stream count validation belongs to each field's output plan. When two aliases
   share rows, a negative count on one produces an error at that alias and its
   sibling can still use the shared rows.
+- Check directive argument types during planning even when document validation
+  was skipped. A non-Boolean `if` or a non-Int `initialCount` on a directive the
+  planner uses is a planning error. Either field-level or operation-level
+  reporting is acceptable for such an invalid request.
 - A wire comparison with GraphQL.js exposed an error-path bug that error counts
   could not detect. When scalar serialization threw while projecting a streamed
   item, the executor reported the operation root. It now reports the field and
@@ -653,19 +666,6 @@ SQL and the choice of pagination strategy.
   statements for the tail. With a zero count, PostgreSQL can establish list
   presence without a prefix query. [Initial and remainder queries on
   main][main-prefix]
-- Uneven tail entries permit one source query over several authors, for example
-  `where author_id = any($1) order by date, id limit 1000`. Distribute the rows
-  to the matching input positions in query order. The SQL limit here is for the
-  whole fetch. Each connection's GraphQL bounds still apply separately. To start
-  the tail, exclude each parent's own fetched prefix using its boundary. For
-  example, if Bob's prefix ends on Friday and Alice's on Monday, Alice's Tuesday
-  post must still qualify. Subsequent combined pages can resume from the last
-  ordering tuple of the previous combined page. Use an order unique across that
-  result (for example, a globally unique post ID breaks date ties). An author
-  absent from a full fetch can remain open until the combined query reaches its
-  end. A final empty SQL result can close every remaining parent with
-  `page.done` and shared empty arrays. This is an allowed source strategy. Other
-  query shapes can keep per-parent continuation keys.
 - Each PostgreSQL `pages()` call starts at the beginning with its own ordering
   keys. A deferred full read used to make an active stream slice that full
   result at the number of rows already delivered. An insertion before the
@@ -698,7 +698,9 @@ SQL and the choice of pagination strategy.
   buffer the remaining rows needed by page consumers so they can still deliver
   them exactly once. With `pageReaders: "none"`, keep only the required boundary
   data while fetching. An upfront `endCursor` can therefore make the initial
-  payload wait for the full fetch.
+  payload wait for the full fetch. The GMC owns the rows it buffers for this
+  read and can impose its own limits. Gra*fast* can account for rows it retains
+  after hand-off. It cannot enforce a limit on memory inside a producer.
 - Ordinary connections share the full fetch between rows and keyed data.
   Independent reads for page flags such as `hasNextPage` remain possible.
 - The initial object-payload plan for set-returning mutation functions still
@@ -718,6 +720,12 @@ SQL and the choice of pagination strategy.
 
 ### Out of scope tasks
 
+- Explore a single globally limited PostgreSQL tail query for multiple parents
+  when there is no per-list `first`, `last` or `offset`. For example,
+  `where author_id = any($1) order by date, id limit 1000` can return rows
+  unevenly across authors. Exclude each parent's own initial prefix, then resume
+  subsequent pages using an order unique across the combined result. The spike
+  keeps the per-parent keyset queries.
 - Fix built-in attribute orders on composite keys in a separate PR. On upstream
   `main`, for a key `(tenant_id, id)`, ordering by `tenant_id` alone can call
   `setOrderIsUnique()` because the plugin compares only the first attribute.
@@ -740,9 +748,10 @@ SQL and the choice of pagination strategy.
 
 ### Questions for follow-up
 
-Once the page contract is approved, revisit initial and nested execution
-budgets, keyed-data scheduling and PostgreSQL fallback, and execution-time
-directive checks separately from the GraphQL.js validator upgrade.
+Should the spike retain the request-wide `maxMaterializedStreamRows` guard for
+streaming fallbacks that Gra*fast* itself materializes? The old setting counts
+rows cumulatively. It measures neither current memory use nor buffers inside a
+GMC.
 
 ### Verification
 
@@ -756,24 +765,24 @@ rule. Check both a terminal empty page and a valid presence read. Exercise a
 prefix whose required total exceeds the aggregate target. For unstreamed lists,
 use a source that takes several pages to satisfy `targetItemCount: Infinity` and
 verify that a step depending on the complete lists executes only after the final
-read. Exercise a skewed tail with distinct per-parent prefix boundaries. Check
+read. Use a test GMC for a skewed tail with distinct per-parent prefixes. Check
 that bucket filling takes the earlier parent's buffered rows first, skips
 parents without ready rows, and resumes at the correct position when a list
 spans buckets. With a slow counts step, verify that IDs publish when the steps
 they depend on have completed and that the next slice waits for the current
 batch's row execution to complete.
 
-For PostgreSQL, exercise a zero-count presence read and a deferred
-`startCursor`. Give one parent its first row on the final page and another none
-at all. Check that the traversal supplies the late parent's cursor and the empty
-parent's null cursor without an extra boundary query. Also exercise a one-row
-prefix read for an upfront `startCursor` with GraphQL `initialCount: 0`. Check
-that the initial payload contains the cursors and empty lists, then delivers the
-buffered first rows exactly once without refetching them. Request `firstItem`
-partway through an uneven traversal and verify one probe for the missing
-parents. Request `lastItem` before completion and verify that the remaining
-fetch supplies the final cursor for each parent and preserves the tail for
-delivery.
+Give one parent its first row on the final page and another none at all. Check
+that a deferred `firstItem` read can use those results. For PostgreSQL, exercise
+a zero-count presence read and a deferred `startCursor`. Verify that the
+traversal supplies the requested cursors, including the null cursor for an empty
+parent, without an extra boundary query. Also exercise a one-row prefix read for
+an upfront `startCursor` with GraphQL `initialCount: 0`. Check that the initial
+payload contains the cursors and empty lists, then delivers the buffered first
+rows exactly once without refetching them. Request `firstItem` before every
+parent's first row is known and verify one probe for the missing parents.
+Request `lastItem` before completion and verify that the remaining fetch
+supplies the final cursor for each parent and preserves the tail for delivery.
 
 Results from the preceding spike implementation follow.
 
