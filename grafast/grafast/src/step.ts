@@ -287,22 +287,6 @@ export /* abstract */ class Step<TData = any> {
   /** Backing field for `hasSideEffects`. */
   private _hasSideEffects: boolean;
 
-  /** @internal Conditions of list selections that requested `@stream`. */
-  public _listStreamConditions: true | string[] | null = null;
-  /** @internal */
-  public _recordListStream(condition: boolean | string) {
-    if (condition === false || this._listStreamConditions === true) {
-      return;
-    }
-    if (condition === true) {
-      this._listStreamConditions = true;
-    } else if (this._listStreamConditions === null) {
-      this._listStreamConditions = [condition];
-    } else if (!this._listStreamConditions.includes(condition)) {
-      this._listStreamConditions.push(condition);
-    }
-  }
-
   /**
    * DO NOT USE! (Specifically exists so that very VERY special steps could
    * override it if they so wished.)

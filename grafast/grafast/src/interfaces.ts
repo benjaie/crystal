@@ -177,7 +177,7 @@ export type ForcedValues = {
 };
 
 /** @internal */
-export type GrafastInternalResultsOrStream<T> = {
+export type GrafastInternalResults<T> = {
   flags: ReadonlyArray<ExecutionEntryFlags>;
   results: AwaitedExecutionResults<T>;
 };
@@ -468,10 +468,7 @@ export type TrackedArguments<
 /**
  * `@stream` directive meta.
  */
-export interface StepStreamOptions extends LayerPlanReasonListItemStream {
-  /** @internal Literal value or variable name of the stream condition. */
-  condition?: boolean | string;
-}
+export type StepStreamOptions = LayerPlanReasonListItemStream;
 /**
  * Additional details about the planning for a field; currently only relates to
  * the `@stream` directive.

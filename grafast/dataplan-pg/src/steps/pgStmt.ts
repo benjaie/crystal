@@ -325,7 +325,6 @@ export function calculateLimitAndOffsetSQL(params: {
   last: Maybe<number>;
   offset: Maybe<number>;
   fetchOneExtra: boolean;
-  maxRows?: number;
 }) {
   const { cursorLower, cursorUpper, first, last, offset, fetchOneExtra } =
     params;
@@ -444,10 +443,6 @@ export function calculateLimitAndOffsetSQL(params: {
           : null;
     offsetValue = offset;
   }
-  const { maxRows } = params;
-  if (maxRows !== undefined && (limitValue == null || maxRows < limitValue)) {
-    limitValue = maxRows;
-  }
   // PERF: consider changing from `${sql.literal(v)}` to
   // `${sql.value(v)}::"int4"`. (The advantage being that fewer SQL queries are
   // generated, and thus chances of reusing a query are greater.)
@@ -529,7 +524,6 @@ export function calculateLimitAndOffsetSQLFromInfo(
     readonly cursorLower: Maybe<number>;
     readonly cursorUpper: Maybe<number>;
   },
-  maxRows?: number,
 ) {
   const {
     executionDetails: { values },
@@ -544,7 +538,6 @@ export function calculateLimitAndOffsetSQLFromInfo(
     cursorLower,
     cursorUpper,
     fetchOneExtra,
-    maxRows,
   });
 }
 

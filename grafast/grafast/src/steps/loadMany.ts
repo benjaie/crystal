@@ -5,10 +5,8 @@ import type {
   ConnectionOptimizedStep,
   ExecutionDetails,
 } from "../index.ts";
-import { currentFieldStreamDetails } from "../index.ts";
 import type {
   BatchKeysetEquality,
-  ExecutionDetailsStream,
   ExecutionResultValue,
   GrafastResultsList,
   Maybe,
@@ -18,8 +16,7 @@ import type {
 import type { Multistep, UnwrapMultistep } from "../multistep.ts";
 import { multistep } from "../multistep.ts";
 import { Step } from "../step.ts";
-import { listStreamRequested, readCachedList } from "../streamItems.ts";
-import { isPromiseLike, recordsMatch } from "../utils.ts";
+import { isPromiseLike, readCachedList, recordsMatch } from "../utils.ts";
 import {
   executeLoad,
   getLoadKeysetEquality,
@@ -149,11 +146,6 @@ export class LoadManyStep<
   private name: Maybe<string>;
   private keysetEquality: BatchKeysetEquality;
 
-  /** Direct field stream */
-  private _fieldMightStream: boolean;
-  /** Maybe its a connection with a `nodes @stream` or `edges @stream`. Null = unknown */
-  private _fieldMightStreamViaConnection: boolean | null = null;
-
   constructor(
     lookup: TLookup,
     loader: LoadManyLoader<
@@ -165,9 +157,6 @@ export class LoadManyStep<
     >,
   ) {
     super();
-    const $streamDetails = currentFieldStreamDetails();
-    this._fieldMightStream = $streamDetails != null && $streamDetails !== true;
-
     const { load, shared, ioEquivalence, paginationSupport } = loader;
     this.name = loader.name || load.displayName || load.name;
     this.load = load;
@@ -192,27 +181,6 @@ export class LoadManyStep<
     } else {
       this.paginationSupport = paginationSupport;
     }
-  }
-
-  private readonly connectionStreamDepIds: number[] = [];
-
-  addStreamDetails?(
-    $streamDetails: Step<ExecutionDetailsStream | null> | null,
-  ) {
-    if ($streamDetails === null) {
-      this._fieldMightStreamViaConnection = false;
-    } else {
-      this.connectionStreamDepIds.push(this.addUnaryDependency($streamDetails));
-      if (this._fieldMightStreamViaConnection === null) {
-        this._fieldMightStreamViaConnection = true;
-      }
-    }
-  }
-
-  private mightHaveStream() {
-    return (
-      this._fieldMightStream || this._fieldMightStreamViaConnection || false
-    );
   }
 
   toStringMeta() {
@@ -338,11 +306,7 @@ export class LoadManyStep<
       !Array.isArray(value) && isAsyncIterable(value)
         ? (readCachedList(
             value,
-            details.extra._requestContext,
-            listStreamRequested(this, details.extra._requestContext) ||
-              this.connectionStreamDepIds.some(
-                (id) => details.values[id].unaryValue() != null,
-              ),
+            details.abortSignal,
           ) as unknown as Promise<TData>)
         : value;
     const replayAll = (values: Awaited<typeof loaded>) =>

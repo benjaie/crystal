@@ -1,5 +1,4 @@
 ## expect(errors).toBeFalsy()
-#> maxMaterializedStreamRows: 0
 #> independentSqlPrefix: "select\n  (count(*))::text"
 ## expect(queries.filter(q => q.text.includes("as page limit"))).toHaveLength(1);
 ## expect(queries.filter(q => /^(declare|fetch) /.test(q.text))).toHaveLength(0);

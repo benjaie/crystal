@@ -58,7 +58,7 @@ class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
   }
 }
 
-const makeSchema = (useStreamableStep = false) => {
+const makeSchema = (useAsyncIterable: boolean) => {
   return makeGrafastSchema({
     typeDefs: /* GraphQL */ `
       type OtherThing {
@@ -87,7 +87,7 @@ const makeSchema = (useStreamableStep = false) => {
           },
           anotherList($i: Step<number>) {
             const cb = (i: number) => [i + 0, i + 1, i + 2];
-            if (useStreamableStep) {
+            if (useAsyncIterable) {
               return new SyncListCallbackStep($i, cb);
             } else {
               return lambda($i, cb);
@@ -107,97 +107,53 @@ const makeSchema = (useStreamableStep = false) => {
   });
 };
 
-it("streams with streamable step", async () => {
-  const source = /* GraphQL */ `
-    {
-      list {
-        id
-        anotherList @stream(initialCount: 2) {
+for (const useAsyncIterable of [false, true]) {
+  it(`streams a list returned as ${useAsyncIterable ? "an async iterable" : "an array"}`, async () => {
+    const source = /* GraphQL */ `
+      {
+        list {
           id
+          anotherList @stream(initialCount: 2) {
+            id
+          }
         }
       }
+    `;
+    const schema = makeSchema(useAsyncIterable);
+    const stream = (await grafast({
+      schema,
+      source,
+      resolvedPreset,
+      requestContext,
+    })) as AsyncGenerator<AsyncExecutionResult>;
+    const payloads: AsyncExecutionResult[] = [];
+    for await (const payload of stream) {
+      payloads.push(payload);
     }
-  `;
-  const schema = makeSchema(true);
-  const stream = (await grafast({
-    schema,
-    source,
-    resolvedPreset,
-    requestContext,
-  })) as AsyncGenerator<AsyncExecutionResult>;
-  let payloads: AsyncExecutionResult[] = [];
-  for await (const payload of stream) {
-    payloads.push(payload);
-  }
-  expect(payloads).to.have.length(2);
-  expect(payloads[0]).to.deep.equal({
-    data: {
-      list: [
-        { id: 1, anotherList: [{ id: 1 }, { id: 2 }] },
-        { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
+    expect(payloads).to.have.length(2);
+    expect(payloads[0]).to.deep.equal({
+      data: {
+        list: [
+          { id: 1, anotherList: [{ id: 1 }, { id: 2 }] },
+          { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
+        ],
+      },
+      pending: [
+        { id: "0", path: ["list", 0, "anotherList"] },
+        { id: "1", path: ["list", 1, "anotherList"] },
       ],
-    },
-    pending: [
-      { id: "0", path: ["list", 0, "anotherList"] },
-      { id: "1", path: ["list", 1, "anotherList"] },
-    ],
-    hasNext: true,
-  });
-  expect(payloads[1]).to.deep.equal({
-    incremental: [
-      { id: "0", items: [{ id: 3 }] },
-      { id: "1", items: [{ id: 4 }] },
-    ],
-    completed: [{ id: "0" }, { id: "1" }],
-    hasNext: false,
-  });
-});
-
-it("streams with non-streamable step", async () => {
-  const source = /* GraphQL */ `
-    {
-      list {
-        id
-        anotherList @stream(initialCount: 2) {
-          id
-        }
-      }
-    }
-  `;
-  const schema = makeSchema(false);
-  const stream = (await grafast({
-    schema,
-    source,
-    resolvedPreset,
-    requestContext,
-  })) as AsyncGenerator<AsyncExecutionResult>;
-  let payloads: AsyncExecutionResult[] = [];
-  for await (const payload of stream) {
-    payloads.push(payload);
-  }
-  expect(payloads).to.have.length(2);
-  expect(payloads[0]).to.deep.equal({
-    data: {
-      list: [
-        { id: 1, anotherList: [{ id: 1 }, { id: 2 }] },
-        { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
+      hasNext: true,
+    });
+    expect(payloads[1]).to.deep.equal({
+      incremental: [
+        { id: "0", items: [{ id: 3 }] },
+        { id: "1", items: [{ id: 4 }] },
       ],
-    },
-    pending: [
-      { id: "0", path: ["list", 0, "anotherList"] },
-      { id: "1", path: ["list", 1, "anotherList"] },
-    ],
-    hasNext: true,
+      completed: [{ id: "0" }, { id: "1" }],
+      hasNext: false,
+    });
   });
-  expect(payloads[1]).to.deep.equal({
-    incremental: [
-      { id: "0", items: [{ id: 3 }] },
-      { id: "1", items: [{ id: 4 }] },
-    ],
-    completed: [{ id: "0" }, { id: "1" }],
-    hasNext: false,
-  });
-});
+}
 
 it("materializes a legacy async iterable before delivering its empty prefix", async () => {
   let pulls = 0;
@@ -374,9 +330,7 @@ it("only pulls the skipped rows, page and requested lookahead from a connection"
     const result = await grafast({
       schema,
       source: query,
-      resolvedPreset: resolvePreset({
-        grafast: { maxMaterializedStreamRows: 1 },
-      }),
+      resolvedPreset,
     });
     if (Symbol.asyncIterator in result) {
       const patches = [];
@@ -417,16 +371,14 @@ it("retains the final page of a forward-only source in input order", async () =>
     schema,
     source:
       "{ page(last: 2) { nodes @stream(initialCount: 3) pageInfo { hasPreviousPage } } }",
-    resolvedPreset: resolvePreset({
-      grafast: { maxMaterializedStreamRows: 2 },
-    }),
+    resolvedPreset,
   });
   expect(result).to.deep.equal({
     data: { page: { nodes: [4, 5], pageInfo: { hasPreviousPage: true } } },
   });
 });
 
-it("applies a zero fallback budget only to enabled streams", async () => {
+it("replays shared loader lists with streaming enabled or disabled", async () => {
   async function* rows() {
     yield 1;
     yield 2;
@@ -450,9 +402,6 @@ it("applies a zero fallback budget only to enabled streams", async () => {
       },
     },
   });
-  const resolvedPreset = resolvePreset({
-    grafast: { maxMaterializedStreamRows: 0 },
-  });
   for (const directive of ["", "@stream(if: false)"]) {
     const result = await grafast({
       schema,
@@ -475,12 +424,12 @@ it("applies a zero fallback budget only to enabled streams", async () => {
     data: { parents: [{ rows: [1, 2] }, { rows: [1, 2] }] },
   });
   const enabled = await grafast({ schema, resolvedPreset, source });
-  if (Symbol.asyncIterator in enabled) {
-    throw new Error("Expected the shared list to exceed its fallback budget");
-  }
-  expect(enabled.errors?.[0].message).to.equal(
-    "Materialized stream row limit exceeded",
-  );
+  if (!(Symbol.asyncIterator in enabled)) throw new Error("Expected a stream");
+  const packets = [];
+  for await (const packet of enabled) packets.push(packet);
+  expect(composeIncremental(packets).data).to.deep.equal({
+    parents: [{ rows: [1, 2] }, { rows: [1, 2] }],
+  });
 });
 
 for (const initialCount of [0, 1]) {

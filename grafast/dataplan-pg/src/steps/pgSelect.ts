@@ -340,7 +340,6 @@ export interface PgSelectOptions<
 }
 
 type MakeSelectQuery = (options: {
-  maxRows?: number;
   pageOffset?: number;
   pageSize?: number;
   lastVisible?: boolean;
@@ -1267,7 +1266,6 @@ export class PgSelectStep<
      */
     const isSkippable = this.mode === "normal" && !this.hasSideEffects;
 
-    const request = executionDetails.extra._requestContext;
     const keysets: (readonly unknown[])[] = [];
     let resultIndexes: ReadonlyArray<number | null>;
     if (!usesIdentifiers) {
@@ -1359,23 +1357,6 @@ export class PgSelectStep<
           unknown[]
         >[];
       }
-      const bounded =
-        pageOffset === undefined &&
-        request.remainingStreamRows !== Infinity &&
-        streamRequested &&
-        !isMutation;
-      const pageSize = first ?? last;
-      const limitQuery =
-        bounded &&
-        (pageSize == null ||
-          pageSize * keysets.length > request.remainingStreamRows);
-      // One overflow row distinguishes a full budget from a truncated page.
-      // Only a paginated fetch can also return a hidden lookahead per keyset.
-      const maxRows = limitQuery
-        ? Math.max(0, request.remainingStreamRows) +
-          (pageSize != null && this.fetchOneExtra ? keysets.length : 0) +
-          1
-        : undefined;
       const resume = keys !== undefined && keys.length > 0;
       const inputs = keysets.map((values, i) => ({
         context,
@@ -1390,7 +1371,6 @@ export class PgSelectStep<
       let query = resume && resumeSize === sliceSize ? resumeQuery : undefined;
       if (query === undefined) {
         query = makeQuery({
-          maxRows,
           pageOffset: resume ? 0 : pageOffset,
           pageSize: sliceSize,
           lastVisible,
@@ -1414,15 +1394,14 @@ export class PgSelectStep<
         useTransaction: isMutation,
       };
       const values =
-        isMutation || limitQuery || independent || pageOffset !== undefined
+        isMutation || independent || pageOffset !== undefined
           ? (await this.resource.executeWithoutCache(inputs, common)).values
           : await executionDetails.batch(
               pgStepBatchExecutor,
               keysets,
               pgStepBatchOptions(this.resource.executor, context, common),
             );
-      // Observe each keyset failure even if cancellation or the row budget
-      // prevents us from publishing this batch.
+      // Observe each keyset failure even if the request was cancelled.
       const rowsByKey = values.some(isPromiseLike)
         ? await Promise.all(
             values.map((value) =>
@@ -1433,15 +1412,6 @@ export class PgSelectStep<
           )
         : values;
       executionDetails.abortSignal.throwIfAborted();
-      if (
-        maxRows !== undefined &&
-        rowsByKey.reduce(
-          (count, rows) => count + (Array.isArray(rows) ? rows.length : 0),
-          0,
-        ) >= maxRows
-      ) {
-        throw new SafeError("Materialized stream row limit exceeded");
-      }
 
       if (keys !== undefined) {
         for (let i = 0; i < rowsByKey.length; i++) {
@@ -1466,8 +1436,8 @@ export class PgSelectStep<
     let all: Promise<PgSelectStepResult[]> | undefined;
     const readAll = (independent: boolean) =>
       fetch({ independent }).then((rows) =>
-        rows.map((entry) => {
-          const result = createSelectResult(entry, {
+        rows.map((entry) =>
+          createSelectResult(entry, {
             first,
             last,
             offset,
@@ -1477,11 +1447,8 @@ export class PgSelectStep<
             meta,
             cursorDetails,
             groupDetails,
-          });
-          if (streamRequested && Array.isArray(result?.items))
-            request.retainStreamRows(result.items.length);
-          return result;
-        }),
+          }),
+        ),
       );
     const materialize = () => (all ??= readAll(false));
     const materializedItems = (entry: PgSelectStepResult) =>
@@ -2208,8 +2175,7 @@ export class PgSelectStep<
     $details: Step<ExecutionDetailsStream | null> | false | null,
   ) {
     if ($details) {
-      // An unstreamed sibling can require the full page even when a different
-      // projection requested streaming. Keep that fallback subject to the cap.
+      // Keep the source available for page reads when this projection streams.
       this._fieldMightStream = true;
       this.streamDetailsDepIds.push(this.addUnaryDependency($details));
     } else if (!this.streamDetailsDepIds.includes(null)) {
@@ -3620,7 +3586,6 @@ function buildTheQuery<
     );
   const keyStart = info.selects.length;
   const makeQuery: MakeSelectQuery = ({
-    maxRows,
     pageOffset,
     pageSize,
     lastVisible,
@@ -3677,9 +3642,7 @@ function buildTheQuery<
         values: rawSqlValues,
         [$$symbolToIdentifier]: symbolToIdentifier,
       } = sql.compile(
-        // The lateral query paginates each keyset. The outer limit caps the
-        // total rows returned by this statement across all keysets.
-        sql`lateral (${sql.indent(query)}) as ${wrapperAlias}${limitSQL(maxRows)}`,
+        sql`lateral (${sql.indent(query)}) as ${wrapperAlias}`,
         options,
       );
 
@@ -3714,9 +3677,7 @@ ${lateralText};`;
 
       return { text, rawSqlValues, identifierIndex };
     } else {
-      const baseQuery = buildQueryFromParts(
-        buildQueryParts(sourceInfo, { maxRows }),
-      );
+      const baseQuery = buildQueryFromParts(buildQueryParts(sourceInfo));
       const query = slice(baseQuery);
       const { text, values: rawSqlValues } = sql.compile(
         sql`${query};`,
@@ -4218,7 +4179,7 @@ function buildQueryParts<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(
   info: ResolvedPgSelectQueryInfo<TResource>,
-  { identifier, maxRows }: { identifier?: SQL; maxRows?: number } = {},
+  { identifier }: { identifier?: SQL } = {},
 ) {
   const { alias, resource, selects: baseSelects, _symbolSubstitutes } = info;
 
@@ -4250,12 +4211,7 @@ function buildQueryParts<
   // https://relay.dev/graphql/connections.htm#EdgesToReturn()
 
   const pageRequirements = info.last == null ? info.pageRequirements : null;
-  // Boundary queries need the whole page to locate its end. Cap their
-  // projected rows after boundary selection instead.
-  const [limitAndOffset] = calculateLimitAndOffsetSQLFromInfo(
-    info,
-    pageRequirements === null ? maxRows : undefined,
-  );
+  const [limitAndOffset] = calculateLimitAndOffsetSQLFromInfo(info);
 
   const { sql: from } = buildFrom();
   const { sql: groupBy } = buildGroupBy();
@@ -4277,7 +4233,6 @@ function buildQueryParts<
     orderBy,
     limitAndOffset,
     pageRequirements,
-    maxRows,
     first: info.first,
     _symbolSubstitutes,
   };
@@ -4305,7 +4260,7 @@ function buildQueryFromParts(
   const having = buildWhereOrHaving(sql`having`, havingConditions);
 
   const baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
-  const { pageRequirements, first, maxRows } = parts;
+  const { pageRequirements, first } = parts;
   if (pageRequirements === null) return baseQuery;
   const { start, end, next } = pageRequirements;
   const lookahead = next && first != null && first > 0;
@@ -4335,7 +4290,7 @@ function buildQueryFromParts(
       select page as row_data, row_number() over () as pos,
         not lead(true, 1, false) over () as at_end
       from (${baseQuery}) as page
-    ) as bounds where ${sql.join(positions, " or ")} order by pos${limitSQL(maxRows)}`;
+    ) as bounds where ${sql.join(positions, " or ")} order by pos`;
   }
   return query;
 }
