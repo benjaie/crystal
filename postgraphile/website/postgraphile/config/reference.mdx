@@ -357,7 +357,6 @@ Type: `boolean | undefined`
   context?: Partial<Grafast.Context> | ((ctx: Partial<Grafast.RequestContext>, args: Grafast.ExecutionArgs) => PromiseOrValue<Partial<Grafast.Context>>);
   explain?: boolean | string[];
   maxPlanningDepth?: number;
-  maxMaterializedStreamRows?: number;
   timeouts?: GrafastTimeouts;
 
   // Advanced
@@ -407,14 +406,6 @@ Type: `GrafastTimeouts | undefined`
 ### Advanced
 
 Only use these settings if you know what you are doing!
-
-#### grafast.maxMaterializedStreamRows
-
-Type: `number | undefined`
-
-Limits the total number of rows that streaming fallbacks can materialize in a
-request. The default is 100,000. Set a non-negative integer to change the
-limit or `Infinity` to disable it.
 
 <!-- END:OPTIONS:postgraphile_grafast -->
 

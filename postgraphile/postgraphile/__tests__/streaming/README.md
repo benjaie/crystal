@@ -14,8 +14,8 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 ```
 
 - The default suite exercises 128 combinations, small and empty pages, pool
-  sizes of one and two, cancellation, and the materialization budget.
-- CI also runs the 100,001-row export with a zero-row fallback budget. To run
+  sizes of one and two, cancellation, and independent page readers.
+- CI also runs the 100,001-row export with the default configuration. To run
   just that test locally, use the command in its name.
 
   ```sh

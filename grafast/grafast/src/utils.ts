@@ -1229,13 +1229,8 @@ export function stepsAreInSamePhase(ancestor: Step, descendent: Step) {
         return false;
       }
       case "listItem": {
-        if (currentLayerPlan.reason.stream) {
-          // It's streamed, but we can still inline the step into its parent since its the parent that is being streamed (so it should not add to the initial execution overhead).
-          // OPTIMIZE: maybe we should only allow this if the parent actually has `stream` support, and disable it otherwise?
-          continue;
-        } else {
-          continue;
-        }
+        // The parent delivers the list. Each batch runs its own item steps.
+        continue;
       }
       case "root":
       case "nullableBoundary":
@@ -1478,8 +1473,66 @@ export function asyncIteratorWithCleanup<T>(
   };
 }
 
+// Cached loaders can yield the same single-use iterator for several parents
+// or in later buckets. Collect it once per request, including any failure.
+const cachedLists = new WeakMap<
+  AbortSignal,
+  WeakMap<AsyncIterable<unknown>, Promise<unknown[]>>
+>();
+
+export function readCachedList(
+  source: AsyncIterable<unknown>,
+  signal: AbortSignal,
+) {
+  let lists = cachedLists.get(signal);
+  if (lists === undefined) {
+    lists = new WeakMap();
+    cachedLists.set(signal, lists);
+  }
+  let rows = lists.get(source);
+  if (rows === undefined) {
+    rows = collectList(source, signal);
+    lists.set(source, rows);
+  }
+  return rows;
+}
+
+async function collectList(
+  source: AsyncIterable<unknown>,
+  signal: AbortSignal,
+) {
+  if (signal.aborted) {
+    terminateIterable(source);
+    signal.throwIfAborted();
+  }
+  const iterator = source[Symbol.asyncIterator]();
+  let closed = false;
+  const close = () => {
+    if (!closed) {
+      closed = true;
+      terminateIterable(iterator);
+    }
+  };
+  signal.addEventListener("abort", close, { once: true });
+  try {
+    const rows = [];
+    for (;;) {
+      signal.throwIfAborted();
+      const entry = await iterator.next();
+      signal.throwIfAborted();
+      if (entry.done) return rows;
+      rows.push(entry.value);
+    }
+  } catch (error) {
+    close();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", close);
+  }
+}
+
 export function terminateIterable(
-  iterable: readonly any[] | Iterable<any> | AsyncIterable<any>,
+  iterable: Iterable<any> | AsyncIterable<any> | AsyncIterator<any>,
 ) {
   if ("return" in iterable && typeof iterable.return === "function") {
     try {
