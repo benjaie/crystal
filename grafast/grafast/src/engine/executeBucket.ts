@@ -137,6 +137,8 @@ export function executeBucket(
       keysets,
       options,
     );
+  const completed = bucket.sharedState.stepsCompleted;
+  completed?.(bucket.layerPlan.id, store.keys());
   const phaseCount = phases.length;
 
   // Like a `for(i = 0; i < phaseCount; i++)` loop with some `await`s in it, except it does promise
@@ -388,6 +390,7 @@ export function executeBucket(
         }
         const { flags, results } = internalResult;
         const count = step._isUnary ? 1 : size;
+        let stepPromises: PromiseLike<void>[] | undefined;
         for (let dataIndex = 0; dataIndex < count; dataIndex++) {
           const val = results[dataIndex];
           const valFlags = flags[dataIndex];
@@ -407,8 +410,19 @@ export function executeBucket(
                     bucket.setResult(step, dataIndex, error, FLAG_ERROR),
                 );
           if (completion !== undefined) {
-            (promises ??= []).push(completion);
+            if (completed !== undefined) (stepPromises ??= []).push(completion);
+            else (promises ??= []).push(completion);
           }
+        }
+        if (completed !== undefined) {
+          if (stepPromises === undefined)
+            completed(bucket.layerPlan.id, [step.id]);
+          else
+            (promises ??= []).push(
+              Promise.all(stepPromises).then(() =>
+                completed(bucket.layerPlan.id, [step.id]),
+              ),
+            );
         }
       }
 
@@ -624,6 +638,10 @@ export function executeBucket(
           }
         }
       }
+      completed?.(
+        bucket.layerPlan.id,
+        phase.unbatchedSyncAndSafeSteps.map(({ step }) => step.id),
+      );
       return next();
     };
 
@@ -1088,6 +1106,7 @@ function markLayerPlanAsDone(
     );
   }
   sharedState._doneBucketIds.add(layerPlan.id);
+  if (bucket === null) sharedState.stepsCompleted?.(layerPlan.id, []);
 
   const childPromises: PromiseLike<any>[] = [];
 
@@ -1237,6 +1256,7 @@ function makeSharedState(
 
   return {
     collectionScope,
+    stepsCompleted: undefined,
     _doneBucketIds,
     _retainedBuckets: new Map(),
     retain(bucket) {

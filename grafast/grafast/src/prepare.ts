@@ -1087,8 +1087,8 @@ async function processStream(
       );
       if (entries === undefined || requestContext.abortSignal.aborted) break;
       const scopes: CollectionScope[] = [];
-      const completed: CompletedResult[] = [];
-      const incremental: IncrementalResult[] = [];
+      let completed: CompletedResult[] = [];
+      let incremental: IncrementalResult[] = [];
       const nested: PayloadRoot = {
         errorBehavior: specs[0].root.errorBehavior,
         errors: [],
@@ -1098,6 +1098,21 @@ async function processStream(
       };
       const finished: SubsequentStreamSpec[] = [];
       const next: SubsequentStreamSpec[] = [];
+      const layerWork: Promise<void>[] = [];
+      let announcedStreams = 0;
+      let announcedQueue = 0;
+      const flush = () => {
+        if (incremental.length === 0 && completed.length === 0) return;
+        const pending = publisher.announce({
+          streams: nested.streams.slice(announcedStreams),
+          queue: nested.queue.slice(announcedQueue),
+        });
+        announcedStreams = nested.streams.length;
+        announcedQueue = nested.queue.length;
+        publisher.publish(pending, incremental, completed);
+        incremental = [];
+        completed = [];
+      };
       // Each layer executes all its parents' items in a single bucket. Output
       // plans for aliases of the same parent can read the same item positions.
       for (const [parent, bucketSpecs] of Map.groupBy(
@@ -1165,10 +1180,8 @@ async function processStream(
               true,
             );
             scopes.push(bucket.sharedState.collectionScope);
-            const execution = executeBucket(bucket, requestContext);
-            if (isPromiseLike(execution)) await execution;
           }
-          for (const spec of layerSpecs) {
+          const project = (spec: SubsequentStreamSpec) => {
             const rows = entries[spec.continuation.index];
             if (!Array.isArray(rows)) {
               const errors =
@@ -1184,7 +1197,7 @@ async function processStream(
                     ];
               finished.push(spec);
               completed.push(publisher.complete(spec, errors));
-              continue;
+              return;
             }
             const items: unknown[] = [];
             const errors: graphql.GraphQLError[] = [];
@@ -1224,17 +1237,74 @@ async function processStream(
               incremental.push(
                 errors.length > 0 ? { id, items, errors } : { id, items },
               );
-            if (failed) continue;
+            if (failed) return;
             spec.startIndex += rows.length;
             if (delivery.hasMore(spec.continuation.index)) next.push(spec);
             else {
               finished.push(spec);
               completed.push(publisher.complete(spec));
             }
+          };
+          if (bucket === undefined) {
+            for (const spec of layerSpecs) project(spec);
+            continue;
+          }
+          const projections = Map.groupBy(
+            layerSpecs,
+            (spec) => spec.outputPlan,
+          );
+          const state = bucket.sharedState;
+          let waiting = false;
+          let publishReady: (() => void) | undefined;
+          if (projections.size > 1) {
+            const ready = new Map<number, Set<number>>();
+            publishReady = () => {
+              for (const [plan, group] of projections) {
+                let complete = true;
+                for (const [id, steps] of plan.getStreamDependencies()) {
+                  // Includes empty child buckets skipped by this execution.
+                  if (state._doneBucketIds.has(id)) continue;
+                  const values = ready.get(id);
+                  if (values === undefined || !steps.isSubsetOf(values)) {
+                    complete = false;
+                    break;
+                  }
+                }
+                if (!complete) continue;
+                projections.delete(plan);
+                for (const spec of group) project(spec);
+              }
+              flush();
+            };
+            state.stepsCompleted = (layerId, ids) => {
+              let values = ready.get(layerId);
+              if (values === undefined)
+                ready.set(layerId, (values = new Set()));
+              for (const id of ids) values.add(id);
+              if (waiting) publishReady!();
+            };
+          }
+          const execution = executeBucket(bucket, requestContext);
+          if (isPromiseLike(execution)) {
+            waiting = true;
+            publishReady?.();
+            layerWork.push(Promise.resolve(execution).then(finish));
+          } else {
+            finish();
+          }
+          function finish() {
+            waiting = false;
+            state.stepsCompleted = undefined;
+            for (const group of projections.values()) {
+              for (const spec of group) project(spec);
+            }
+            if (layerWork.length > 0) flush();
           }
         }
       }
-      publisher.publish(publisher.announce(nested), incremental, completed);
+      flush();
+      if (layerWork.length > 0) await Promise.all(layerWork);
+      flush();
       for (const spec of finished) publisher.release(spec);
       for (const scope of scopes) scope.finish();
       const work = processRoot(
