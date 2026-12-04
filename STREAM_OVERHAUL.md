@@ -314,12 +314,10 @@ At execution time, the executor shares each key's in-flight result, completed
 values and failures per GMC. Output plans attach any error to their own response
 paths.
 
-Execution values copied into descendant buckets must preserve the association
-with the producer invocation and its input index. This includes filtered,
-duplicated, reordered and combined positions. Page and data result arrays align
-with `details.count`, the number of inputs that reached the producer. The
-executor can keep that association and its cache privately. The public value of
-an ordinary dependency on `$posts.items()` is the resolved list.
+Downstream steps receive ordinary list values. A step that consumes a whole list
+gets an array (or `null` for a null list). A step that consumes a list item gets
+the item itself. Descendant buckets copy these values just as they would for any
+other list.
 
 Ordinary list steps can yield arrays, iterables or async iterables. Materialize
 iterables used in list positions up front. Arrays can contain promises; settle
