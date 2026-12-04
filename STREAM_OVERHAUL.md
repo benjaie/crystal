@@ -269,19 +269,24 @@ steps represent the values the executor supplies:
 - `__DataStep` supplies one value or error per parent for a particular key. For
   example, `$posts.get("lastItem")` represents the last post of each author's
   list.
-- `__RowsStep` represents the items for each parent. Ordinary dependents receive
-  the complete array in source order, including `[]` for a present empty list. A
-  null list yields `null`. Streamed output receives the prefix appropriate to
-  its delivery group.
+- `__RowsStep` represents the per-parent list selected by `$posts.items()`. Its
+  dependents tell the planner where complete lists are needed and where items
+  can stream. An ordinary dependent receives the complete list in source order,
+  including `[]` for a present empty list or `null` for a null list. Streamed
+  output receives the prefix appropriate to its delivery group.
 - `__ItemStep` represents one individual item at each position in a list-item
   bucket. A bucket can contain items from many parents.
 
-For example, `const $items = $posts.items()` followed by
-`lambda($items, summarizePosts)` gives the lambda the whole list for one author.
-Selecting a data key gives the caller an access-like step. Compatible selections
-of the same key deduplicate at plan time. Across all delivery groups the
-executor shares each key's in-flight result, completed values and failures per
-GMC. Output plans attach any error to their own response paths.
+The producer is opaque. An ordinary step that depends directly on it, as in
+`lambda($posts, summarizePosts)`, is a planning error. A step can hold a
+plan-time reference to the producer to select from it. For example,
+`lambda($posts.items(), summarizePosts)` depends on the list selection and
+passes the whole list for one author to the callback. Selecting only
+`$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
+mode. Selecting a data key gives the caller an access-like step. Compatible
+selections of the same key deduplicate at plan time. Across all delivery groups
+the executor shares each key's in-flight result, completed values and failures
+per GMC. Output plans attach any error to their own response paths.
 
 Execution values copied into descendant buckets must preserve the association
 with the producer invocation and its input index. This includes filtered,
@@ -784,6 +789,15 @@ manages the rows it retains; the producer owns its internal buffers.
 
 ## Acceptance criteria
 
+- Exercise GMC selections through at least two nested abstract types. Mix
+  concrete types at both levels in the same result and give each parent
+  distinguishable items and keyed data. Run the same operation with a producer
+  step shared across concrete types, then with a separate producer step per
+  type. Stream the items and defer a keyed-data selection. Check that every item
+  and keyed value reaches its original parent and response path as buckets split
+  and combine. Consumers of one GMC invocation must share its traversal;
+  separate invocations must keep their items and data isolated. Compare the
+  composed result with ordinary execution in both configurations.
 - Compare wire results with GraphQL.js v17, including pending IDs, labels,
   paths, inherited and overlapping selections, deferred contributions at
   multiple paths, item errors, and final completions. Check patch semantics as
