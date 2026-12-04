@@ -174,14 +174,14 @@ interface CollectionPreparation<TData> {
   readonly mode: CollectionMode;
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
   /** Ceiling for the first page's requiredPrefixLength. */
-  readonly maxPrefixLength: number | null;
+  readonly maxPrefixLength: number;
 }
 
 interface MaterializableCollectionSpec<TItem, TData, TMeta> {
   readonly meta?: TMeta;
   onPrepare?(options: CollectionPreparation<TData>): void;
   getFirstPage(options: {
-    readonly requiredPrefixLength: number | null;
+    readonly requiredPrefixLength: number;
     readonly targetItemCount: number | null;
   }): PromiseOrDirect<CollectionPage<TItem>>;
   getData?<TKey extends CollectionDataKey<TData>>(
@@ -212,8 +212,9 @@ sharing this GMC, including deferred streams. `getFirstPage()` can request that
 prefix or a smaller one, never a larger one. For example, if a deferred stream
 needs five items and an upfront stream needs two, the ceiling is five. If the
 deferred stream becomes unreachable before the first read, Gra*fast* can request
-two. A zero ceiling permits at most a presence requirement. A null ceiling means
-no prefix requirement will be made.
+two. Both lengths are non-negative integers. A zero ceiling means the first
+read, if made, requests list presence with no minimum number of items. In
+`noPages` mode the ceiling is zero and no first read occurs.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
@@ -313,10 +314,11 @@ items can stay open.
   one GMC page. A shorter array contains the entire list and closes that index.
   An array of exactly the requested length can stay open. The producer can use
   several underlying operations to assemble this page.
-- Zero requests presence. A present list can return an empty array or items to
-  buffer. A null list returns `null`.
-- Null allows any distribution of items across the batch. Subsequent reads take
-  only `targetItemCount`.
+- Zero requests presence. Each parent contributes an array for a present list,
+  `null` for a null list, or a flagged error. The array can contain any number
+  of items. An empty array on a non-final page leaves that present list open.
+
+Subsequent reads take only `targetItemCount`.
 
 For **delivery**, compatible streams in the same delivery group use the largest
 applicable GraphQL `initialCount` in that group. A sibling that needs the whole
@@ -368,8 +370,9 @@ finished. This is `streamWithReplay`.
 request, leaves page sizing to the producer. A finite value suggests an
 aggregate number of items. The per-list minimum still takes precedence. Infinity
 means dependent steps need all remaining items before they can run. For a full
-read, start with `{ requiredPrefixLength: null, targetItemCount: Infinity }`
-then pass `{ targetItemCount: Infinity }` to each continuation until completion.
+read with no per-list item minimum, start with
+`{ requiredPrefixLength: 0, targetItemCount: Infinity }` then pass
+`{ targetItemCount: Infinity }` to each continuation until completion.
 
 ### Presence, progress and exhaustion
 
