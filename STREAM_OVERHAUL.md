@@ -400,16 +400,16 @@ A producer can give a plan-time scheduling hint for each key. For example,
 `getData("openingBalance")` cheap.
 
 ```ts
-type CollectionDataHint = "immediate" | "firstItem" | "initialCount" | "complete";
+type CollectionDataHint = "immediate" | "firstItem" | "complete";
 
 dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
 ```
 
 `immediate` means cheap on receipt of the GMC. `firstItem` means each relevant
-list has supplied its first item or closed. `initialCount` means the initial
-prefix has been fetched or the relevant lists closed. `complete`, the default,
-means the collection has finished fetching. A zero-prefix presence read alone
-does not establish the first item of a present, open list.
+list has supplied its first item or closed. A positive required prefix reaches
+this point on the first page. After a zero-prefix presence read, some open lists
+can still be waiting for their first item. `complete`, the default, means the
+collection has finished fetching.
 
 The executor considers both the hint and the phase that needs the value. A
 deferred `endCursor` can wait for a neighbouring stream to finish fetching. If
