@@ -326,6 +326,17 @@ as values within other iterables are unsupported. Preserve an iterable object's
 identity in an ordinary object position. A streamed list-item layer can execute
 incrementally from a materialized array. A GMC can also fetch incrementally.
 
+In GraphQL.js resolver emulation, `GraphQLResolverStep` remains an ordinary
+step. At a list position that can stream, the planner adds a `GraphQLListStep`.
+It extends `MaterializableCollectionStep` and consumes the raw list values
+before eager iterable materialization. Its `execute()` yields one spec for the
+batch. For example, the same resolver can yield an array for Alice, an async
+iterable for Bob and `null` for Carol. The adapter can supply Alice's existing
+array and Carol's null on the first page and resume Bob's iterator on later
+pages. Ordinary list completion suffices where streaming is never needed. The
+subscription event source has its own lifecycle. Lists within each event use the
+same completion rules as query fields.
+
 ## Page contract
 
 ```ts
@@ -857,6 +868,12 @@ manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
+- Return a gated async generator from an emulated list resolver. With
+  `@stream(initialCount: 1)`, verify that the first item is delivered while the
+  second is gated. Without streaming, verify that completion waits for both. Mix
+  arrays, async iterables and null lists across parents in one batch. Exercise
+  cancellation with an open iterator and a later iterator failure for one parent
+  while another parent's list succeeds.
 - Use a producer that fails on a second `getFirstPage()` call or repeat use of a
   page's continuation. Exercise all five modes, including zero page reads for
   `noPages`. Cover skipped items, shared aliases, deferred streams starting
