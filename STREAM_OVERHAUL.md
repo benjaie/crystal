@@ -39,11 +39,12 @@ row consumer and the mode is `null`.
   when they consume the same item batches. With a bounded initial prefix, source
   pages and in-flight work, retained rows stay bounded as the export grows.
 - **`streamWithReplay`** applies when all row consumers stream and one can lag
-  arbitrarily far behind another. Client demand still drives the single reader.
-  Keep raw rows from the earliest position a reachable consumer can still need.
-  A stream starting at row zero after its sibling finishes can require the
-  entire result to be retained. Release that history as consumers advance or are
-  skipped.
+  arbitrarily far behind another. A later consumer can start at row zero.
+  Gra*fast* supplies its retained prefix, then both consumers draw from the same
+  traversal. Client demand drives the single reader throughout. Retain rows from
+  the earliest position a reachable consumer still needs. If the consumers keep
+  pace, this can be a single batch. If one starts after its sibling finishes, it
+  can be the entire result.
 - **`streamAndMaterialize`** applies when rows stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
   completes, eagerly drain the same reader independently of client pulls.
