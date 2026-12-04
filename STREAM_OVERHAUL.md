@@ -172,6 +172,7 @@ type CollectionMode =
 interface CollectionPreparation<TData> {
   readonly mode: CollectionMode;
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
+  /** Ceiling for the first page's requiredPrefixLength. */
   readonly expectedPrefixLength: number | null;
 }
 
@@ -199,10 +200,13 @@ item consumers. If those consumers are skipped, the reader can remain unopened.
 `dataKeys.size === 0`, the producer can skip all keyed-data bookkeeping. Use
 `dataKeys.has(key)` to check whether to track a particular key.
 
-`expectedPrefixLength` anticipates the first per-list fetch requirement across
-all reachable streams sharing this GMC, including streams inside a defer. Zero
-anticipates a presence read. Null means there is no specific prefix to prepare.
-The first actual `getNextPage` call supplies the authoritative requirement.
+`onPrepare` receives `expectedPrefixLength` as a ceiling across all reachable
+streams sharing this GMC, including deferred streams. The first `getNextPage()`
+can request that prefix or a smaller one, never a larger one. For example, if a
+deferred stream needs five items and an upfront stream needs two, the ceiling is
+five. If the deferred stream becomes unreachable before the first read,
+Gra*fast* can request two. A zero ceiling permits at most a presence
+requirement. A null ceiling means no prefix requirement will be made.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
@@ -294,7 +298,10 @@ to the same parent. Different parents can contribute different numbers of items.
 
 ### Fetch demand and delivery demand
 
-`requiredPrefixLength` applies **per list**, on the **first source read only**:
+`requiredPrefixLength` applies **per list**, on the **first source read only**.
+Use the value on that call to decide whether a list returned a short prefix. For
+example, with a ceiling of five and a request for two, a list that returns two
+items can stay open.
 
 - A positive integer requires that many items for every list that has them, in
   one GMC page. A shorter array contains the entire list and closes that index.
@@ -665,10 +672,11 @@ alongside their item tuples. Named collection data supplies page info:
 - `firstItem` supplies `startCursor` and has the `firstItem` hint. Track the
   first row per parent, distinguishing unknown, empty, null and failed lists.
   Either the first page request or an upfront data request can initiate the
-  prefix fetch using `expectedPrefixLength`. Share that work and its
-  continuation keys when the actual demand matches, irrespective of field
-  selection order. If a data read needs first rows still unknown, fetch them for
-  the unresolved parents in one bounded query.
+  prefix fetch using `expectedPrefixLength`. If the first page requests a
+  smaller prefix, the GMC can return the surplus it already fetched. Share the
+  fetch and its continuation keys irrespective of field selection order. If a
+  data read needs first rows still unknown, fetch them for the unresolved
+  parents in one bounded query.
 - `lastItem` supplies `endCursor` and has the `complete` hint. Keep the most
   recent visible row per parent. It becomes authoritative when that list ends.
   An urgent data request can finish the bounded collection before the initial
