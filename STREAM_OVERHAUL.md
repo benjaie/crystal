@@ -35,15 +35,27 @@ allocating a promise or advancing an async iterator for each item. Legacy
 iterables and async iterables returned for list execution are materialized up
 front. A stream directive can still govern delivery of that list.
 
-Share one `pages()` call when compatible projections such as `edges` and `nodes`
-can use the same list-item batch. When a sibling defer needs the whole list, let
-it drain the source once the initial payload is ready. Stream from the growing
-arrays as client demand permits. Separate output plans can share a traversal
-across delivery groups.
-
 Gra*fast* owns scheduling, batching, reader lifetime and output. It is
 data-source independent. PostgreSQL query construction, pagination and client
 management belong in `@dataplan/pg`.
+
+### Collection consumption modes
+
+Gra*fast* chooses a consumption mode for each traversal. The producer supplies
+the same `pages()` interface in all three modes.
+
+- **`materializeOnly`** drains the collection before the rows step completes.
+  Dependent steps and list-item layers receive a complete array per present
+  list.
+- **`streamOnly`** fetches the initial prefix, if any. Client demand drives
+  subsequent reads. Gra*fast* passes rows to the participating list-item buckets
+  in batches and can release each batch once its consumers finish.
+- **`streamAndMaterialize`** fetches the initial prefix, if any. Once the
+  current execution phase completes, Gra*fast* eagerly drains the same reader
+  into an array per present list, even while the client is paused. Streamed
+  consumers read from the growing arrays at their own delivery pace. The
+  completed arrays supply the rows values in the deferred buckets, which can
+  execute once their other dependencies are ready.
 
 ### PostgreSQL connection lifetime
 
@@ -147,15 +159,17 @@ type CollectionDataKey<TData> = keyof TData & string;
 onPrepare?(options: {
   readonly pageReaders: "none" | "one" | "many";
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
+  readonly expectedPrefixLength: number | null;
 }): void;
 ```
 
 `pageReaders` describes possible calls to `pages()` over the GMC's lifetime.
 `"none"` guarantees zero calls, `"one"` permits at most one call, and `"many"`
 means Gra*fast* could open more than one reader. A producer can use `"many"` to
-decide whether caching would be worthwhile. When the executor needs rows for the
-initial streamed payload, it passes the per-list minimum as
-`requiredPrefixLength` on the first `getNextPage` call on that traversal.
+decide whether caching would be worthwhile. `expectedPrefixLength` anticipates
+the per-list prefix needed in the current delivery group. A null value means
+there is no specific prefix to prepare. The first `getNextPage` call gives the
+actual requirement for that traversal in `requiredPrefixLength`.
 
 For example, if pages are ruled out and only `startCursor` is possible, the
 producer can plan to fetch just the first row per parent if that key is
@@ -281,17 +295,15 @@ choice is local to the rows step.
 
 For `edges @stream(initialCount: 2) { cursor } ... @defer { nodes { id } }`, the
 initial group's rows step supplies the edge layer with a reader. It can deliver
-two edges as soon as they are ready. Once the deferred rows step runs it drains
-the traversal with `targetItemCount: Infinity`, including while the client is
-paused on the initial payload. Its output plan can project `nodes` as soon as
-the arrays are complete. Each parent has a stream delivery offset into its
-growing array. Edges consume cached rows in bounded batches. A stream that
-catches up can join an in-flight page read and resume as soon as that page
-arrives. A later source failure leaves already fetched rows available for stream
-delivery before the terminal error. Gra*fast* reports `pageReaders: "one"` for
-this pair. Memory for the raw rows grows with the requested list, including any
-columns fetched for `edges`. Its projected objects and child buckets can be
-released normally.
+two edges as soon as they are ready. In `streamAndMaterialize` mode the executor
+then drains the traversal with `targetItemCount: Infinity` once the current
+phase completes. Each parent has a stream delivery offset into its growing
+array. Edges consume cached rows in bounded batches. A stream that catches up
+can join an in-flight page read and resume as soon as that page arrives. A later
+source failure leaves already fetched rows available for stream delivery before
+the terminal error. Gra*fast* reports `pageReaders: "one"` for this pair. Memory
+for the raw rows grows with the requested list, including any columns fetched
+for `edges`. Its projected objects and child buckets can be released normally.
 
 The planner considers the rows steps of one producer at a time. Each invocation
 of that producer yields its own GMC. A nested field with its own producer
@@ -739,7 +751,7 @@ SQL and the choice of pagination strategy.
   alone missed this case and issued the one-row SQL twice. The producer saves
   the probe's rows and continuation keys so the first reader can reuse them when
   it requests the same prefix. GraphQL can still deliver zero rows initially.
-- **Proposal for review.** Give `onPrepare` the expected per-list prefix for the
+- Give `onPrepare` the approved `expectedPrefixLength: number | null` for the
   producer's current delivery group. Keep `requiredPrefixLength` on the first
   read of each traversal. Compute the expectation from the same runtime stream
   settings and upfront first-item demand as the rows step. Deferred full-list
