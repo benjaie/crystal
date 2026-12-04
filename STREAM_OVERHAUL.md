@@ -283,10 +283,13 @@ The producer is opaque. An ordinary step that depends directly on it, as in
 `$posts.items()` to obtain the list selection step. The lambda depends on that
 step, so its callback receives one author's complete list. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
-mode. Selecting a data key gives the caller an access-like step. Compatible
-selections of the same key deduplicate at plan time. Across all delivery groups
-the executor shares each key's in-flight result, completed values and failures
-per GMC. Output plans attach any error to their own response paths.
+mode. The producer step memoizes its `__DataStep` by key. The first selection of
+a key creates the step. Every later selection of that key on the same producer
+returns the same step instance, including across aliases and delivery groups.
+This identity holds as soon as `get(key)` returns, before the operation plan's
+deduplication phase. At execution time, the executor shares each key's in-flight
+result, completed values and failures per GMC. Output plans attach any error to
+their own response paths.
 
 Execution values copied into descendant buckets must preserve the association
 with the producer invocation and its input index. This includes filtered,
