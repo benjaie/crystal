@@ -129,8 +129,8 @@ prepare the GMC.
 Each successful invocation of the producer's `execute()` yields a fresh GMC in
 ordinary and incremental execution alike. The `MaterializableCollection`
 constructor brands the value with `$$materializableCollection`. The producer
-captures its execution inputs and request signal for use across reads. For
-example, inside a posts step:
+captures its execution inputs and `details.abortSignal` for use across reads.
+For example, inside a posts step:
 
 ```ts
 const authorIds = details.indexMap((i) => details.values[0].at(i));
@@ -405,8 +405,8 @@ targets can refer to one copy of the raw items.
 - Returning the delivery iterator early or aborting the request stops further
   reads and initiates teardown immediately, including while a read is pending.
   The application can supply an abort signal to `grafast` or `execute`. The
-  producer receives the request signal through `ExecutionDetails.abortSignal`
-  and initiates cancellation in its synchronous `onDestroy` callback. Gra*fast*
+  producer receives the abort signal through `ExecutionDetails.abortSignal` and
+  initiates cancellation in its synchronous `onDestroy` callback. Gra*fast*
   observes outstanding promises and discards late results. The producer handles
   any asynchronous cleanup it starts. If `execute()` yields a GMC after
   termination, destroy it without preparing or reading it.
@@ -661,9 +661,9 @@ alongside their item tuples. Named collection data supplies page info:
   Replaying rows preserves their boundary data even if later database statements
   observe concurrent changes.
 
-Check the request signal before submitting work and after a database read.
-Observe late failures and release the client when that statement finishes.
-Gra*fast* manages the rows it retains; the producer owns its internal buffers.
+Check the abort signal before submitting work and after a database read. Observe
+late failures and release the client when that statement finishes. Gra*fast*
+manages the rows it retains; the producer owns its internal buffers.
 
 ## Acceptance criteria
 
