@@ -7,7 +7,7 @@ list per execution input. A posts step running for twelve authors yields one GMC
 with twelve lists. Another invocation of that step yields its own GMC.
 
 The executor gives this return value special handling. The **operation plan**
-identifies which selections need rows, keyed data or metadata, the layer plans
+identifies which selections need items, keyed data or metadata, the layer plans
 in which they are needed, and the execution phases in which they can become
 ready. At execution time, Gra*fast* applies the request's directive arguments,
 tracks the corresponding bucket positions, and decides when to read `gmc.meta`,
@@ -18,30 +18,32 @@ their GraphQL paths.
 **Gra*fast* calls `pages()` at most once per GMC.** Only the executor opens the
 source reader and calls its `getNextPage()` method. If the step ran for twelve
 authors, each call returns one page with twelve entries, one per author in the
-original input order. An entry can contribute zero or more posts on that call.
-The executor serializes reads and pushes each batch to all ready row targets,
-preserving item order within each parent. Metadata-only and skipped selections
-can complete with zero opens. The producer controls how it fetches pages. It
-does not need to know GraphQL paths or bucket lifetimes.
+original input order. A page **entry** is the result for one input list. An
+**item** is a value in that list. An entry can contribute zero or more items on
+that call, for example two posts for the first author. The executor serializes
+reads and pushes each batch to all ready item targets, preserving item order
+within each parent. Metadata-only and skipped selections can complete with zero
+opens. The producer controls how it fetches pages. It does not need to know
+GraphQL paths or bucket lifetimes.
 
 ## Collection consumption modes
 
-Gra*fast* chooses the mode from the reachable **row consumers** of the GMC and
+Gra*fast* chooses the mode from the reachable **item consumers** of the GMC and
 reports it to the producer in `onPrepare`. Keyed data such as `endCursor` has
 its own scheduling rules. If only metadata or keyed data is needed, there is no
-row consumer and the mode is `null`.
+item consumer and the mode is `null`.
 
 - **`materializeOnly`** applies when the active phase needs a whole list. Drain
   the source as part of completing collection execution for that phase. Each
   ordinary dependent receives the complete array for its parent, or its null or
   error. Only then can dependent steps and list-item layers run.
-- **`streamOnly`** applies when all row consumers stream and can receive rows
+- **`streamOnly`** applies when all item consumers stream and can receive items
   together from the start. Fetch the initial prefix, then advance under client
-  backpressure. Once a batch finishes, its rows can be released. Several output
+  backpressure. Once a batch finishes, its items can be released. Several output
   plans can share this mode when they consume the same item batches. With a
-  bounded initial prefix, source pages and in-flight work, retained rows stay
+  bounded initial prefix, source pages and in-flight work, retained items stay
   bounded as the export grows.
-- **`streamWithReplay`** applies when all row consumers stream and a target can
+- **`streamWithReplay`** applies when all item consumers stream and a target can
   start later than its siblings. When a delayed target becomes ready, Gra*fast*
   pushes the entire retained prefix to it once. Every subsequent batch goes to
   all active targets together. Once the last reachable target has received the
@@ -49,14 +51,14 @@ row consumer and the mode is `null`.
   further batches as in `streamOnly`. Client demand drives the single reader
   throughout. If a target starts after source exhaustion, peak retention can
   equal `streamAndMaterialize`.
-- **`streamAndMaterialize`** applies when rows stream in one phase and a later
+- **`streamAndMaterialize`** applies when items stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
   completes, eagerly drain the same reader independently of client pulls.
-  Streams consume from the growing arrays. Completed arrays supply the rows
+  Streams consume from the growing arrays. Completed arrays supply the list
   values for the deferred buckets, which can run once their other dependencies
   are ready.
 
-For fields selecting rows from the **same producer invocation**:
+For fields selecting items from the **same producer invocation**:
 
 - `nodes { id } edges @stream { cursor }` needs the full list in the initial
   delivery group. Compatible selections share the materialization and both
@@ -66,13 +68,13 @@ For fields selecting rows from the **same producer invocation**:
   `streamAndMaterialize`. The initial payload can deliver two edges. Once that
   phase completes, Gra*fast* can fetch and project all the nodes while the
   client is paused. Edge projection continues in bounded batches from the same
-  rows. The deferred rows value can live in its own bucket.
+  items. The deferred bucket can hold the completed list.
 - If those deferred `nodes` **also stream**, the mode is `streamWithReplay`.
-  They can start at row zero even after the edges have reached the end. The
+  They can start at index zero even after the edges have reached the end. The
   entire fetched prefix is available immediately when that target starts. Its
   output plan applies its own prefix and projects the rest in batches.
 - `nodes @stream { id } ... @defer { pageInfo { endCursor } }` uses
-  `streamOnly`. Only the nodes consume rows. Deferred page info can use the
+  `streamOnly`. Only the nodes consume items. Deferred page info can use the
   boundary data obtained as the traversal finishes.
 
 A nested field with a different producer invocation has its own GMC. Sharing
@@ -135,7 +137,7 @@ interface MaterializableCollection<TItem, TData, TMeta> {
 Before any page or keyed-data request, Gra*fast* calls the optional `onPrepare`
 synchronously. It describes what **could** be requested, including reachable
 deferred selections. `pageReaders: "none"` guarantees zero opens. `"one"`
-permits one open for all row consumers together. The GMC can omit bookkeeping
+permits one open for all item consumers together. The GMC can omit bookkeeping
 for unrequested keys. `expectedPrefixLength` anticipates the first per-list
 fetch requirement across all reachable streams sharing this GMC, including
 streams inside a defer. Zero anticipates a presence read. Null means there is no
@@ -144,9 +146,9 @@ authoritative requirement.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
-needs unbounded row replay. This decision is made before the first read and
+needs unbounded item replay. This decision is made before the first read and
 holds for the GMC's lifetime. Skipping a target can reduce actual retention.
-`mode: null` corresponds to `pageReaders: "none"`; each of the four row modes
+`mode: null` corresponds to `pageReaders: "none"`; each of the four item modes
 corresponds to `"one"`.
 
 A producer serving a large export can reject a mode synchronously:
@@ -160,30 +162,30 @@ function onPrepare({ mode }: CollectionPreparation<ExportData>): void {
 ```
 
 A preparation failure fails the GMC before any page or keyed-data read and still
-triggers destruction exactly once. The mode describes row retention by
+triggers destruction exactly once. The mode describes item retention by
 Gra*fast*. The producer controls buffering inside its own page and data reads.
 
 ### What a step receives
 
 Only the executor can access the GMC and its reader. Ordinary steps must use
-plan-time helpers to select rows, metadata or keyed data. Four internal steps
+plan-time helpers to select items, metadata or keyed data. Four internal steps
 represent the values the executor supplies:
 
 - `__MetaStep` supplies the synchronous `gmc.meta` as soon as the producer
   yields the GMC. The whole invocation shares this value. An item step can use
   it immediately, for example to interpret tuple indexes.
 - `__DataStep` supplies one value or error per parent for a particular key. For
-  example, `$posts.getData("lastItem")` represents the last row of each author's
-  list.
-- `__RowsStep` represents the rows for each parent. Ordinary dependents receive
+  example, `$posts.getData("lastItem")` represents the last post of each
+  author's list.
+- `__RowsStep` represents the items for each parent. Ordinary dependents receive
   the complete array in source order, including `[]` for a present empty list. A
   null list yields `null`. Streamed output receives the prefix appropriate to
   its delivery group.
-- `__ItemStep` represents one individual row at each position in a list-item
-  bucket. A bucket can contain rows from many parents.
+- `__ItemStep` represents one individual item at each position in a list-item
+  bucket. A bucket can contain items from many parents.
 
-For example, `const $rows = $posts.items()` followed by
-`lambda($rows, summarizePosts)` gives the lambda the whole list for one author.
+For example, `const $items = $posts.items()` followed by
+`lambda($items, summarizePosts)` gives the lambda the whole list for one author.
 Selecting a data key gives the caller an access-like step. Compatible selections
 of the same key deduplicate at plan time. Across all delivery groups the
 executor shares each key's in-flight result, completed values and failures per
@@ -194,11 +196,11 @@ with the producer invocation and its input index. This includes filtered,
 duplicated, reordered and combined positions. Page and data result arrays align
 with `details.count`, the number of inputs that reached the producer. The
 executor can keep that association and its cache privately. The public value of
-an ordinary rows dependency is the resolved list.
+an ordinary dependency on `$posts.items()` is the resolved list.
 
 Ordinary list steps can yield arrays, iterables or async iterables. Materialize
 iterables used in list positions up front. Arrays can contain promises; settle
-all their entries before step completion, even for `initialCount: 0`. Promises
+all their elements before step completion, even for `initialCount: 0`. Promises
 as values within other iterables are unsupported. Preserve an iterable object's
 identity in an ordinary object position. A materialized list can still use
 incremental delivery. A GMC also allows incremental fetching and execution.
@@ -238,9 +240,9 @@ to the same parent. Different parents can contribute different numbers of items.
   one GMC page. A shorter array contains the entire list and closes that index.
   An array of exactly the requested length can stay open. The producer can use
   several underlying operations to assemble this page.
-- Zero requests presence. A present list can return an empty array or rows to
+- Zero requests presence. A present list can return an empty array or items to
   buffer. A null list returns `null`.
-- Null allows any distribution of rows across the batch. This is valid for the
+- Null allows any distribution of items across the batch. This is valid for the
   first read and required for all subsequent reads.
 
 For **delivery**, compatible streams in the same delivery group use the largest
@@ -254,11 +256,11 @@ different GMC contributes to that GMC's own first read.
 This gives the producer one opportunity to fetch a prefix per parent before
 switching to tail pages of any distribution. Otherwise, even a deferred prefix
 of two could require reading the entire tail to discover that one parent has
-only one row. The cost of hoisting is that the first payload can wait for a
-larger source read. Each group still projects only the rows due in that group.
+only one item. The cost of hoisting is that the first payload can wait for a
+larger source read. Each group still projects only the items due in that group.
 
 For example, suppose both aliases below select the same GMC and `someSlowField`
-is independent of its rows:
+is independent of its items:
 
 ```graphql
 {
@@ -275,14 +277,14 @@ is independent of its rows:
 ```
 
 Here `onPrepare` receives `expectedPrefixLength: 2` and the first source read
-requests `requiredPrefixLength: 2`. A parent with one edge yields that row and
+requests `requiredPrefixLength: 2`. A parent with one edge yields that edge and
 is complete. A parent with more supplies at least two. For a present list the
 initial payload can still contain `edges: []`. Once the defer can run, it can
-project the `foo` prefix from those rows and start `someSlowField`
+project the `foo` prefix from those items and start `someSlowField`
 independently. The deferred fragment publishes the prefix with `someSlowField`.
 While that field is pending, `edges` can continue delivering under client
-demand. As soon as the `foo` target can receive rows, the executor gives it
-everything fetched so far, including any rows beyond its two-item delivery
+demand. As soon as the `foo` target can receive items, the executor gives it
+everything fetched so far, including any items beyond its two-item delivery
 prefix. New batches go to both active targets together. Once its list is
 published, `foo` can deliver from index two, even if `edges` has already
 finished. This is `streamWithReplay`.
@@ -290,23 +292,23 @@ finished. This is `streamWithReplay`.
 `targetItemCount` is a **preference across the batch**. Null, the usual stream
 request, leaves page sizing to the producer. A finite value suggests an
 aggregate number of items. The per-list minimum still takes precedence. Infinity
-means dependent steps need all remaining rows before they can run. For a full
+means dependent steps need all remaining items before they can run. For a full
 read, pass `{ requiredPrefixLength: null, targetItemCount: Infinity }` and keep
 reading until completion, however many pages the producer chooses.
 
 ### Presence, progress and exhaustion
 
-An array contributes rows in order. Except for a short required prefix, an empty
-array leaves that parent open on a non-final page. A first-read `null`
+An array contributes items in order. Except for a short required prefix, an
+empty array leaves that parent open on a non-final page. A first-read `null`
 establishes a null list and closes it. A later `null` ends a present list and
-preserves its rows. A flagged error at a parent index ends that list with a
+preserves its items. A flagged error at a parent index ends that list with a
 collection error. Ignore all subsequent entries for an already closed index.
 
 After accepting a page's entries, `done: true` closes every remaining list. Each
 read must contribute at least one item to a previously open list or leave
 **all** lists closed. The sole exception is the initial zero-prefix presence
 read. Closing one list while returning nothing for a still-open sibling is
-insufficient progress. Once every list is closed, deliver any buffered rows
+insufficient progress. Once every list is closed, deliver any buffered items
 without another fetch.
 
 For example, following a presence read that established two present lists and a
@@ -318,7 +320,7 @@ const secondTailPage = { done: false, results: [null, [bob1], null] };
 const finalPage = { done: true, results: [null, [bob2], null] };
 ```
 
-Alice can complete after her buffered rows are delivered. Bob contributes
+Alice can complete after her buffered items are delivered. Bob contributes
 nothing on the first tail page and receives both his posts before completion.
 The third list stays null.
 
@@ -327,32 +329,32 @@ The third list stays null.
 The producer's bucket owns the batch-wide GMC. The operation plan identifies
 every position that can use it, including buckets that do not exist yet. The
 executor tracks which targets for each original parent are waiting to start,
-which can receive rows, and which have finished or been skipped. Multiple
-targets can refer to one copy of the raw rows.
+which can receive items, and which have finished or been skipped. Multiple
+targets can refer to one copy of the raw items.
 
 - In `streamWithReplay`, keep each parent's prefix while a reachable target
   still awaits its handoff, including a future bucket for the same layer plan.
-  If 100 rows have arrived when the last target starts with `initialCount: 2`,
+  If 100 items have arrived when the last target starts with `initialCount: 2`,
   push all 100 to it and drop the executor's replay reference immediately. The
   target can use two for its initial output and project the other 98 in batches.
-  This work can still hold references to the rows. Row 101 goes to every active
-  target once, including if its page was in flight at handoff.
+  This work can still hold references to the items. Item 101 goes to every
+  active target once, including if its page was in flight at handoff.
 - When execution establishes that a target has finished or is unreachable for a
-  parent, release that claim immediately. Drop rows retained solely for it and
+  parent, release that claim immediately. Drop items retained solely for it and
   exclude it from future distribution. If a whole-list target becomes redundant,
-  remaining streams need only their still-reachable rows. Other parents and uses
-  of the same layer plan keep their claims.
+  remaining streams need only their still-reachable items. Other parents and
+  uses of the same layer plan keep their claims.
 - Only a GMC prepared as `streamOnly` is eligible for an unbounded export.
   Eligibility is decided before fetching. A delayed target in `streamWithReplay`
   can require the full result to be retained before handoff. A trusted export
-  with one streamed list and deferred boundary data has no second row consumer.
+  with one streamed list and deferred boundary data has no second item consumer.
   With bounded source pages and bounded projection work, the executor can
-  release consumed rows throughout a multi-gigabyte export. Two streams
+  release consumed items throughout a multi-gigabyte export. Two streams
   separated by the entire export can require that much replay storage. Normal
   operations remain subject to application pagination limits. Adding `@stream`
-  introduces no special row limit.
+  introduces no special item limit.
 - Call the optional reader `close()` once on exhaustion, abandonment by all
-  possible row targets or request termination. Metadata and keyed-data
+  possible item targets or request termination. Metadata and keyed-data
   selections can outlive the reader. Destroy the GMC exactly once when its
   remaining uses have finished or been skipped. Materialized results can outlive
   the GMC.
@@ -386,18 +388,18 @@ deferred `endCursor` can wait for a neighbouring stream to finish fetching. If
 the initial payload or an item projection requires the key, ask in time for that
 work to run. Wait for a milestone only when execution can reach it independently
 of the waiting target. Once called, `getData(key)` must answer or reject without
-waiting for a future executor action. It can fetch ahead, buffer rows for page
+waiting for a future executor action. It can fetch ahead, buffer items for page
 delivery or make a separate data query. Cross-page consistency is best effort
-and producer-defined. Consumers replaying a row see the same row the executor
+and producer-defined. Consumers replaying a item see the same item the executor
 originally received.
 
 ### Item buckets and backpressure
 
-Gra*fast* executes list items breadth-first across parents. Execute all rows due
-in the initial payload together. For a subsequent streamed item bucket, target
-1,000 ready items in total. In parent-index order take as many buffered rows as
-fit, skipping parents without ready rows. With 750 ready for each of two
-parents, one bucket takes 750 and 250. The next can start with the second
+Gra*fast* executes list items breadth-first across parents. Execute all items
+due in the initial payload together. For a subsequent streamed item bucket,
+target 1,000 ready items in total. In parent-index order take as many buffered
+items as fit, skipping parents without ready items. With 750 ready for each of
+two parents, one bucket takes 750 and 250. The next can start with the second
 parent's remaining 500. A ready slice can run while a later source page is
 pending. Compatible aliases share these item positions.
 
@@ -409,7 +411,7 @@ Run each output plan when all steps it reads in the relevant buckets have
 completed and written their values and flags. This includes copied inputs,
 child-bucket results and dependencies for announcing nested work. Aliases
 selecting IDs and slow comment counts can share an item bucket while publishing
-their ready results independently. Finish the current batch's row execution
+their ready results independently. Finish the current batch's item execution
 before projecting the next batch for that stream. Batch the descendant work
 across parents. Allow up to two parent batches per stream with outstanding
 descendant work, including nested defers; then wait for one to finish. Client
@@ -468,7 +470,7 @@ for.
 
 ### Failures and validation
 
-- An opening failure is terminal for the GMC's row targets. If a page read
+- An opening failure is terminal for the GMC's item targets. If a page read
   throws or rejects, every list open at the start of that read fails. Previously
   closed lists keep their results. A `flagError(error)` at a single parent index
   affects that list alone. Retain the error's position for late consumers.
@@ -477,7 +479,7 @@ for.
   A collection failure on a pending stream produces a `completed` entry with its
   ID and `errors`, and contributes no `items` for the failure. Attribute the
   error to the list's response path.
-- An error **inside** a row array occupies that item's absolute index.
+- An error **inside** a item array occupies that item's absolute index.
   Projection and scalar serialization errors also retain their field path and
   item index. A nullable item can carry an error with an items patch. A non-null
   failure that terminates a pending stream carries its errors on the completion.
@@ -548,17 +550,17 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   well as composed data and errors. Permit valid differences in batching and
   publication order.
 - Use a producer that fails on a second open. Exercise all four modes,
-  metadata-only and skipped rows, shared aliases, deferred streams starting
+  metadata-only and skipped items, shared aliases, deferred streams starting
   after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
   reads and projections to check initial latency, backpressure, early
   publication and independent full-list fetching.
 - Gate a slow field beside a deferred stream with an initial count of two. Give
   the upfront alias an initial count of zero. Check that preparation and the
   first read both request two per list and the initial payload has empty lists.
-  Include a one-row parent and a parent with a long tail. The defer must have
-  its prefix available before any tail read. Let the upfront stream finish while
-  the slow field is pending. Check that the deferred payload includes its prefix
-  and the slow field and its stream delivers each remaining row once.
+  Include a parent with one item and a parent with a long tail. The defer must
+  have its prefix available before any tail read. Let the upfront stream finish
+  while the slow field is pending. Check that the deferred payload includes its
+  prefix and the slow field and its stream delivers each remaining item once.
 - Check the mode received by `onPrepare` for lockstep aliases, an independently
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
@@ -566,19 +568,19 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
 - Start the last delayed target while a page read is pending. Verify that it
   receives the entire retained prefix once and the executor drops its replay
   reference before the target finishes projection. Complete the pending read and
-  check that each active target receives the new rows once in order.
-- Check uneven pages, prefixes larger than the item-bucket target, surplus rows,
-  null and empty lists, early closure, per-parent errors, rejected reads, and
-  the progress rule. Verify late consumers see the same sequence and terminal
-  outcome. Check urgent and deferred data reads, both field orders for an
-  upfront cursor, and zero and positive initial counts.
-- Verify that skipping a target releases its retained rows and that cancellation
-  closes and destroys resources exactly once. Include pending reads, rejected
-  promises, and a producer that yields its GMC after abort. For a trusted
-  single-stream export with deferred page info, discard patches as they arrive
-  and measure peak retained rows across increasing export sizes. With bounded
-  pages, batch sizes and parent count, retention must stay bounded independently
-  of total rows.
+  check that each active target receives the new items once in order.
+- Check uneven pages, prefixes larger than the item-bucket target, surplus
+  items, null and empty lists, early closure, per-parent errors, rejected reads,
+  and the progress rule. Verify late consumers see the same sequence and
+  terminal outcome. Check urgent and deferred data reads, both field orders for
+  an upfront cursor, and zero and positive initial counts.
+- Verify that skipping a target releases its retained items and that
+  cancellation closes and destroys resources exactly once. Include pending
+  reads, rejected promises, and a producer that yields its GMC after abort. For
+  a trusted single-stream export with deferred page info, discard patches as
+  they arrive and measure peak retained items across increasing export sizes.
+  With bounded pages, batch sizes and parent count, retention must stay bounded
+  independently of total items.
 - Exercise ordinary and incremental PostGraphile queries, including forward
   keysets with repeated leading values, null ordering, offsets and
   materialization fallback. Check SQL read counts and result equality. Pause
@@ -606,10 +608,10 @@ change set must contain no added, modified or deleted JSON5 fixtures.
 
 ## Out of scope tasks
 
-- A general memory or row budget applicable to ordinary and incremental
+- A general memory or item budget applicable to ordinary and incremental
   materialization, and telemetry-based tuning of the streamed item-bucket
   target.
-- Combining nested `each()` mappings into one item layer when their source rows
+- Combining nested `each()` mappings into one item layer when their source items
   and delivery groups are compatible.
 - A globally limited PostgreSQL tail query across parents for collections
   without per-list `first`, `last` or `offset`. Such a query needs an ordering
@@ -632,10 +634,10 @@ change set must contain no added, modified or deleted JSON5 fixtures.
   contain 1,000 posts for Alice and none for Bob even though Bob has later
   posts. A short array proves exhaustion only for a required per-list prefix. An
   advisory initial size alone could also make the executor retain many pages for
-  Alice while waiting for Bob's first row.
+  Alice while waiting for Bob's first item.
 - **One source traversal per delivery group.** Reopening for deferred nodes can
   repeat database work and observe a different sequence. A single traversal with
-  a prefix handoff for delayed targets preserves the row identity shared by
+  a prefix handoff for delayed targets preserves the identity of items shared by
   those projections.
 - **Holding a PostgreSQL cursor across payloads.** A slow client can pin a
   transaction and exhaust the pool. Separate keyset page statements release the
