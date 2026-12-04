@@ -4,11 +4,7 @@ import type { ExecutionResultValue, PromiseOrDirect } from "./interfaces.ts";
 export const $$materializableCollection = Symbol("materializableCollection");
 
 export type CollectionDataKey<TData> = keyof TData & string;
-export type CollectionDataHint =
-  | "immediate"
-  | "firstItem"
-  | "initialCount"
-  | "complete";
+export type CollectionDataHint = "immediate" | "firstItem" | "complete";
 
 export interface CollectionPreparation<TData> {
   readonly pageReaders: "none" | "one" | "many";
