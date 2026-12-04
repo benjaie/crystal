@@ -173,7 +173,7 @@ interface CollectionPreparation<TData> {
   readonly mode: CollectionMode;
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
   /** Ceiling for the first page's requiredPrefixLength. */
-  readonly expectedPrefixLength: number | null;
+  readonly maxPrefixLength: number | null;
 }
 
 interface MaterializableCollectionSpec<TItem, TData, TMeta> {
@@ -200,9 +200,9 @@ item consumers. If those consumers are skipped, the reader can remain unopened.
 `dataKeys.size === 0`, the producer can skip all keyed-data bookkeeping. Use
 `dataKeys.has(key)` to check whether to track a particular key.
 
-`onPrepare` receives `expectedPrefixLength` as a ceiling across all reachable
-streams sharing this GMC, including deferred streams. The first `getNextPage()`
-can request that prefix or a smaller one, never a larger one. For example, if a
+`onPrepare` receives `maxPrefixLength` as a ceiling across all reachable streams
+sharing this GMC, including deferred streams. The first `getNextPage()` can
+request that prefix or a smaller one, never a larger one. For example, if a
 deferred stream needs five items and an upfront stream needs two, the ceiling is
 five. If the deferred stream becomes unreachable before the first read,
 Gra*fast* can request two. A zero ceiling permits at most a presence
@@ -345,7 +345,7 @@ is independent of its items:
 }
 ```
 
-Here `onPrepare` receives `expectedPrefixLength: 2` and the first source read
+Here `onPrepare` receives `maxPrefixLength: 2` and the first source read
 requests `requiredPrefixLength: 2`. A parent with one edge yields that edge and
 is complete. A parent with more supplies at least two. For a present list the
 initial payload can still contain `edges: []`. Once the defer can run, it can
@@ -672,11 +672,11 @@ alongside their item tuples. Named collection data supplies page info:
 - `firstItem` supplies `startCursor` and has the `firstItem` hint. Track the
   first row per parent, distinguishing unknown, empty, null and failed lists.
   Either the first page request or an upfront data request can initiate the
-  prefix fetch using `expectedPrefixLength`. If the first page requests a
-  smaller prefix, the GMC can return the surplus it already fetched. Share the
-  fetch and its continuation keys irrespective of field selection order. If a
-  data read needs first rows still unknown, fetch them for the unresolved
-  parents in one bounded query.
+  prefix fetch using `maxPrefixLength`. If the first page requests a smaller
+  prefix, the GMC can return the surplus it already fetched. Share the fetch and
+  its continuation keys irrespective of field selection order. If a data read
+  needs first rows still unknown, fetch them for the unresolved parents in one
+  bounded query.
 - `lastItem` supplies `endCursor` and has the `complete` hint. Keep the most
   recent visible row per parent. It becomes authoritative when that list ends.
   An urgent data request can finish the bounded collection before the initial
