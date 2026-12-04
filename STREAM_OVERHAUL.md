@@ -133,10 +133,10 @@ synchronously. It describes what **could** be requested, including reachable
 deferred selections. `pageReaders: "none"` guarantees zero opens. `"one"`
 permits one open for all row consumers together. The GMC can omit bookkeeping
 for unrequested keys. `expectedPrefixLength` anticipates the first per-list
-fetch requirement in the producer's delivery group. Zero anticipates a presence
-read. Null means there is no specific prefix to prepare. A later defer's demand
-does not enlarge the upfront prefix. The first actual `getNextPage` call
-supplies the authoritative requirement.
+fetch requirement across all reachable streams sharing this GMC, including
+streams inside a defer. Zero anticipates a presence read. Null means there is no
+specific prefix to prepare. The first actual `getNextPage` call supplies the
+authoritative requirement.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
@@ -239,14 +239,47 @@ to the same parent. Different parents can contribute different numbers of items.
 - Null allows any distribution of rows across the batch. This is valid for the
   first read and required for all subsequent reads.
 
-For shared streams in the same delivery group, take the largest applicable
-GraphQL `initialCount`. The fetch minimum is
-`Math.max(initialCount, needsFirstItem ? 1 : 0)`. For an upfront `startCursor`
-with `initialCount: 0`, Gra*fast* can fetch one row per parent and still deliver
-zero items initially. Surplus rows stay available for later delivery. A stream
-in a later group can have a larger initial count. Supply it from the cache and
-advance the same reader until each relevant parent has enough rows or is closed.
-With skewed pages that can take until source exhaustion.
+For **delivery**, compatible streams in the same delivery group use the largest
+applicable GraphQL `initialCount` in that group. For the **first source read**,
+take the maximum of those counts across all reachable streams on the same GMC,
+including streams in later delivery groups. Use the directive values for this
+request. Raise that maximum to one if an upfront selection needs the first item.
+A deferred whole-list selection still drains in its own phase. A stream on a
+different GMC contributes to that GMC's own first read.
+
+This gives the producer one opportunity to fetch a prefix per parent before
+switching to tail pages of any distribution. Otherwise, even a deferred prefix
+of two could require reading the entire tail to discover that one parent has
+only one row. The cost of hoisting is that the first payload can wait for a
+larger source read. Each group still projects only the rows due in that group.
+
+For example, suppose both aliases below select the same GMC and `someSlowField`
+is independent of its rows:
+
+```graphql
+{
+  edges @stream {
+    cursor
+  }
+  ... @defer {
+    foo: edges @stream(initialCount: 2) {
+      cursor
+    }
+    someSlowField
+  }
+}
+```
+
+Here `onPrepare` receives `expectedPrefixLength: 2` and the first source read
+requests `requiredPrefixLength: 2`. A parent with one edge yields that row and
+is complete. A parent with more supplies at least two. For a present list the
+initial payload can still contain `edges: []`. Once the defer can run, it can
+project the `foo` prefix from those rows and start `someSlowField`
+independently. The deferred fragment publishes the prefix with `someSlowField`.
+While that field is pending, `edges` can continue delivering under client
+demand. Keep any rows beyond the prefix that `foo` will need for its tail. Once
+its list is published, `foo` can deliver from index two, even if `edges` has
+already finished. This is `streamWithReplay`.
 
 `targetItemCount` is a **preference across the batch**. Null, the usual stream
 request, leaves page sizing to the producer. A finite value suggests an
@@ -507,6 +540,13 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
   reads and projections to check initial latency, backpressure, early
   publication and independent full-list fetching.
+- Gate a slow field beside a deferred stream with an initial count of two. Give
+  the upfront alias an initial count of zero. Check that preparation and the
+  first read both request two per list and the initial payload has empty lists.
+  Include a one-row parent and a parent with a long tail. The defer must have
+  its prefix available before any tail read. Let the upfront stream finish while
+  the slow field is pending. Check that the deferred payload includes its prefix
+  and the slow field and its stream delivers each remaining row once.
 - Check the mode received by `onPrepare` for lockstep aliases, an independently
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
