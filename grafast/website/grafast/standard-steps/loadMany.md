@@ -469,11 +469,11 @@ interface LoadManyInfo {
 }
 ```
 
-Whether passed directly or specified in a loader object, the `load` callback
-will be passed two arguments: `lookups` and `info`, and it must return
-one result collection per lookup value. Each
-collection may be an array or an async iterable; items may be `null`:
-`PromiseOrDirect<ReadonlyArray<Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>>>>`.
+The `load` callback receives `lookups` and `info` and returns one array per
+lookup, in lookup order. Both the array and its items can be `null`. The batch
+and individual lookup results can each be returned directly or via a promise.
+Returning an async iterable for a lookup is deprecated. Gra*fast* warns once
+per step and will report an execution error in the next release.
 
 The `lookups` argument is a readonly array of the lookup values yielded by the
 `$lookup` step/multistep.
