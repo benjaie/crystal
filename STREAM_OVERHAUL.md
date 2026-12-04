@@ -17,10 +17,10 @@ their GraphQL paths.
 
 **Gra*fast* calls `pages()` at most once per GMC.** Only the executor opens the
 source reader and calls its `getNextPage()` method. A single read serves the
-whole execution batch. The executor serializes reads, shares an in-flight read
-across consumers, and preserves item order within each parent. Metadata-only and
-skipped selections can complete with zero opens. The producer controls how it
-fetches pages. It does not need to know GraphQL paths or bucket lifetimes.
+whole execution batch. The executor serializes reads and pushes each batch to
+all ready row targets, preserving item order within each parent. Metadata-only
+and skipped selections can complete with zero opens. The producer controls how
+it fetches pages. It does not need to know GraphQL paths or bucket lifetimes.
 
 ## Collection consumption modes
 
@@ -33,18 +33,20 @@ row consumer and the mode is `null`.
   the source as part of completing collection execution for that phase. Each
   ordinary dependent receives the complete array for its parent, or its null or
   error. Only then can dependent steps and list-item layers run.
-- **`streamOnly`** applies when all row consumers stream and advance together.
-  Fetch the initial prefix, then advance under client backpressure. Once a batch
-  finishes, its rows can be released. Several output plans can share this mode
-  when they consume the same item batches. With a bounded initial prefix, source
-  pages and in-flight work, retained rows stay bounded as the export grows.
-- **`streamWithReplay`** applies when all row consumers stream and one can lag
-  arbitrarily far behind another. A later consumer can start at row zero.
-  Gra*fast* supplies its retained prefix, then both consumers draw from the same
-  traversal. Client demand drives the single reader throughout. Retain rows from
-  the earliest position a reachable consumer still needs. If the consumers keep
-  pace, this can be a single batch. If one starts after its sibling finishes, it
-  can be the entire result.
+- **`streamOnly`** applies when all row consumers stream and can receive rows
+  together from the start. Fetch the initial prefix, then advance under client
+  backpressure. Once a batch finishes, its rows can be released. Several output
+  plans can share this mode when they consume the same item batches. With a
+  bounded initial prefix, source pages and in-flight work, retained rows stay
+  bounded as the export grows.
+- **`streamWithReplay`** applies when all row consumers stream and a target can
+  start later than its siblings. When a delayed target becomes ready, Gra*fast*
+  pushes the entire retained prefix to it once. Every subsequent batch goes to
+  all active targets together. Once the last reachable target has received the
+  prefix or been skipped, Gra*fast* releases the replay cache and distributes
+  further batches as in `streamOnly`. Client demand drives the single reader
+  throughout. If a target starts after source exhaustion, peak retention can
+  equal `streamAndMaterialize`.
 - **`streamAndMaterialize`** applies when rows stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
   completes, eagerly drain the same reader independently of client pulls.
@@ -277,9 +279,11 @@ initial payload can still contain `edges: []`. Once the defer can run, it can
 project the `foo` prefix from those rows and start `someSlowField`
 independently. The deferred fragment publishes the prefix with `someSlowField`.
 While that field is pending, `edges` can continue delivering under client
-demand. Keep any rows beyond the prefix that `foo` will need for its tail. Once
-its list is published, `foo` can deliver from index two, even if `edges` has
-already finished. This is `streamWithReplay`.
+demand. As soon as the `foo` target can receive rows, the executor gives it
+everything fetched so far, including any rows beyond its two-item delivery
+prefix. New batches go to both active targets together. Once its list is
+published, `foo` can deliver from index two, even if `edges` has already
+finished. This is `streamWithReplay`.
 
 `targetItemCount` is a **preference across the batch**. Null, the usual stream
 request, leaves page sizing to the producer. A finite value suggests an
@@ -320,25 +324,31 @@ The third list stays null.
 
 The producer's bucket owns the batch-wide GMC. The operation plan identifies
 every position that can use it, including buckets that do not exist yet. The
-executor tracks each reachable consumer's delivery position per original parent.
-Multiple targets can refer to one copy of the raw rows.
+executor tracks which targets for each original parent are waiting to start,
+which can receive rows, and which have finished or been skipped. Multiple
+targets can refer to one copy of the raw rows.
 
-- In `streamWithReplay`, a late stream starts at row zero. Keep the prefix while
-  any reachable target can still need it, including a repeated execution of a
-  layer plan in a later bucket. A fast stream can progress independently of a
-  slow sibling. A stream that catches up to the cache can join an in-flight
-  read.
+- In `streamWithReplay`, keep each parent's prefix while a reachable target
+  still awaits its handoff, including a future bucket for the same layer plan.
+  If 100 rows have arrived when the last target starts with `initialCount: 2`,
+  push all 100 to it and drop the executor's replay reference immediately. The
+  target can use two for its initial output and project the other 98 in batches.
+  This work can still hold references to the rows. Row 101 goes to every active
+  target once, including if its page was in flight at handoff.
 - When execution establishes that a target has finished or is unreachable for a
   parent, release that claim immediately. Drop rows retained solely for it and
   exclude it from future distribution. If a whole-list target becomes redundant,
   remaining streams need only their still-reachable rows. Other parents and uses
   of the same layer plan keep their claims.
-- A trusted export with one streamed list and deferred boundary data has no
-  second row consumer. With bounded source pages and bounded projection work,
-  the executor can release consumed rows throughout a multi-gigabyte export. Two
-  streams separated by the entire export can require that much replay storage.
-  Normal operations remain subject to application pagination limits. Adding
-  `@stream` introduces no special row limit.
+- Only a GMC prepared as `streamOnly` is eligible for an unbounded export.
+  Eligibility is decided before fetching. A delayed target in `streamWithReplay`
+  can require the full result to be retained before handoff. A trusted export
+  with one streamed list and deferred boundary data has no second row consumer.
+  With bounded source pages and bounded projection work, the executor can
+  release consumed rows throughout a multi-gigabyte export. Two streams
+  separated by the entire export can require that much replay storage. Normal
+  operations remain subject to application pagination limits. Adding `@stream`
+  introduces no special row limit.
 - Call the optional reader `close()` once on exhaustion, abandonment by all
   possible row targets or request termination. Metadata and keyed-data
   selections can outlive the reader. Destroy the GMC exactly once when its
@@ -551,6 +561,10 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
   materialization before fetching and is destroyed once.
+- Start the last delayed target while a page read is pending. Verify that it
+  receives the entire retained prefix once and the executor drops its replay
+  reference before the target finishes projection. Complete the pending read and
+  check that each active target receives the new rows once in order.
 - Check uneven pages, prefixes larger than the item-bucket target, surplus rows,
   null and empty lists, early closure, per-parent errors, rejected reads, and
   the progress rule. Verify late consumers see the same sequence and terminal
@@ -619,8 +633,8 @@ change set must contain no added, modified or deleted JSON5 fixtures.
   Alice while waiting for Bob's first row.
 - **One source traversal per delivery group.** Reopening for deferred nodes can
   repeat database work and observe a different sequence. A single traversal with
-  independently tracked delivery positions supports replay and preserves the row
-  identity shared by those projections.
+  a prefix handoff for delayed targets preserves the row identity shared by
+  those projections.
 - **Holding a PostgreSQL cursor across payloads.** A slow client can pin a
   transaction and exhaust the pool. Separate keyset page statements release the
   client between reads. Increasing the SQL offset for every page would
