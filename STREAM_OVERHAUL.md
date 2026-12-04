@@ -24,19 +24,26 @@ fetches pages. It does not need to know GraphQL paths or bucket lifetimes.
 
 ## Collection consumption modes
 
-Gra*fast* chooses one of three internal modes according to the reachable **row
-consumers** of the GMC and when they need their rows. All three use the same
-producer API. Keyed data such as `endCursor` has its own scheduling rules and
-does not create a row consumer.
+Gra*fast* chooses the mode from the reachable **row consumers** of the GMC and
+reports it to the producer in `onPrepare`. Keyed data such as `endCursor` has
+its own scheduling rules. If only metadata or keyed data is needed, there is no
+row consumer and the mode is `null`.
 
 - **`materializeOnly`** applies when the active phase needs a whole list. Drain
   the source as part of completing collection execution for that phase. Each
   ordinary dependent receives the complete array for its parent, or its null or
   error. Only then can dependent steps and list-item layers run.
-- **`streamOnly`** applies when every row consumer streams. Fetch the initial
-  prefix for the active delivery group. Client demand drives subsequent reads.
-  Feed streamed list-item buckets in batches and release rows once the last
-  reachable target passes them.
+- **`streamOnly`** applies when all row consumers stream and advance together.
+  Fetch the initial prefix, then advance under client backpressure. Once a batch
+  finishes, its rows can be released. Several output plans can share this mode
+  when they consume the same item batches. With a bounded initial prefix, source
+  pages and in-flight work, retained rows stay bounded as the export grows.
+- **`streamWithReplay`** applies when all row consumers stream and one can lag
+  arbitrarily far behind another. Client demand still drives the single reader.
+  Keep raw rows from the earliest position a reachable consumer can still need.
+  A stream starting at row zero after its sibling finishes can require the
+  entire result to be retained. Release that history as consumers advance or are
+  skipped.
 - **`streamAndMaterialize`** applies when rows stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
   completes, eagerly drain the same reader independently of client pulls.
@@ -55,11 +62,11 @@ For fields selecting rows from the **same producer invocation**:
   phase completes, Gra*fast* can fetch and project all the nodes while the
   client is paused. Edge projection continues in bounded batches from the same
   rows. The deferred rows value can live in its own bucket.
-- If those deferred `nodes` **also stream**, the mode is `streamOnly`. They can
-  start at row zero even after the edges have reached the end. The entire
-  fetched prefix is available immediately when that target starts. Its output
-  plan applies its own prefix and projects the rest in batches.
-- `nodes @stream { id } ... @defer { pageInfo { endCursor } }` also uses
+- If those deferred `nodes` **also stream**, the mode is `streamWithReplay`.
+  They can start at row zero even after the edges have reached the end. The
+  entire fetched prefix is available immediately when that target starts. Its
+  output plan applies its own prefix and projects the rest in batches.
+- `nodes @stream { id } ... @defer { pageInfo { endCursor } }` uses
   `streamOnly`. Only the nodes consume rows. Deferred page info can use the
   boundary data obtained as the traversal finishes.
 
@@ -95,7 +102,14 @@ asynchronous result, is:
 ```ts
 type CollectionDataKey<TData> = keyof TData & string;
 
+type CollectionMode =
+  | "materializeOnly"
+  | "streamOnly"
+  | "streamWithReplay"
+  | "streamAndMaterialize";
+
 interface CollectionPreparation<TData> {
+  readonly mode: CollectionMode | null;
   readonly pageReaders: "none" | "one";
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
   readonly expectedPrefixLength: number | null;
@@ -122,6 +136,27 @@ fetch requirement in the producer's delivery group. Zero anticipates a presence
 read. Null means there is no specific prefix to prepare. A later defer's demand
 does not enlarge the upfront prefix. The first actual `getNextPage` call
 supplies the authoritative requirement.
+
+The mode covers the whole invocation, including possible later buckets.
+Gra*fast* reports `streamOnly` only if it can establish that no reachable target
+needs unbounded row replay. This decision is made before the first read and
+holds for the GMC's lifetime. Skipping a target can reduce actual retention.
+`mode: null` corresponds to `pageReaders: "none"`; each of the four row modes
+corresponds to `"one"`.
+
+A producer serving a large export can reject a mode synchronously:
+
+```ts
+function onPrepare({ mode }: CollectionPreparation<ExportData>): void {
+  if (mode !== "streamOnly") {
+    throw new Error("This export requires streamOnly delivery.");
+  }
+}
+```
+
+A preparation failure fails the GMC before any page or keyed-data read and still
+triggers destruction exactly once. The mode describes row retention by
+Gra*fast*. The producer controls buffering inside its own page and data reads.
 
 ### What a step receives
 
@@ -254,10 +289,11 @@ every position that can use it, including buckets that do not exist yet. The
 executor tracks each reachable consumer's delivery position per original parent.
 Multiple targets can refer to one copy of the raw rows.
 
-- A late stream starts at row zero. Lag is unbounded. Keep the prefix while any
-  reachable target can still need it, including a repeated execution of a layer
-  plan in a later bucket. A fast stream can progress independently of a slow
-  sibling. A stream that catches up to the cache can join an in-flight read.
+- In `streamWithReplay`, a late stream starts at row zero. Keep the prefix while
+  any reachable target can still need it, including a repeated execution of a
+  layer plan in a later bucket. A fast stream can progress independently of a
+  slow sibling. A stream that catches up to the cache can join an in-flight
+  read.
 - When execution establishes that a target has finished or is unreachable for a
   parent, release that claim immediately. Drop rows retained solely for it and
   exclude it from future distribution. If a whole-list target becomes redundant,
@@ -465,11 +501,15 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
-- Use a producer that fails on a second open. Exercise all three modes,
+- Use a producer that fails on a second open. Exercise all four modes,
   metadata-only and skipped rows, shared aliases, deferred streams starting
   after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
   reads and projections to check initial latency, backpressure, early
   publication and independent full-list fetching.
+- Check the mode received by `onPrepare` for lockstep aliases, an independently
+  deferred stream, a deferred whole list and a data-only selection. Have a
+  large-export producer accept only `streamOnly`. Verify it rejects replay or
+  materialization before fetching and is destroyed once.
 - Check uneven pages, prefixes larger than the item-bucket target, surplus rows,
   null and empty lists, early closure, per-parent errors, rejected reads, and
   the progress rule. Verify late consumers see the same sequence and terminal
