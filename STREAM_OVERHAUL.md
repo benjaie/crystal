@@ -304,6 +304,12 @@ on the surviving producer, their `__MetaStep`s must deduplicate too. Their
 `__DataStep`s deduplicate when their keys match. Subsequent accessor calls on
 the surviving producer reuse the surviving selections.
 
+When `optimize()` replaces a `MaterializableCollectionStep`, its replacement
+must also be a `MaterializableCollectionStep`. Check this before rewiring
+dependents. The replacement must supply the items, keyed data and metadata
+selected from the original producer. Finalize it against the rewired dependents
+so the executor knows which buckets and positions to populate.
+
 At execution time, the executor shares each key's in-flight result, completed
 values and failures per GMC. Output plans attach any error to their own response
 paths.
@@ -780,6 +786,16 @@ page with `next: false`. Gra*fast* can still distribute that page in bounded
 item batches. Mutations execute once. Inlined and mutation rows can supply their
 materialized values to every target.
 
+When a child select is inlined as a join or subquery, the parent statement
+fetches the child rows. `PgInlineCollectionStep` extends
+`MaterializableCollectionStep` and wraps those already-fetched values. Its spec
+exposes the child's cursor and group metadata, derives keyed data such as page
+flags from each parent's child result, and returns the child lists in one
+terminal page aligned to the child execution batch. Inlining therefore saves the
+child SQL statement while preserving the dependencies of its existing selection
+steps. Use this strategy only where materializing the child in the parent query
+is acceptable.
+
 The connection can depend on synchronous meta so pagination errors reach the
 connection field. Edge projections can use the cursor descriptor in that meta
 alongside their item tuples. Named collection data supplies page info:
@@ -916,6 +932,12 @@ manages the rows it retains; the producer owns its internal buffers.
   and measure peak retained items across increasing export sizes. With bounded
   pages, batch sizes and parent count, retention must stay bounded independently
   of total items.
+- Compare join and subquery inlining with inlining disabled on the same
+  operations. Use multiple parents with different child results, including an
+  empty child list. Exercise list items, cursor metadata and keyed page data.
+  Verify that the plans actually inline, no separate child SQL statement runs,
+  and each selection receives its expected value, null or error at the same
+  path.
 - Exercise a materialized union with multiple parents, including an empty list.
   Check ordinary and streamed items, concrete types, cursors and page flags.
   Reading page info and projecting streamed items must reuse the same union
@@ -965,6 +987,9 @@ assumptions that require an ordinary step result. Add plan-time assertions for
 incompatible producer definitions, with an error naming the step and the
 offending member. Cover these cases with focused tests:
 
+- Reject an `optimize()` replacement of a `MaterializableCollectionStep` by an
+  ordinary step, even when the original has no remaining selection steps.
+  Include the original and replacement step in the planning error.
 - Reject a `MaterializableCollectionStep` that defines or inherits
   `unbatchedExecute()`. Its `execute(details)` yields one spec for the whole
   batch, including when the batch has only one input.
