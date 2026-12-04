@@ -23,6 +23,7 @@ import {
   isPromiseLike,
   maybeArraysMatch,
   terminateIterable,
+  warnAsyncIterableList,
 } from "../utils.ts";
 import { __FlagStep } from "./__flag.ts";
 import { access } from "./access.ts";
@@ -276,7 +277,7 @@ export interface ConnectionHandlingResult<
 > /* extends ConnectionResult */ {
   hasNextPage: PromiseOrDirect<boolean>;
   hasPreviousPage: PromiseOrDirect<boolean>;
-  items: ReadonlyArray<TItem> | AsyncIterable<TItem>;
+  items: ReadonlyArray<TItem>;
 }
 
 export interface ConnectionHandlingStep<
@@ -401,7 +402,7 @@ export class ConnectionStep<
   TCursorValue = string,
   TCollectionStep extends
     | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
-    | Step<AsyncIterable<TItem> | Iterable<TItem>> = StepRepresentingList<
+    | Step<Iterable<TItem>> = StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
@@ -947,6 +948,9 @@ export class ConnectionStep<
         if (result == null) {
           return null;
         }
+        if (!Array.isArray(result.items) && isAsyncIterable(result.items)) {
+          warnAsyncIterableList(this.dependencies[this.collectionDepId]);
+        }
         const awaitFlags =
           (isPromiseLike(result.hasNextPage) &&
             (this.upfrontNextPage || !this.canStreamItems())) ||
@@ -1021,6 +1025,9 @@ export class ConnectionStep<
         return null;
       }
 
+      if (mode === MODE_ASYNC_ITERABLE) {
+        warnAsyncIterableList(this.dependencies[this.collectionDepId]);
+      }
       const result = makeProcessedCollection(
         mode,
         collection,
@@ -1329,7 +1336,7 @@ export function connection<
   TCursorValue = any,
   TCollectionStep extends
     | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
-    | Step<AsyncIterable<TItem> | Iterable<TItem>> = StepRepresentingList<
+    | Step<Iterable<TItem>> = StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
@@ -1385,9 +1392,7 @@ export type ItemsStep<TStep extends StepRepresentingList<any>> =
   TStep extends StepWithItems ? ReturnType<TStep["items"]> : TStep;
 
 export function itemsOrStep<
-  T extends
-    | Step<Maybe<readonly any[] | Iterable<any> | AsyncIterable<any>>>
-    | StepWithItems,
+  T extends Step<Maybe<readonly any[] | Iterable<any>>> | StepWithItems,
 >($step: T): Step<Maybe<readonly any[]>> {
   return "items" in $step && typeof $step.items === "function"
     ? $step.items()

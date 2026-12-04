@@ -2,7 +2,7 @@
 
 Yields the last entry in the array yielded by the given step.
 
-Pass `false` as the second parameter to handle iterables/async iterables in
+Pass `false` as the second parameter to handle synchronous iterables in
 addition to simple arrays (has greater overhead).
 
 Usage:

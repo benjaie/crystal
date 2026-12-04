@@ -100,7 +100,7 @@ other features is indicated via the flags:
 
   ```ts
   {
-    items: ReadonlyArray<TItem> | AsyncIterable<TItem>,
+    items: ReadonlyArray<TItem>,
     hasNextPage: boolean,
     hasPreviousPage: boolean
   }

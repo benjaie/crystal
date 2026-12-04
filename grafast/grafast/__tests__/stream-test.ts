@@ -44,6 +44,7 @@ class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
     stream,
   }: ExecutionDetails<[TIn]>): ExecutionResults<TOut> {
     const { callback } = this;
+    // @ts-expect-error Exercise legacy async iterable list support.
     return indexMap((i) => {
       const entry = values0.at(i);
       if (!stream) {
@@ -155,6 +156,62 @@ for (const useAsyncIterable of [false, true]) {
   });
 }
 
+it("warns once per planned list step across parents and requests", async () => {
+  async function* numbers(value: number) {
+    yield value;
+  }
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { parents: [Parent!]!, resolved: [Int!]! } type Parent { a: [Int!]!, b: [Int!]! }",
+    objects: {
+      Query: {
+        plans: {
+          parents: () => constant([1, 2]),
+          resolved: { resolve: () => numbers(3) },
+        },
+      },
+      Parent: {
+        plans: {
+          a: ($n: Step<number>) => lambda($n, numbers),
+          b: ($n: Step<number>) => lambda($n, (n) => numbers(-n)),
+        },
+      },
+    },
+  });
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (message, ...args) => {
+    if (typeof message === "string" && message.includes("async iterable")) {
+      warnings.push(message);
+    } else {
+      originalWarn(message, ...args);
+    }
+  };
+  try {
+    for (let i = 0; i < 2; i++) {
+      const result = await grafast({
+        schema,
+        source: "{ parents { a b } resolved }",
+        resolvedPreset,
+        requestContext,
+      });
+      expect(result).to.deep.equal({
+        data: {
+          parents: [
+            { a: [1], b: [-1] },
+            { a: [2], b: [-2] },
+          ],
+          resolved: [3],
+        },
+      });
+      expect(warnings).to.have.length(2);
+      expect(new Set(warnings).size).to.equal(2);
+    }
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
 it("materializes a legacy async iterable before delivering its empty prefix", async () => {
   let pulls = 0;
   const closed = Promise.withResolvers<void>();
@@ -210,6 +267,7 @@ it("replays an async loadMany result for repeated parent keys", async () => {
     enableDeferStream: true,
     objects: {
       Query: { plans: { parents: () => constant([1, 1, 2]) } },
+      // @ts-expect-error Exercise legacy async iterable list support.
       Parent: { plans: { rows: ($key: Step<number>) => loadMany($key, load) } },
     },
   });
@@ -397,6 +455,7 @@ it("replays shared loader lists with streaming enabled or disabled", async () =>
       Parent: {
         plans: {
           rows: ($key: Step<number>) =>
+            // @ts-expect-error Exercise legacy async iterable list support.
             loadMany($key, (keys) => keys.map(rows)),
         },
       },
