@@ -16,15 +16,36 @@ target with the value that target expects. Output plans project those values at
 their GraphQL paths.
 
 **Gra*fast* calls `pages()` at most once per GMC.** Only the executor opens the
-source reader and calls its `getNextPage()` method. If the step ran for twelve
-authors, each call returns one page with twelve entries, one per author in the
-original input order. A page **entry** is the result for one input list. An
-**item** is a value in that list. An entry can contribute zero or more items on
-that call, for example two posts for the first author. The executor serializes
+source reader and calls its `getNextPage()` method. The executor serializes
 reads and pushes each batch to all ready item targets, preserving item order
 within each parent. Metadata-only and skipped selections can complete with zero
 opens. The producer controls how it fetches pages. It does not need to know
 GraphQL paths or bucket lifetimes.
+
+## Glossary
+
+- **Execution batch** — the inputs to one invocation of a step's `execute()`.
+  For a GMC producer, each input position identifies a **parent** with its own
+  logical list. `details.count` counts those positions.
+- **Page** — the result of one `getNextPage()` call on the GMC's reader. Its
+  `results` array has one entry per parent, in the original input order.
+- **Entry** — one parent's contribution to one page, `page.results[i]`. An entry
+  can be an array of items, `null`, or a flagged error.
+- **Item** — one element of a parent's list. In an array-valued entry,
+  `page.results[i][j]` is the item at offset `j` within that page's
+  contribution. Items can be scalars, objects or other values. Use **row** when
+  specifically referring to a database row.
+- **Prefix** — the initial sequence of items from one parent's list. The
+  required fetch prefix is per list. The items published for a selection depend
+  on its delivery group's `initialCount`.
+- **Item bucket** — the runtime bucket in which Gra*fast* executes a batch of
+  list items. It can contain items from several parents. A single source page
+  can supply several item buckets.
+
+For example, suppose a step fetches pet names for Alice and Bob. A page with
+`results: [["Milo", "Otis"], []]` has **two entries** because the step ran for
+two parents. Alice's entry contributes **two items**. Bob's entry contributes
+**zero items** on this page.
 
 ## Collection consumption modes
 
