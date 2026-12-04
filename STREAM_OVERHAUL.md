@@ -219,7 +219,11 @@ read, if made, requests list presence with no minimum number of items. In
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
 needs unbounded item replay. This decision is made before the first read and
-holds for the GMC's lifetime. Skipping a target can reduce actual retention.
+holds for the GMC's lifetime. For example, in `streamWithReplay`, Gra*fast*
+keeps a prefix for a deferred stream that could still start. If its parent
+resolves to null, that stream will never start. Gra*fast* can release any items
+held solely for it and stop saving new items for it. The mode reported to the
+producer remains `streamWithReplay`.
 
 A producer serving a large export can reject a mode synchronously:
 
