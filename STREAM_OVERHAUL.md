@@ -1,6 +1,6 @@
 # Incremental execution in Gra*fast*
 
-A **Gra*fast* materializable collection (GMC)** is a `MaterializableCollection`
+A **Gra*fast* materializable collection (GMC)** is described by the spec
 returned by a collection-producing step. One invocation of `execute(details)`
 yields one GMC, synchronously or through a promise. It represents one logical
 list per execution input. A posts step running for twelve authors yields one GMC
@@ -126,23 +126,33 @@ records which selections and layer plans can consume that producer. At execution
 time the executor uses that information and the request's directive values to
 prepare the GMC.
 
-Each successful invocation of the producer's `execute()` yields a fresh GMC in
-ordinary and incremental execution alike. The `MaterializableCollection`
-constructor brands the value with `$$materializableCollection`. The producer
-captures its execution inputs and `details.abortSignal` for use across reads.
-For example, inside a posts step:
+The producer implements `execute(details)` with return type
+`PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>`. Every
+successful call yields one spec for the whole execution batch. The executor
+knows the producer's step type, so it passes the returned or fulfilled spec
+directly to its internal `new MaterializableCollection(spec)` constructor. This
+handoff requires no brand or preliminary shape check on the spec.
+
+If the producer cannot create a collection, `execute()` throws or its promise
+rejects. A top-level `flagError(error)` is outside its return contract. For a
+failure specific to one parent, return a spec whose page or keyed-data result
+contains `flagError(error)` at that parent's index.
+
+The step belongs to the reusable operation plan. The spec's methods close over
+this invocation's inputs, pagination state and `details.abortSignal`. For
+example, inside a posts step:
 
 ```ts
 const authorIds = details.indexMap((i) => details.values[0].at(i));
 const posts = new PostPages(authorIds, details.abortSignal);
 
-return new MaterializableCollection({
+return {
   meta: posts.cursorDetails,
   onPrepare: (options) => posts.configure(options),
   pages: () => posts.createReader(),
   getData: (key) => posts.readData(key),
   onDestroy: () => posts.cancel(),
-});
+};
 ```
 
 The runtime contract, with `PromiseOrDirect<T>` denoting a synchronous or
@@ -164,8 +174,7 @@ interface CollectionPreparation<TData> {
   readonly expectedPrefixLength: number | null;
 }
 
-interface MaterializableCollection<TItem, TData, TMeta> {
-  readonly [$$materializableCollection]: true;
+interface MaterializableCollectionSpec<TItem, TData, TMeta> {
   readonly meta: TMeta;
   onPrepare?(options: CollectionPreparation<TData>): void;
   pages(): CollectionPages<TItem>;
@@ -408,8 +417,9 @@ targets can refer to one copy of the raw items.
   producer receives the abort signal through `ExecutionDetails.abortSignal` and
   initiates cancellation in its synchronous `onDestroy` callback. Gra*fast*
   observes outstanding promises and discards late results. The producer handles
-  any asynchronous cleanup it starts. If `execute()` yields a GMC after
-  termination, destroy it without preparing or reading it.
+  any asynchronous cleanup it starts. If the promise from `execute()` yields a
+  spec after termination, call its optional `onDestroy` once and skip
+  preparation and reads.
 
 ### When to request keyed data
 
