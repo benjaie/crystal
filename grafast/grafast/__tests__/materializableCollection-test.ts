@@ -170,6 +170,137 @@ it("waits for every parent's first item before scheduling deferred collection da
   scope.finish();
 });
 
+it("finishes the sibling's lists on the same reader after stream projection stops", async () => {
+  const failure = flagError(new Error("late source failure"));
+  const pages: CollectionPage<number>[] = [
+    { done: false, results: [[1, 2], null, [3], []] },
+    { done: true, results: [[4], [999], failure, [999]] },
+  ];
+  let closed = 0;
+  const reader = new CollectionReader<number>(
+    {
+      getNextPage() {
+        return Promise.resolve(pages.shift()!);
+      },
+      close() {
+        closed++;
+      },
+    },
+    4,
+  );
+  reader.retainRows();
+  assert.deepEqual(await reader.take(1), [[1], null, [3], []]);
+  const full = reader.fullRows();
+  assert.equal(reader.fullRows(), full);
+  assert.equal(pages.length, 0);
+  reader.close();
+  assert.equal(closed, 0);
+  assert.deepEqual(await full, [[1, 2, 4], null, failure, []]);
+  assert.equal(closed, 1);
+});
+
+it("streams cached rows during a full read and joins its in-flight page when caught up", async () => {
+  const second = Promise.withResolvers<CollectionPage<number>>();
+  const third = Promise.withResolvers<CollectionPage<number>>();
+  const failure = flagError(new Error("failed after four rows"));
+  const pages = [
+    { done: false, results: [[1, 2], [10]] },
+    second.promise,
+    third.promise,
+    { done: true, results: [failure, [14]] },
+  ];
+  const targets: (number | null)[] = [];
+  const reader = new CollectionReader<number>(
+    {
+      getNextPage({ targetItemCount }) {
+        targets.push(targetItemCount);
+        return pages.shift()!;
+      },
+    },
+    2,
+  );
+  reader.retainRows();
+  assert.deepEqual(reader.take(1), [[1], [10]]);
+  const full = reader.fullRows();
+  assert.deepEqual(reader.nextBatch(), [[2], []]);
+  const caughtUp = reader.nextBatch();
+  assert.deepEqual(targets, [null, Infinity]);
+  second.resolve({ done: false, results: [[3], [11, 12]] });
+  assert.deepEqual(await caughtUp, [[3], [11, 12]]);
+  third.resolve({ done: false, results: [[4], [13]] });
+  assert.deepEqual(await full, [failure, [10, 11, 12, 13, 14]]);
+  assert.deepEqual(reader.nextBatch(), [[4], [13, 14]]);
+  assert.equal(reader.hasMore(0), true);
+  assert.equal(reader.hasMore(1), false);
+  assert.deepEqual(reader.nextBatch(), [failure, []]);
+  assert.equal(reader.hasMore(0), false);
+  assert.deepEqual(targets, [null, Infinity, Infinity, Infinity]);
+});
+
+it("shares a failure to open the stream with the deferred full list", () => {
+  let opened = 0;
+  const error = new Error("cannot open collection");
+  const scope = new CollectionScope();
+  const execution = new CollectionExecution(
+    new MaterializableCollection({
+      meta: undefined,
+      pages() {
+        opened++;
+        throw error;
+      },
+      getData: () => [],
+    }),
+    1,
+    new AbortController().signal,
+    { pageReaders: "one", dataKeys: new Set() },
+    [1, 2],
+    scope,
+  );
+  assert.deepEqual(execution.openReader(scope, true, true).take(0), [
+    flagError(error),
+  ]);
+  assert.deepEqual(execution.fullRows(scope), [flagError(error)]);
+  assert.equal(opened, 1);
+  scope.finish();
+});
+
+it("cancels a shared traversal while the deferred rows step waits", async () => {
+  const controller = new AbortController();
+  const scope = new CollectionScope();
+  const tail = Promise.withResolvers<CollectionPage<number>>();
+  const events: string[] = [];
+  const execution = new CollectionExecution(
+    new MaterializableCollection({
+      meta: undefined,
+      pages: () => ({
+        getNextPage() {
+          events.push("page");
+          return events.length === 1
+            ? { done: false, results: [[1]] }
+            : tail.promise;
+        },
+        close: () => events.push("close"),
+      }),
+      getData: () => [],
+      onDestroy: () => events.push("destroy"),
+    }),
+    1,
+    controller.signal,
+    { pageReaders: "one", dataKeys: new Set() },
+    [1, 2],
+    scope,
+  );
+  const reader = execution.openReader(scope, true, true);
+  reader.take(1);
+  reader.claim!();
+  const full = execution.fullRows(scope);
+  controller.abort();
+  await assert.rejects(Promise.resolve(full), /released/);
+  tail.reject(new Error("cancelled"));
+  scope.finish();
+  assert.deepEqual(events, ["page", "page", "close", "destroy"]);
+});
+
 it("checks active directive argument types when document validation is skipped", async () => {
   const schema = makeGrafastSchema({
     enableDeferStream: true,
@@ -514,7 +645,9 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
   assert.deepEqual(events, ["prepare", "total", "close", "destroy", "destroy"]);
 });
 
-it("shares one traversal for labelled aliases and opens another for a deferred list", async () => {
+it("projects a deferred full list while its streamed aliases are paused on the initial payload", async () => {
+  const tail = Promise.withResolvers<void>();
+  const projected = Promise.withResolvers<void>();
   const opened: (number | null)[][] = [];
   let readers: string | undefined;
   let destroyed = 0;
@@ -535,7 +668,10 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
               const size = requiredPrefixLength ?? 4;
               const page = [10, 20, 30, 40].slice(offset, offset + size);
               offset += page.length;
-              return { done: offset === 4, results: [page] };
+              const result = { done: offset === 4, results: [page] };
+              return requiredPrefixLength === null
+                ? tail.promise.then(() => result)
+                : result;
             },
           };
         },
@@ -563,10 +699,20 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
   }
   const schema = makeGrafastSchema({
     enableDeferStream: true,
-    typeDefs: "type Query { box: Box! } type Box { rows: [Int!]! }",
+    typeDefs:
+      "type Query { box: Box! } type Box { rows: [Int!]!, allRows: [Int!]! }",
     objects: {
       Query: { plans: { box: () => new Box() } },
-      Box: { plans: { rows: ($box: Box) => $box.items() } },
+      Box: {
+        plans: {
+          rows: ($box: Box) => $box.items(),
+          allRows: ($box: Box) =>
+            lambda($box.items(), (rows) => {
+              projected.resolve();
+              return rows;
+            }),
+        },
+      },
     },
   });
   const result = await grafast({
@@ -574,11 +720,13 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
     source: `{ box {
     a: rows @stream(initialCount: 1, label:"a")
     b: rows @stream(initialCount: 2, label:"b")
-    ... @defer(label:"all") { c: rows }
+    ... @defer(label:"all") { c: allRows }
   } }`,
   });
   assert.ok(Symbol.asyncIterator in result);
   const iterator = result[Symbol.asyncIterator]();
+  tail.resolve();
+  await projected.promise;
   const initial = await iterator.next();
   assert.equal(initial.done, false);
   assert.deepEqual(JSON.parse(JSON.stringify(initial.value.data)), {
@@ -600,9 +748,23 @@ it("shares one traversal for labelled aliases and opens another for a deferred l
   composed.assertComplete();
   const rows = [10, 20, 30, 40];
   assert.deepEqual(composed.data, { box: { a: rows, b: rows, c: rows } });
-  assert.equal(readers, "many");
-  assert.deepEqual(opened, [[2, null], [Infinity]]);
+  assert.equal(readers, "one");
+  assert.deepEqual(opened, [[2, Infinity]]);
   assert.equal(destroyed, 1);
+
+  opened.length = 0;
+  const ordinary = await grafast({
+    schema,
+    source: `{ box { a: rows ... @defer { c: rows } } }`,
+  });
+  assert.ok(Symbol.asyncIterator in ordinary);
+  const full = new IncrementalResult();
+  for await (const packet of ordinary) full.apply(packet);
+  full.assertComplete();
+  assert.deepEqual(full.data, { box: { a: rows, c: rows } });
+  assert.equal(readers, "one");
+  assert.deepEqual(opened, [[Infinity]]);
+  assert.equal(destroyed, 2);
 });
 
 it("delivers an overlapping response key once and preserves independent deferred work", async () => {

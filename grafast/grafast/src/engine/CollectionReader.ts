@@ -12,39 +12,38 @@ import { EMPTY_ROWS, STREAM_BATCH_TARGET } from "./ListDelivery.ts";
 const AWAITING_FIRST = 0;
 const HAS_FIRST = 1;
 const CLOSED = 2;
-type ListState = typeof AWAITING_FIRST | typeof HAS_FIRST | typeof CLOSED;
+type ListState =
+  | typeof AWAITING_FIRST
+  | typeof HAS_FIRST
+  | typeof CLOSED
+  | null
+  | FlaggedValue<Error>;
 
-/** A single traversal. Buffer a source page until every row has been handed off. */
+type Rows<T> = readonly ExecutionResultValue<T>[];
+
+/** One source traversal with a delivery offset per parent. Stream-only reads
+ * keep one page. A full-list selection retains rows across pages. */
 export class CollectionReader<TItem> {
   private source: CollectionPages<TItem> | null;
   private readonly states: ListState[];
-  private open: number;
-  private buffered: readonly CollectionPageEntry<TItem>[] | null = null;
+  private rows: Rows<TItem>[];
+  // A negative offset means the stream has consumed the terminal null or error.
   private readonly offsets: number[];
+  private open: number;
   private started = false;
+  // A stream can deliver something without waiting for the next source page.
+  private buffered = false;
+  private collecting = false;
+  private shared = false;
+  private full:
+    | PromiseOrDirect<readonly CollectionPageEntry<TItem>[]>
+    | undefined;
+  private pagePending: PromiseWithResolvers<void> | null = null;
+  private pageLimit: number | null = null;
   private missingFirst: number;
   private firstReady: PromiseWithResolvers<void> | undefined;
   private complete: PromiseWithResolvers<void> | undefined;
-
-  /** The caller has established that this sibling traversal can advance
-   * independently of the deferred data selection. */
-  whenCheap(hint: "firstItem" | "complete") {
-    if (this.source === null) return null;
-    if (hint === "firstItem") {
-      return this.missingFirst === 0
-        ? null
-        : (this.firstReady ??= Promise.withResolvers<void>()).promise;
-    }
-    return this.open === 0
-      ? null
-      : (this.complete ??= Promise.withResolvers<void>()).promise;
-  }
-
-  pending: PromiseLike<unknown> | null = null;
-  pendingLimit: number | null = 0;
-
   private onClose: (() => void) | undefined;
-
   claim: (() => void) | undefined;
 
   constructor(
@@ -57,188 +56,281 @@ export class CollectionReader<TItem> {
     this.claim = claim;
     this.source = source;
     this.states = arrayOfLength(count, AWAITING_FIRST);
-    this.open = this.missingFirst = count;
+    this.rows = arrayOfLength(count, EMPTY_ROWS);
     this.offsets = arrayOfLength(count, 0);
+    this.open = this.missingFirst = count;
+  }
+
+  get pending() {
+    if (this.source === null) return null;
+    return isPromiseLike(this.full)
+      ? this.full
+      : (this.pagePending?.promise ?? null);
+  }
+
+  get pendingLimit() {
+    return this.full === undefined ? this.pageLimit : Infinity;
+  }
+
+  whenCheap(hint: "firstItem" | "complete") {
+    if (this.source === null) return null;
+    if (hint === "firstItem") {
+      return this.missingFirst === 0
+        ? null
+        : (this.firstReady ??= Promise.withResolvers<void>()).promise;
+    }
+    return (this.complete ??= Promise.withResolvers<void>()).promise;
   }
 
   hasMore(index: number): boolean {
-    if (this.source === null) return false;
-    const entry = this.buffered?.[index];
+    const offset = this.offsets[index];
     return (
-      this.states[index] !== CLOSED ||
-      (Array.isArray(entry) && this.offsets[index] < entry.length)
+      this.rows.length > 0 &&
+      offset >= 0 &&
+      (this.states[index] !== CLOSED || offset < this.rows[index].length)
     );
   }
 
-  close(): void {
+  private closeSource() {
     const source = this.source;
-    if (source !== null) {
-      this.source = null;
-      this.firstReady?.resolve();
-      this.complete?.resolve();
-      this.claim = undefined;
-      this.buffered = null;
-      try {
-        source.close?.();
-      } catch (error) {
-        console.error("Error closing collection reader", error);
-      } finally {
-        const onClose = this.onClose;
-        this.onClose = undefined;
-        onClose?.();
-      }
+    if (source === null) return;
+    this.source = null;
+    this.firstReady?.resolve();
+    this.complete?.resolve();
+    try {
+      source.close?.();
+    } catch (error) {
+      console.error("Error closing collection reader", error);
     }
   }
 
-  /** Deliver the buffered remainder or one source-chosen page. */
+  /** The list item layer finished consuming. A shared full read can continue. */
+  close() {
+    if (!this.shared) {
+      this.closeSource();
+      this.rows = [];
+      this.buffered = false;
+    }
+    this.firstReady?.resolve();
+    this.complete?.resolve();
+    this.claim = undefined;
+    const onClose = this.onClose;
+    this.onClose = undefined;
+    onClose?.();
+  }
+
+  retainRows() {
+    this.shared = this.collecting = true;
+  }
+
+  releaseRows() {
+    this.closeSource();
+    this.close();
+    this.rows = [];
+    this.buffered = false;
+    this.full = undefined;
+    // Wake both consumers on cancellation even if the source is still doing I/O.
+    this.pagePending?.resolve();
+  }
+
+  private accept(page: CollectionPage<TItem>, prefix: number | null) {
+    if (this.source === null) return;
+    const { done, results } = page;
+    if (
+      typeof done !== "boolean" ||
+      !Array.isArray(results) ||
+      results.length !== this.states.length
+    )
+      throw new Error("Invalid collection page or batch length");
+    let contributed = false;
+    for (let i = 0; i < results.length; i++) {
+      const state = this.states[i];
+      if (state !== AWAITING_FIRST && state !== HAS_FIRST) continue;
+      const entry = results[i];
+      if (!this.collecting) {
+        this.rows[i] = EMPTY_ROWS;
+        this.offsets[i] = 0;
+      }
+      if (Array.isArray(entry)) {
+        if (entry.length > 0) {
+          contributed = true;
+          const rows = this.rows[i];
+          if (!this.collecting || rows === EMPTY_ROWS) {
+            this.rows[i] = this.collecting && !done ? entry.slice() : entry;
+          } else {
+            const dest = rows as ExecutionResultValue<TItem>[];
+            for (const row of entry) dest.push(row);
+          }
+        }
+        if (done || (prefix !== null && entry.length < prefix)) {
+          this.states[i] = CLOSED;
+        } else if (entry.length > 0) {
+          this.states[i] = HAS_FIRST;
+        }
+      } else if (entry === null) {
+        this.states[i] = this.started ? CLOSED : null;
+      } else if (isFlaggedValue(entry as FlaggedValue)) {
+        this.states[i] = entry as FlaggedValue<Error>;
+      } else {
+        throw new Error("Invalid collection page entry");
+      }
+      const next = this.states[i];
+      if (state === AWAITING_FIRST && next !== AWAITING_FIRST) {
+        if (--this.missingFirst === 0) this.firstReady?.resolve();
+      }
+      if (next !== AWAITING_FIRST && next !== HAS_FIRST) this.open--;
+    }
+    if (!contributed && this.open > 0 && prefix !== 0)
+      throw new Error("Collection page made no progress");
+    this.buffered = this.started = true;
+    if (this.open === 0) this.closeSource();
+  }
+
+  private fail(error: Error) {
+    const failure = flagError(error);
+    for (let i = 0; i < this.states.length; i++) {
+      if (this.states[i] === AWAITING_FIRST || this.states[i] === HAS_FIRST)
+        this.states[i] = failure;
+    }
+    this.open = 0;
+    this.buffered = true;
+    this.closeSource();
+  }
+
+  private readPage(prefix: number | null, target: number | null) {
+    if (this.pagePending !== null) return this.pagePending.promise;
+    try {
+      const page = this.source!.getNextPage({
+        requiredPrefixLength: prefix,
+        targetItemCount: target,
+      });
+      if (isPromiseLike(page)) {
+        this.pageLimit = prefix ?? target;
+        const pending = (this.pagePending = Promise.withResolvers<void>());
+        void Promise.resolve(page)
+          .then((result) => this.accept(result, prefix))
+          .catch((error) => this.fail(error))
+          .then(() => {
+            this.pagePending = null;
+            pending.resolve();
+          }, pending.reject);
+        return pending.promise;
+      }
+      this.accept(page, prefix);
+    } catch (error) {
+      this.fail(error as Error);
+    }
+  }
+
+  /** Read synchronous pages inline; stop at the first outstanding I/O. */
+  private drainAvailablePages() {
+    while (this.source !== null) {
+      const pending = this.readPage(null, Infinity);
+      if (pending !== undefined) return pending;
+    }
+  }
+
+  private completedLists(): readonly CollectionPageEntry<TItem>[] {
+    if (this.open !== 0 || this.rows.length !== this.states.length)
+      throw new Error("Collection rows have been released");
+    let result: CollectionPageEntry<TItem>[] | undefined;
+    for (let i = 0; i < this.states.length; i++) {
+      const state = this.states[i];
+      if (typeof state !== "number") {
+        (result ??= this.rows.slice())[i] = state;
+      }
+    }
+    return result ?? this.rows;
+  }
+
+  private async finishDrain(firstPage: Promise<void>) {
+    let pending: Promise<void> | undefined = firstPage;
+    do {
+      await pending;
+      pending = this.drainAvailablePages();
+    } while (pending !== undefined);
+    return this.completedLists();
+  }
+
+  fullRows() {
+    if (this.full === undefined) {
+      this.collecting = true;
+      const page = this.drainAvailablePages();
+      this.full =
+        page === undefined ? this.completedLists() : this.finishDrain(page);
+    }
+    return this.full;
+  }
+
   nextBatch() {
     return this.take(null);
   }
 
-  /** Zero checks presence, a finite limit fills the prefix, and Infinity drains. */
   take(
     limit: number | null,
     needsFirstItem = false,
   ): PromiseOrDirect<readonly CollectionPageEntry<TItem>[]> {
-    const count = this.states.length;
-    const result: CollectionPageEntry<TItem>[] = arrayOfLength(
-      count,
-      EMPTY_ROWS,
-    );
-    const prefixLength =
-      limit === null || limit === Infinity
-        ? null
-        : Math.max(limit, needsFirstItem ? 1 : 0);
+    if (limit === Infinity) {
+      const rows = this.fullRows();
+      if (isPromiseLike(rows))
+        return rows.then((result) => {
+          this.close();
+          return result;
+        });
+      this.close();
+      return rows;
+    }
 
-    const failOpen = (error: Error) => {
-      const failure = flagError(error);
-      for (let i = 0; i < count; i++) {
-        if (this.states[i] !== CLOSED) {
-          result[i] = failure;
-          this.states[i] = CLOSED;
+    const deliver = () => {
+      const result: CollectionPageEntry<TItem>[] = arrayOfLength(
+        this.states.length,
+        EMPTY_ROWS,
+      );
+      this.buffered = false;
+      let capacity = limit === null ? STREAM_BATCH_TARGET : Infinity;
+      for (let i = 0; i < result.length; i++) {
+        const offset = this.offsets[i];
+        if (offset < 0) continue;
+        const rows = this.rows[i];
+        const state = this.states[i];
+        if (rows !== undefined && offset < rows.length) {
+          const end = Math.min(
+            rows.length,
+            offset + Math.min(limit ?? Infinity, capacity),
+          );
+          if (end > offset) {
+            result[i] =
+              offset === 0 &&
+              end === rows.length &&
+              (!this.collecting || this.open === 0)
+                ? rows
+                : rows.slice(offset, end);
+            capacity -= end - offset;
+            this.offsets[i] = end;
+          }
+          if (end === rows.length && !this.collecting) {
+            this.rows[i] = EMPTY_ROWS;
+            this.offsets[i] = 0;
+          }
+          if (end < rows.length || typeof state !== "number")
+            this.buffered = true;
+        } else if (typeof state !== "number") {
+          result[i] = state;
+          this.offsets[i] = -1;
         }
       }
-      this.open = 0;
-      this.close();
+      if (!this.buffered && this.open === 0) this.close();
       return result;
     };
 
-    const accept = (page: CollectionPage<TItem>) => {
-      if (this.source === null) return;
-      const { done, results } = page;
-      if (
-        typeof done !== "boolean" ||
-        !Array.isArray(results) ||
-        results.length !== count
-      )
-        throw new Error("Invalid collection page or batch length");
-      let contributed = false;
-      for (let i = 0; i < count; i++) {
-        const entry = results[i];
-        if (this.states[i] === CLOSED) {
-          this.offsets[i] = Array.isArray(entry) ? entry.length : 0;
-          continue;
-        }
-        this.offsets[i] = 0;
-        if (
-          this.states[i] === AWAITING_FIRST &&
-          (done ||
-            !Array.isArray(entry) ||
-            entry.length > 0 ||
-            (!this.started && prefixLength !== null && prefixLength > 0))
-        ) {
-          this.states[i] = HAS_FIRST;
-          if (--this.missingFirst === 0) this.firstReady?.resolve();
-        }
-        if (Array.isArray(entry)) {
-          if (entry.length > 0) contributed = true;
-          if (
-            !done &&
-            (this.started ||
-              prefixLength === null ||
-              entry.length >= prefixLength)
-          )
-            continue;
-        } else if (entry === null) {
-          if (!this.started) result[i] = null;
-        } else if (isFlaggedValue(entry as FlaggedValue)) {
-          result[i] = entry;
-        } else {
-          throw new Error("Invalid collection page entry");
-        }
-        this.states[i] = CLOSED;
-        this.open--;
-      }
-      if (!contributed && this.open > 0 && (this.started || prefixLength !== 0))
-        throw new Error("Collection page made no progress");
-      if (this.open === 0) this.complete?.resolve();
-      this.buffered = results;
-      this.started = true;
-    };
-
-    const advance = (): PromiseOrDirect<CollectionPageEntry<TItem>[]> => {
-      try {
-        while (this.source !== null) {
-          if (this.buffered !== null) {
-            let capacity = limit === null ? STREAM_BATCH_TARGET : Infinity;
-            let surplus = false;
-            for (let i = 0; i < count; i++) {
-              const entry = this.buffered[i];
-              const offset = this.offsets[i];
-              if (!Array.isArray(entry) || offset === entry.length) continue;
-              const length = Math.min(
-                entry.length - offset,
-                capacity,
-                limit ?? Infinity,
-              );
-              if (length > 0) {
-                const end = offset + length;
-                if (result[i] === EMPTY_ROWS) {
-                  result[i] =
-                    offset === 0 &&
-                    end === entry.length &&
-                    (limit !== Infinity || this.states[i] === CLOSED)
-                      ? entry
-                      : entry.slice(offset, end);
-                } else {
-                  const dest = result[i] as ExecutionResultValue<TItem>[];
-                  for (let j = offset; j < end; j++) dest.push(entry[j]);
-                }
-                this.offsets[i] = end;
-                capacity -= length;
-              }
-              if (this.offsets[i] < entry.length) surplus = true;
-            }
-            if (!surplus) {
-              this.buffered = null;
-              if (this.open === 0) this.close();
-            }
-            if (limit !== Infinity || this.source === null) break;
-          }
-          const page = this.source.getNextPage({
-            requiredPrefixLength: this.started ? null : prefixLength,
-            targetItemCount: limit === Infinity ? Infinity : null,
-          });
-          if (isPromiseLike(page)) {
-            return Promise.resolve(page)
-              .then(accept)
-              .then(advance)
-              .catch(failOpen);
-          }
-          accept(page);
-        }
-        return result;
-      } catch (error) {
-        return failOpen(error as Error);
-      }
-    };
-    const resultOrPromise = advance();
-    if (!isPromiseLike(resultOrPromise)) return resultOrPromise;
-    this.pendingLimit = prefixLength ?? limit;
-    const pending = Promise.resolve(resultOrPromise).finally(() => {
-      this.pending = null;
-    });
-    this.pending = pending;
-    return pending;
+    if (!this.buffered && this.source !== null) {
+      const prefix =
+        this.started || limit === null
+          ? null
+          : Math.max(limit, needsFirstItem ? 1 : 0);
+      const pending = this.readPage(prefix, null);
+      if (pending !== undefined) return pending.then(deliver);
+    }
+    return deliver();
   }
 }

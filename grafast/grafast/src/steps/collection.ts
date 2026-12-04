@@ -68,17 +68,33 @@ export class CollectionPlan<TItem, TData, TMeta> {
     const dataKeys = new Set<CollectionDataKey<TData>>();
     const positions = [];
     let readers = 0;
+    let initialRows: __RowsStep<unknown> | undefined;
+    const fullLists: __RowsStep<unknown>[] = [];
     for (const { step } of this.producer.dependents) {
       if (step instanceof __RowsStep) {
-        const repeats = step.layerPlan.ancestry
-          .slice(this.producer.layerPlan.depth + 1)
-          .some(
-            (layer) =>
-              layer.reason.type === "subscription" ||
-              (layer.reason.type === "listItem" &&
-                layer.reason.stream !== undefined),
-          );
+        const path = step.layerPlan.ancestry.slice(
+          this.producer.layerPlan.depth + 1,
+        );
+        const repeats = path.some(
+          (layer) =>
+            layer.reason.type === "subscription" ||
+            layer.reason.type === "combined" ||
+            (layer.reason.type === "listItem" &&
+              layer.reason.stream !== undefined),
+        );
         readers += repeats ? 2 : 1;
+        if (
+          !repeats &&
+          !path.some((layer) => layer.reason.type === "mutationField")
+        ) {
+          if (step.deliveryStep === undefined) {
+            fullLists.push(step);
+          } else if (
+            step.layerPlan.deferBoundaryDepth <= this.producer.layerPlan.depth
+          ) {
+            initialRows ??= step;
+          }
+        }
       } else if (step instanceof __DataStep) {
         const key = step.key as CollectionDataKey<TData>;
         dataKeys.add(key);
@@ -99,6 +115,20 @@ export class CollectionPlan<TItem, TData, TMeta> {
         );
       }
       positions.push(step.id);
+    }
+    // A deferred full list can drain the initial stream's reader after the
+    // prefix is delivered. Only group rows steps that execute once here.
+    if (initialRows !== undefined) {
+      for (const step of fullLists) {
+        if (step.layerPlan.deferBoundaryDepth > this.producer.layerPlan.depth) {
+          initialRows.sharedRows = "stream";
+          step.sharedRows = "full";
+          readers--;
+        }
+      }
+    } else if (fullLists.length > 1) {
+      for (const step of fullLists) step.sharedRows = "full";
+      readers -= fullLists.length - 1;
     }
     if (dataKeys.size > 0) {
       for (const { step } of this.producer.dependents) {
@@ -286,18 +316,23 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
   readonly TItem[] | null
 > {
   needsFirstItem = false;
+  sharedRows: "stream" | "full" | null = null;
+  get deliveryStep() {
+    const step = this.dependents.length === 1 && this.dependents[0].step;
+    return step instanceof __ListDeliveryStep ? step : undefined;
+  }
+
   protected select(execution: CollectionExecution, details: ExecutionDetails) {
+    const scope = details.extra._bucket.sharedState.collectionScope;
+    if (this.sharedRows === "full") return execution.fullRows(scope);
     const reader = execution.openReader(
-      details.extra._bucket.sharedState.collectionScope,
+      scope,
       this.layerPlan.deferBoundaryDepth ===
         this.getDepOptions(0).step.layerPlan.deferBoundaryDepth,
+      this.sharedRows === "stream",
     );
-    const owner =
-      this.dependents.length === 1 ? this.dependents[0].step : undefined;
     const limit =
-      owner instanceof __ListDeliveryStep
-        ? owner.initialCount(details.extra._bucket)
-        : Infinity;
+      this.deliveryStep?.initialCount(details.extra._bucket) ?? Infinity;
     const rows = reader.take(limit, this.needsFirstItem);
     if (limit === Infinity) return rows;
     const prefix = (batch: readonly CollectionPageEntry<any>[]) =>
