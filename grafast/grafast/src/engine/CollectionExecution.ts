@@ -2,6 +2,7 @@ import { flagError } from "../error.ts";
 import type { PromiseOrDirect } from "../interfaces.ts";
 import type {
   CollectionDataHint,
+  CollectionPages,
   CollectionPreparation,
   MaterializableCollection,
 } from "../materializableCollection.ts";
@@ -43,6 +44,7 @@ export class CollectionExecution {
   // Undefined until the first traversal opens, null after it closes.
   private primary: CollectionReader<any> | null | undefined;
   private primaryClaimed = false;
+  private sharedRows: CollectionReader<any> | undefined;
   private holds = 0;
   private readonly scope: CollectionScope;
   private readonly pending: Set<number>;
@@ -146,9 +148,19 @@ export class CollectionExecution {
   openReader(
     scope: CollectionScope,
     inProducerGroup = true,
+    retainRows = false,
   ): CollectionReader<any> {
+    let pages: CollectionPages<any>;
+    try {
+      pages = this.source!.pages();
+    } catch (error) {
+      if (!retainRows) throw error;
+      // Both selections must observe the same failure to open their traversal.
+      const results = arrayOfLength(this.count, flagError(error as Error));
+      pages = { getNextPage: () => ({ done: true, results }) };
+    }
     const reader = new CollectionReader(
-      this.source!.pages(),
+      pages,
       this.count,
       () => {
         scope.readers?.delete(reader);
@@ -162,10 +174,20 @@ export class CollectionExecution {
           this.primaryClaimed = true;
       },
     );
+    if (retainRows) {
+      reader.retainRows();
+      this.sharedRows = reader;
+    }
     if (this.primary === undefined) this.primary = reader;
     this.readers.add(reader);
     (scope.readers ??= new Set()).add(reader);
     return reader;
+  }
+
+  fullRows(scope: CollectionScope) {
+    // The stream can have been skipped before its rows step ran.
+    const reader = this.sharedRows ?? this.openReader(scope, false, true);
+    return reader.fullRows();
   }
 
   finish(position: number) {
@@ -200,6 +222,8 @@ export class CollectionExecution {
     this.scope.owned?.delete(this);
     this.live.delete(this);
     this.data.clear();
+    this.sharedRows?.releaseRows();
+    this.sharedRows = undefined;
     for (const reader of this.readers) reader.close();
     try {
       source.onDestroy?.();
