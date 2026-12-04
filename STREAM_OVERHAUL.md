@@ -789,6 +789,13 @@ manages the rows it retains; the producer owns its internal buffers.
 
 ## Acceptance criteria
 
+- Execute a mutation with two top-level fields. In the first field's payload,
+  stream a list and gate a nested defer on its last item. Record entry into the
+  second field's first execution step. Keep pulling results and verify that the
+  second field has not started while the defer is pending, even after the first
+  field's initial payload and final list item are available. Release the gate
+  and assert that all incremental work for the first field completes before the
+  second field starts.
 - Exercise GMC selections through at least two nested abstract types. Mix
   concrete types at both levels in the same result and give each parent
   distinguishable items and keyed data. Run the same operation with a producer
