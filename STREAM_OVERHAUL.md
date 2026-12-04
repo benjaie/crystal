@@ -191,11 +191,14 @@ synchronously. It describes what **could** be requested, including reachable
 deferred selections. With `mode: "noPages"`, Gra*fast* will never call `pages()`
 on this GMC. Each of the other modes permits at most one call, shared by all
 item consumers. If those consumers are skipped, the reader can remain unopened.
-The GMC can omit bookkeeping for unrequested keys. `expectedPrefixLength`
-anticipates the first per-list fetch requirement across all reachable streams
-sharing this GMC, including streams inside a defer. Zero anticipates a presence
-read. Null means there is no specific prefix to prepare. The first actual
-`getNextPage` call supplies the authoritative requirement.
+`dataKeys` is the read-only set of distinct keys collected during planning. With
+`dataKeys.size === 0`, the producer can skip all keyed-data bookkeeping. Use
+`dataKeys.has(key)` to check whether to track a particular key.
+
+`expectedPrefixLength` anticipates the first per-list fetch requirement across
+all reachable streams sharing this GMC, including streams inside a defer. Zero
+anticipates a presence read. Null means there is no specific prefix to prepare.
+The first actual `getNextPage` call supplies the authoritative requirement.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
