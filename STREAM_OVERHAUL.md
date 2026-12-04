@@ -278,10 +278,10 @@ steps represent the values the executor supplies:
   bucket. A bucket can contain items from many parents.
 
 The producer is opaque. An ordinary step that depends directly on it, as in
-`lambda($posts, summarizePosts)`, is a planning error. A step can hold a
-plan-time reference to the producer to select from it. For example,
-`lambda($posts.items(), summarizePosts)` depends on the list selection and
-passes the whole list for one author to the callback. Selecting only
+`lambda($posts, summarizePosts)`, is a planning error. In
+`lambda($posts.items(), summarizePosts)`, the plan resolver calls
+`$posts.items()` to obtain the list selection step. The lambda depends on that
+step, so its callback receives one author's complete list. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
 mode. Selecting a data key gives the caller an access-like step. Compatible
 selections of the same key deduplicate at plan time. Across all delivery groups
