@@ -86,9 +86,11 @@ item consumer and the mode is `null`.
 For fields selecting items from the **same producer invocation**:
 
 - `nodes { id } edges @stream { cursor }` needs the full list in the initial
-  delivery group. Compatible selections share the materialization and both
-  deliver their lists up front. A disabled `@stream(if: false)` also requests
-  the full list in its group.
+  delivery group for `nodes`, so the GMC uses `materializeOnly`. Both selections
+  share the materialized items. The initial payload includes all node IDs and,
+  with the default `initialCount: 0`, an empty `edges` list. The streamed edge
+  layer projects cursors from the array in later batches. With
+  `edges @stream(if: false)`, all edges are due in the initial payload.
 - `edges @stream(initialCount: 2) { cursor } ... @defer { nodes { id } }` uses
   `streamAndMaterialize`. The initial payload can deliver two edges. Once that
   phase completes, Gra*fast* can fetch and project all the nodes while the
@@ -227,8 +229,8 @@ Ordinary list steps can yield arrays, iterables or async iterables. Materialize
 iterables used in list positions up front. Arrays can contain promises; settle
 all their elements before step completion, even for `initialCount: 0`. Promises
 as values within other iterables are unsupported. Preserve an iterable object's
-identity in an ordinary object position. A materialized list can still use
-incremental delivery. A GMC also allows incremental fetching and execution.
+identity in an ordinary object position. A streamed list-item layer can execute
+incrementally from a materialized array. A GMC can also fetch incrementally.
 
 ## Page contract
 
@@ -271,13 +273,14 @@ to the same parent. Different parents can contribute different numbers of items.
   first read and required for all subsequent reads.
 
 For **delivery**, compatible streams in the same delivery group use the largest
-applicable GraphQL `initialCount` in that group. For the **first source read**,
-take the maximum of those counts across all reachable streams on the same GMC,
-including streams in later delivery groups. Use the directive values for this
-request. If an upfront selection needs a data key for which `dataHint(key)`
-returns `"firstItem"`, raise a zero maximum to one. A deferred whole-list
-selection still drains in its own phase. A stream on a different GMC contributes
-to that GMC's own first read.
+applicable GraphQL `initialCount` in that group. A sibling that needs the whole
+list causes materialization while each active stream keeps its delivery count.
+For the **first source read of a streamed GMC**, take the maximum of those
+counts across all reachable streams on the same GMC, including streams in later
+delivery groups. Use the directive values for this request. If an upfront
+selection needs a data key for which `dataHint(key)` returns `"firstItem"`,
+raise a zero maximum to one. A deferred whole-list selection still drains in its
+own phase. A stream on a different GMC contributes to that GMC's own first read.
 
 This gives the producer one opportunity to fetch a prefix per parent before
 switching to tail pages of any distribution. Otherwise, even a deferred prefix
@@ -472,19 +475,33 @@ The target applies to streamed tails. An ordinary nested list executes all its
 items together: 1,000 streamed posts each with 20 ordinary comments yield a
 20,000-item comments bucket. A nested streamed list gets its own tail target.
 
+The executor applies the target when it populates a streamed list-item bucket,
+including from a fully materialized array. For example, in
+`nodes { id } edges @stream { cursor node { expensiveField } }`, the nodes layer
+executes across all 10,000 items for the initial payload. With the default
+initial count, edge-only work begins with the first tail batch. Only that
+batch's items reach the cursor and `expensiveField` steps, so delivering the
+first edges can precede executing those steps for later batches.
+
+In `nodes { id } edges { ... @defer { cursor node { expensiveField } } }`, the
+edges list is unstreamed. All 10,000 edge positions belong in the initial
+payload. Their deferred fields can execute together in a child bucket across the
+ready positions, subject to the request's scheduling and backpressure.
+
 Run each output plan when all steps it reads in the relevant buckets have
 completed and written their values and flags. This includes copied inputs,
 child-bucket results and dependencies for announcing nested work. Aliases
 selecting IDs and slow comment counts can share an item bucket while publishing
 their ready results independently.
 
-For `streamOnly` and `streamWithReplay`, finish the nested execution spawned by
-the current page before calling `getNextPage()` again on that GMC. This includes
-nested streams and defers, recursively. A large page can feed several item
-buckets. Process its items in bounded batches, giving their descendants priority
-so intermediate values can be released. A ready patch can be published
-immediately. Execution is complete once the work has finished or been skipped
-and its results have been handed to the publisher.
+Finish the nested execution spawned by a streamed item batch before admitting
+the next batch for that stream. This includes nested streams and defers,
+recursively, even when the next items are already in a materialized array. For
+`streamOnly` and `streamWithReplay`, finish the work spawned by the current page
+before calling `getNextPage()` again on that GMC. A large page can feed several
+item buckets. A ready patch can be published immediately. Execution is complete
+once the work has finished or been skipped and its results have been handed to
+the publisher.
 
 The scope of this rule is the active item subtree. An unrelated stream can
 advance while an item's deferred field waits on I/O. A sibling `pageInfo`
@@ -639,6 +656,12 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   and that the parent GMC receives no further page request. Release the gate and
   check that the parent can resume under client demand. Include a source page
   large enough to feed multiple item buckets.
+- Share a fully materialized source between ordinary nodes and streamed edges.
+  With a zero initial count, check that the initial payload has every node and
+  no edges. Record which items reach an edge-only step. Verify that the first
+  edge patch can publish while a nested defer in that batch is gated, and no
+  item from the next batch reaches the step until the gate opens. Compare with
+  an unstreamed edges list whose edge fields are all deferred.
 - Schedule a sibling deferred `pageInfo` with a `complete` hint. Verify that the
   GMC continues paging, the data read begins after source completion and the
   deferred result is delivered through the same result iterator.
