@@ -354,6 +354,12 @@ an asynchronous page for the entire batch. `results.length === details.count` on
 every read. The same index always refers to the same parent. Different parents
 can contribute different numbers of items.
 
+For an `isSyncAndSafe` producer, `getFirstPage()` must return a terminal page
+synchronously (`next: false`), even for a zero-length prefix request. Each array
+in `results` is the complete list for that parent. Gra*fast* can use that array
+directly wherever it needs the whole list. Streamed projections still execute in
+bounded batches.
+
 ### Fetch demand and delivery demand
 
 `requiredPrefixLength` applies **per list**, on the **first source read only**.
@@ -791,9 +797,11 @@ fetches the child rows. `PgInlineCollectionStep` extends
 `MaterializableCollectionStep` and wraps those already-fetched values. Its spec
 exposes the child's cursor and group metadata, derives keyed data such as page
 flags from each parent's child result, and returns the child lists in one
-terminal page aligned to the child execution batch. Inlining therefore saves the
-child SQL statement while preserving the dependencies of its existing selection
-steps. Use this strategy only where materializing the child in the parent query
+terminal page aligned to the child execution batch. For example,
+`{ results: [null, [], [child]], next: false }` represents a null list, an empty
+list and a singleton list in one synchronous read. This wrapper can opt into
+`isSyncAndSafe` so its plan diagram shows that only the parent does the database
+work. Use this strategy only where materializing the child in the parent query
 is acceptable.
 
 The connection can depend on synchronous meta so pagination errors reach the
@@ -993,9 +1001,11 @@ offending member. Cover these cases with focused tests:
 - Reject a `MaterializableCollectionStep` that defines or inherits
   `unbatchedExecute()`. Its `execute(details)` yields one spec for the whole
   batch, including when the batch has only one input.
-- Reject `isSyncAndSafe === true` on a `MaterializableCollectionStep`. A
-  producer can return its spec synchronously and still needs the executor's GMC
-  handling.
+- Allow a `MaterializableCollectionStep` to opt into `isSyncAndSafe` when its
+  results depend only on its inputs, `execute()` returns the spec directly, and
+  all spec methods run synchronously and yield their values directly. Reject a
+  first page with a continuation, even a synchronous one. Verify that a
+  whole-list selection receives the original array by reference.
 - Verify that an ordinary step depending directly on the producer gets a
   planning error pointing to `items()`, `get(key)` or `getMeta()`. These
   accessors give the dependent the corresponding execution value.
