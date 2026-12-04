@@ -114,12 +114,17 @@ fields have the same name or two producers read the same table.
 ## Producer and consumer interfaces
 
 A producer extends `MaterializableCollectionStep` to declare that it yields a
-GMC. At plan time its `items()`, `getData(key)` and `getMeta()` methods create
-or reuse the corresponding selection steps. For example, a connection can call
-`$producer.getData("lastItem")` to select the item used for its end cursor. When
-Gra*fast* finalizes the operation plan, it records which selections and layer
-plans can consume that producer. At execution time the executor uses that
-information and the request's directive values to prepare the GMC.
+GMC. At plan time, `$producer.get(key)` creates or reuses the data selection
+step for that key. Gra*fast* calls `gmc.getData(key)` when execution needs the
+selected value. `$producer.getMeta()` takes no arguments and selects the whole
+synchronous `gmc.meta` object. `$producer.items()` selects the items.
+
+Subclasses can override either accessor. To build on the underlying data or
+metadata, an override calls `super.get(key)` or `super.getMeta()` and uses the
+returned step as its dependency. When Gra*fast* finalizes the operation plan, it
+records which selections and layer plans can consume that producer. At execution
+time the executor uses that information and the request's directive values to
+prepare the GMC.
 
 Each successful invocation of the producer's `execute()` yields a fresh GMC in
 ordinary and incremental execution alike. The `MaterializableCollection`
@@ -212,8 +217,8 @@ represent the values the executor supplies:
   yields the GMC. The whole invocation shares this value. An item step can use
   it immediately, for example to interpret tuple indexes.
 - `__DataStep` supplies one value or error per parent for a particular key. For
-  example, `$posts.getData("lastItem")` represents the last post of each
-  author's list.
+  example, `$posts.get("lastItem")` represents the last post of each author's
+  list.
 - `__RowsStep` represents the items for each parent. Ordinary dependents receive
   the complete array in source order, including `[]` for a present empty list. A
   null list yields `null`. Streamed output receives the prefix appropriate to
@@ -604,8 +609,8 @@ for.
 `PgStmtBaseStep` inherits from `MaterializableCollectionStep`, so both
 `PgSelectStep` and `PgUnionAllStep` yield a GMC for ordinary and incremental
 execution. PostgreSQL item selections retain their type-specific planning
-behaviour. The no-argument `getMeta()` selects the GMC's metadata; the
-PostgreSQL `getMeta(key)` convenience selects a key within its `m` property.
+behaviour. A PostgreSQL helper that needs a value within the metadata's `m`
+property can select it with `access(super.getMeta(), ["m", key])`.
 
 `PgUnionAllStep` can materialize the union inside its GMC. It executes the
 batched query once, applies each parent's pagination bounds and ordering, and
