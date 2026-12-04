@@ -284,8 +284,11 @@ The producer is opaque. An ordinary step that depends directly on it, as in
 step, so its callback receives one author's complete list. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
 mode. Each producer step memoizes one `__MetaStep` and one `__DataStep` per
-selected key. Repeated calls to the same accessor on that producer return the
-same step immediately, including across aliases and delivery groups.
+selected key. On a cache miss, the producer creates the selection inside
+`this.withMyLayerPlan(() => ...)`. The selection therefore belongs to the
+producer's layer plan even when a deferred field is the first caller. Repeated
+calls to the same accessor on that producer return the same step immediately,
+including across aliases and delivery groups.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
