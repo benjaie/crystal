@@ -319,12 +319,18 @@ gets an array (or `null` for a null list). A step that consumes a list item gets
 the item itself. Descendant buckets copy these values just as they would for any
 other list.
 
-Ordinary list steps can yield arrays, iterables or async iterables. Materialize
-iterables used in list positions up front. Arrays can contain promises; settle
-all their elements before step completion, even for `initialCount: 0`. Promises
-as values within other iterables are unsupported. Preserve an iterable object's
-identity in an ordinary object position. A streamed list-item layer can execute
-incrementally from a materialized array. A GMC can also fetch incrementally.
+Ordinary list steps can yield arrays or synchronous iterables. Deprecate async
+iterables yielded by ordinary steps in list positions. Remove this option from
+the public TypeScript list result types immediately. For one release, warn the
+first time each step instance yields one and materialize it as before. In the
+next release, report an execution error on every occurrence. In the following
+release, remove the experimental async iterable handling from this path.
+Materialize synchronous iterables in list positions up front. Arrays can contain
+promises; settle all their elements before step completion, even for
+`initialCount: 0`. Promises as values within other iterables are unsupported.
+Preserve an iterable object's identity in an ordinary object position. A
+streamed list-item layer can execute incrementally from a materialized array. A
+GMC can also fetch incrementally.
 
 In GraphQL.js resolver emulation, `GraphQLResolverStep` remains an ordinary
 step. At a list position that can stream, the planner adds a `GraphQLListStep`.
