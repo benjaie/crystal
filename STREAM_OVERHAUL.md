@@ -97,9 +97,12 @@ For fields selecting items from the **same producer invocation**:
   client is paused. Edge projection continues in bounded batches from the same
   items. The deferred bucket can hold the completed list.
 - If those deferred `nodes` **also stream**, the mode is `streamWithReplay`.
-  They can start at index zero even after the edges have reached the end. The
-  entire fetched prefix is available immediately when that target starts. Its
-  output plan applies its own prefix and projects the rest in batches.
+  While only `edges` is active, its nested work must finish before each
+  subsequent GMC read. When `nodes` starts, it immediately begins executing the
+  entire retained prefix from index zero in bounded batches. Its `initialCount`
+  governs delivery. From that point, each new GMC read waits for **both**
+  streams to finish executing the items already fetched, including all nested
+  streams and defers spawned by those items.
 - `nodes @stream { id } ... @defer { pageInfo { endCursor } }` uses
   `streamOnly`. Only the nodes consume items. Deferred page info can use the
   boundary data obtained as the traversal finishes.
@@ -497,11 +500,14 @@ their ready results independently.
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,
 recursively, even when the next items are already in a materialized array. For
-`streamOnly` and `streamWithReplay`, finish the work spawned by the current page
-before calling `getNextPage()` again on that GMC. A large page can feed several
-item buckets. A ready patch can be published immediately. Execution is complete
-once the work has finished or been skipped and its results have been handed to
-the publisher.
+`streamOnly` and `streamWithReplay`, check all active targets before calling
+`getNextPage()` again on that GMC. Each must finish execution for all items it
+has received, including replayed items and their descendants. If a target starts
+during an in-flight read, distribute the returned page once to every active
+target and apply the check before starting another read. A large page can feed
+several item buckets. A ready patch can be published immediately. Execution is
+complete once the work has finished or been skipped and its results have been
+handed to the publisher.
 
 The scope of this rule is the active item subtree. An unrelated stream can
 advance while an item's deferred field waits on I/O. A sibling `pageInfo`
@@ -679,7 +685,11 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
 - Start the last delayed target while a page read is pending. Verify that it
   receives the entire retained prefix once and the executor drops its replay
   reference before the target finishes projection. Complete the pending read and
-  check that each active target receives the new items once in order.
+  check that each active target receives the new items once in order. Gate a
+  nested defer on a replayed item and another on the original stream. Under
+  continued client demand, release either gate first and verify that the GMC
+  receives its next read only after both gates have opened and the nested work
+  has completed.
 - Check uneven pages, prefixes larger than the item-bucket target, surplus
   items, null and empty lists, early closure, per-parent errors, rejected reads,
   and the progress rule. Verify late consumers see the same sequence and
