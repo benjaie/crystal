@@ -169,7 +169,6 @@ type CollectionMode =
 
 interface CollectionPreparation<TData> {
   readonly mode: CollectionMode | null;
-  readonly pageReaders: "none" | "one";
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
   readonly expectedPrefixLength: number | null;
 }
@@ -187,20 +186,19 @@ interface MaterializableCollectionSpec<TItem, TData, TMeta> {
 
 Before any page or keyed-data request, Gra*fast* calls the optional `onPrepare`
 synchronously. It describes what **could** be requested, including reachable
-deferred selections. `pageReaders: "none"` guarantees zero opens. `"one"`
-permits one open for all item consumers together. The GMC can omit bookkeeping
-for unrequested keys. `expectedPrefixLength` anticipates the first per-list
-fetch requirement across all reachable streams sharing this GMC, including
-streams inside a defer. Zero anticipates a presence read. Null means there is no
-specific prefix to prepare. The first actual `getNextPage` call supplies the
-authoritative requirement.
+deferred selections. With `mode: null`, Gra*fast* will never call `pages()` on
+this GMC. Any non-null mode permits at most one call, shared by all item
+consumers. If those consumers are skipped, the reader can remain unopened. The
+GMC can omit bookkeeping for unrequested keys. `expectedPrefixLength`
+anticipates the first per-list fetch requirement across all reachable streams
+sharing this GMC, including streams inside a defer. Zero anticipates a presence
+read. Null means there is no specific prefix to prepare. The first actual
+`getNextPage` call supplies the authoritative requirement.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
 needs unbounded item replay. This decision is made before the first read and
 holds for the GMC's lifetime. Skipping a target can reduce actual retention.
-`mode: null` corresponds to `pageReaders: "none"`; each of the four item modes
-corresponds to `"one"`.
 
 A producer serving a large export can reject a mode synchronously:
 
@@ -664,8 +662,7 @@ alongside their item tuples. Named collection data supplies page info:
   recent visible row per parent. It becomes authoritative when that list ends.
   An urgent data request can finish the bounded collection before the initial
   response. Coordinate with any in-flight read and buffer rows still needed for
-  page delivery. With `pageReaders: "none"`, the producer can discard
-  intermediate rows.
+  page delivery. With `mode: null`, the producer can discard intermediate rows.
 - Page flags can use the traversal's lookahead or an independent query. Share
   completed boundary values, in-flight reads and errors across aliases.
   Replaying rows preserves their boundary data even if later database statements
@@ -765,6 +762,23 @@ The [test workflow](.github/workflows/test.yml) and
 [lint workflow](.github/workflows/lint.yml) must pass, including build,
 PostgreSQL matrix, exports, dependency and documentation checks. The final
 change set must contain no added, modified or deleted JSON5 fixtures.
+
+### Final consistency check
+
+Once GMC execution is in place, review the step checks and fast paths for
+assumptions that require an ordinary step result. Add plan-time assertions for
+incompatible producer definitions, with an error naming the step and the
+offending member. Cover these cases with focused tests:
+
+- Reject a `MaterializableCollectionStep` that defines or inherits
+  `unbatchedExecute()`. Its `execute(details)` yields one spec for the whole
+  batch, including when the batch has only one input.
+- Reject `isSyncAndSafe === true` on a `MaterializableCollectionStep`. A
+  producer can return its spec synchronously and still needs the executor's GMC
+  handling.
+- Verify that an ordinary step depending directly on the producer gets a
+  planning error pointing to `items()`, `get(key)` or `getMeta()`. These
+  accessors give the dependent the corresponding execution value.
 
 ## Out of scope tasks
 
