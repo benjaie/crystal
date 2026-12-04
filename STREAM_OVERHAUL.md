@@ -11,23 +11,23 @@ identifies which selections need items, keyed data or metadata, the layer plans
 in which they are needed, and the execution phases in which they can become
 ready. At execution time, Gra*fast* applies the request's directive arguments,
 tracks the corresponding bucket positions, and decides when to read `gmc.meta`,
-call `gmc.getData(key)`, or open and advance `gmc.pages()`. It populates each
-target with the value that target expects. Output plans project those values at
-their GraphQL paths.
+call `gmc.getData(key)`, or request a page. It populates each target with the
+value that target expects. Output plans project those values at their GraphQL
+paths.
 
-**Gra*fast* calls `pages()` at most once per GMC.** Only the executor opens the
-source reader and calls its `getNextPage()` method. The executor serializes
-reads and pushes each batch to all ready item targets, preserving item order
-within each parent. Metadata-only and skipped selections can complete with zero
-opens. The producer controls how it fetches pages. It does not need to know
-GraphQL paths or bucket lifetimes.
+**Gra*fast* calls `getFirstPage()` at most once per GMC.** Only the executor
+advances the traversal, by calling the continuation supplied by the last page.
+The executor serializes reads and pushes each batch to all ready item targets,
+preserving item order within each parent. Metadata-only and skipped selections
+can complete without a page read. The producer controls how it fetches pages. It
+does not need to know GraphQL paths or bucket lifetimes.
 
 ## Glossary
 
 - **Execution batch** — the inputs to one invocation of a step's `execute()`.
   For a GMC producer, each input position identifies a **parent** with its own
   logical list. `details.count` counts those positions.
-- **Page** — the result of one `getNextPage()` call on the GMC's reader. Its
+- **Page** — the result of `getFirstPage()` or a page continuation. Its
   `results` array has one entry per parent, in the original input order.
 - **Entry** — one parent's contribution to one page, `page.results[i]`. An entry
   can be an array of items, `null`, or a flagged error.
@@ -58,7 +58,8 @@ reports it to the producer in `onPrepare`. Keyed data such as `endCursor` has
 its own scheduling rules.
 
 - **`noPages`** applies when no reachable consumer needs items. Gra*fast* can
-  read metadata and request keyed data, and guarantees zero calls to `pages()`.
+  read metadata and request keyed data, and guarantees zero calls to
+  `getFirstPage()`.
 - **`materializeOnly`** applies when the active phase needs a whole list. Drain
   the source as part of completing collection execution for that phase. Each
   ordinary dependent receives the complete array for its parent, or its null or
@@ -75,11 +76,11 @@ its own scheduling rules.
   all active targets together. Once the last reachable target has received the
   prefix or been skipped, Gra*fast* releases the replay cache and distributes
   further batches as in `streamOnly`. The request scheduler advances the single
-  reader under the same backpressure. If a target starts after source
+  traversal under the same backpressure. If a target starts after source
   exhaustion, peak retention can equal `streamAndMaterialize`.
 - **`streamAndMaterialize`** applies when items stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
-  completes, eagerly drain the same reader independently of client pulls.
+  completes, eagerly drain the same traversal independently of client pulls.
   Streams consume from the growing arrays. Completed arrays supply the list
   values for the deferred buckets, which can run once their other dependencies
   are ready.
@@ -150,9 +151,9 @@ const posts = new PostPages(authorIds, details.abortSignal);
 return {
   meta: posts.cursorDetails,
   onPrepare: (options) => posts.configure(options),
-  pages: () => posts.createReader(),
+  getFirstPage: (options) => posts.getFirstPage(options),
   getData: (key) => posts.readData(key),
-  onDestroy: () => posts.cancel(),
+  onDestroy: () => posts.dispose(),
 };
 ```
 
@@ -179,34 +180,40 @@ interface CollectionPreparation<TData> {
 interface MaterializableCollectionSpec<TItem, TData, TMeta> {
   readonly meta?: TMeta;
   onPrepare?(options: CollectionPreparation<TData>): void;
-  pages(): CollectionPages<TItem>;
+  getFirstPage(options: {
+    readonly requiredPrefixLength: number | null;
+    readonly targetItemCount: number | null;
+  }): PromiseOrDirect<CollectionPage<TItem>>;
   getData?<TKey extends CollectionDataKey<TData>>(
     key: TKey,
   ): PromiseOrDirect<readonly ExecutionResultValue<TData[TKey]>[]>;
+  onClose?(): void;
   onDestroy?(): void;
 }
 ```
 
-Only `pages()` is required. If the spec omits `meta`, `$producer.getMeta()`
-yields `undefined`. If it omits `getData`, `$producer.get(key)` yields
-`undefined` for every parent and every requested key.
+Only `getFirstPage()` is required. If the spec omits `meta`,
+`$producer.getMeta()` yields `undefined`. If it omits `getData`,
+`$producer.get(key)` yields `undefined` for every parent and every requested
+key.
 
 Before any page or keyed-data request, Gra*fast* calls the optional `onPrepare`
 synchronously. It describes what **could** be requested, including reachable
-deferred selections. With `mode: "noPages"`, Gra*fast* will never call `pages()`
-on this GMC. Each of the other modes permits at most one call, shared by all
-item consumers. If those consumers are skipped, the reader can remain unopened.
-`dataKeys` is the read-only set of distinct keys collected during planning. With
-`dataKeys.size === 0`, the producer can skip all keyed-data bookkeeping. Use
-`dataKeys.has(key)` to check whether to track a particular key.
+deferred selections. With `mode: "noPages"`, Gra*fast* will never call
+`getFirstPage()` on this GMC. Each of the other modes permits at most one call,
+shared by all item consumers. If those consumers are skipped, the traversal can
+remain unstarted. `dataKeys` is the read-only set of distinct keys collected
+during planning. With `dataKeys.size === 0`, the producer can skip all
+keyed-data bookkeeping. Use `dataKeys.has(key)` to check whether to track a
+particular key.
 
 `onPrepare` receives `maxPrefixLength` as a ceiling across all reachable streams
-sharing this GMC, including deferred streams. The first `getNextPage()` can
-request that prefix or a smaller one, never a larger one. For example, if a
-deferred stream needs five items and an upfront stream needs two, the ceiling is
-five. If the deferred stream becomes unreachable before the first read,
-Gra*fast* can request two. A zero ceiling permits at most a presence
-requirement. A null ceiling means no prefix requirement will be made.
+sharing this GMC, including deferred streams. `getFirstPage()` can request that
+prefix or a smaller one, never a larger one. For example, if a deferred stream
+needs five items and an upfront stream needs two, the ceiling is five. If the
+deferred stream becomes unreachable before the first read, Gra*fast* can request
+two. A zero ceiling permits at most a presence requirement. A null ceiling means
+no prefix requirement will be made.
 
 The mode covers the whole invocation, including possible later buckets.
 Gra*fast* reports `streamOnly` only if it can establish that no reachable target
@@ -231,9 +238,9 @@ data reads.
 
 ### What a step receives
 
-Only the executor can access the GMC and its reader. Ordinary steps must use
-plan-time helpers to select items, metadata or keyed data. Four internal steps
-represent the values the executor supplies:
+Only the executor can access the GMC and its continuations. Ordinary steps must
+use plan-time helpers to select items, metadata or keyed data. Four internal
+steps represent the values the executor supplies:
 
 - `__MetaStep` supplies the synchronous `gmc.meta` as soon as the producer
   yields the GMC. The whole invocation shares this value. An item step can use
@@ -278,23 +285,22 @@ type CollectionPageEntry<TItem> =
   | FlaggedValue<Error>;
 
 interface CollectionPage<TItem> {
-  readonly done: boolean;
   readonly results: readonly CollectionPageEntry<TItem>[];
-}
-
-interface CollectionPages<TItem> {
-  getNextPage(options: {
-    readonly requiredPrefixLength: number | null;
-    readonly targetItemCount: number | null;
-  }): PromiseOrDirect<CollectionPage<TItem>>;
-  close?(): void;
+  readonly next:
+    | false
+    | ((options: {
+        readonly targetItemCount: number | null;
+      }) => PromiseOrDirect<CollectionPage<TItem>>);
 }
 ```
 
-One read advances the reader's internal state. Synchronous reads stay
-synchronous; one promise can cover an asynchronous page for the entire batch.
-`results.length === details.count` on every read. The same index always refers
-to the same parent. Different parents can contribute different numbers of items.
+Gra*fast* calls each returned page's `next` **at most once**. The producer can
+reuse the same function on successive pages. A skipped or cancelled traversal
+can leave a continuation unused. After a call throws or rejects, that
+continuation is spent. Synchronous reads stay synchronous; one promise can cover
+an asynchronous page for the entire batch. `results.length === details.count` on
+every read. The same index always refers to the same parent. Different parents
+can contribute different numbers of items.
 
 ### Fetch demand and delivery demand
 
@@ -309,8 +315,8 @@ items can stay open.
   several underlying operations to assemble this page.
 - Zero requests presence. A present list can return an empty array or items to
   buffer. A null list returns `null`.
-- Null allows any distribution of items across the batch. This is valid for the
-  first read and required for all subsequent reads.
+- Null allows any distribution of items across the batch. Subsequent reads take
+  only `targetItemCount`.
 
 For **delivery**, compatible streams in the same delivery group use the largest
 applicable GraphQL `initialCount` in that group. A sibling that needs the whole
@@ -362,8 +368,8 @@ finished. This is `streamWithReplay`.
 request, leaves page sizing to the producer. A finite value suggests an
 aggregate number of items. The per-list minimum still takes precedence. Infinity
 means dependent steps need all remaining items before they can run. For a full
-read, pass `{ requiredPrefixLength: null, targetItemCount: Infinity }` and keep
-reading until completion, however many pages the producer chooses.
+read, start with `{ requiredPrefixLength: null, targetItemCount: Infinity }`
+then pass `{ targetItemCount: Infinity }` to each continuation until completion.
 
 ### Presence, progress and exhaustion
 
@@ -373,8 +379,8 @@ establishes a null list and closes it. A later `null` ends a present list and
 preserves its items. A flagged error at a parent index ends that list with a
 collection error. Ignore all subsequent entries for an already closed index.
 
-After accepting a page's entries, `done: true` closes every remaining list. Each
-read must contribute at least one item to a previously open list or leave
+After accepting a page's entries, `next: false` closes every remaining list.
+Each read must contribute at least one item to a previously open list or leave
 **all** lists closed. The sole exception is the initial zero-prefix presence
 read. Closing one list while returning nothing for a still-open sibling is
 insufficient progress. Once every list is closed, deliver any buffered items
@@ -384,9 +390,13 @@ For example, following a presence read that established two present lists and a
 third null list:
 
 ```ts
-const firstTailPage = { done: false, results: [[alice1, alice2], [], null] };
-const secondTailPage = { done: false, results: [null, [bob1], null] };
-const finalPage = { done: true, results: [null, [bob2], null] };
+const firstTailPage = {
+  results: [[alice1, alice2], [], null],
+  next: () => ({
+    results: [null, [bob1], null],
+    next: () => ({ results: [null, [bob2], null], next: false as const }),
+  }),
+};
 ```
 
 Alice can complete after her buffered items are delivered. Bob contributes
@@ -422,20 +432,34 @@ targets can refer to one copy of the raw items.
   separated by the entire export can require that much replay storage. Normal
   operations remain subject to application pagination limits. Adding `@stream`
   introduces no special item limit.
-- Call the optional reader `close()` once on exhaustion, abandonment by all
-  possible item targets or request termination. Metadata and keyed-data
-  selections can outlive the reader. Destroy the GMC exactly once when its
-  remaining uses have finished or been skipped. Materialized results can outlive
-  the GMC.
-- Returning the delivery iterator early or aborting the request stops further
-  reads and initiates teardown immediately, including while a read is pending.
-  The application can supply an abort signal to `grafast` or `execute`. The
-  producer receives the abort signal through `ExecutionDetails.abortSignal` and
-  initiates cancellation in its synchronous `onDestroy` callback. Gra*fast*
-  observes outstanding promises and discards late results. The producer handles
-  any asynchronous cleanup it starts. If the promise from `execute()` yields a
-  spec after termination, call its optional `onDestroy` once and skip
-  preparation and reads.
+
+### Graceful close and destruction
+
+Gra*fast* stops issuing calls once every possible use of the GMC has either made
+its last request or been skipped. Exhausting the pages alone is insufficient
+while a deferred selection could still request keyed data.
+
+- **Normal completion.** Gra*fast* calls the optional synchronous `onClose()`
+  once to tell the producer it will receive no further page or data calls. Any
+  results already requested must still be allowed to finish. For example, if
+  `getData("firstItem")` is outstanding, preserve its query and client. Once
+  Gra*fast* has received or handled the rejection of every outstanding result,
+  it calls the optional synchronous `onDestroy()` exactly once. If nothing is
+  pending, destruction can follow close immediately. The same ordering applies
+  when the spec omits `onClose`.
+- **Abandonment.** When the request aborts, delivery ends early, or the GMC has
+  no remaining consumers for pending or future work, Gra*fast* calls
+  `onDestroy()` immediately, even if a read is pending. This can happen directly
+  or during graceful close. Gra*fast* observes late rejections and discards late
+  results, including any returned continuation. A spec received after request
+  termination goes directly to destruction without preparation.
+- **Producer-owned work.** `onClose()` signals the start of graceful shutdown.
+  Its void return supplies no asynchronous completion signal. Gra*fast* can
+  track the promises returned to it. The producer owns any additional cleanup,
+  including passing `details.abortSignal` to its data source and cancelling or
+  finishing in-flight I/O safely on destruction. A database client still
+  executing a query can be released when it is safe to reuse or discard it.
+  Materialized results can outlive the GMC.
 
 ### When to request keyed data
 
@@ -538,9 +562,9 @@ their ready results independently.
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,
 recursively, even when the next items are already in a materialized array. For
-`streamOnly` and `streamWithReplay`, check all active targets before calling
-`getNextPage()` again on that GMC. Each must finish execution for all items it
-has received, including replayed items and their descendants. If a target starts
+`streamOnly` and `streamWithReplay`, check all active targets before invoking
+the current page's `next`. Each must finish execution for all items it has
+received, including replayed items and their descendants. If a target starts
 during an in-flight read, distribute the returned page once to every active
 target and apply the check before starting another read. A large page can feed
 several item buckets. A ready patch can be published immediately. Execution is
@@ -606,10 +630,11 @@ for.
 
 ### Failures and validation
 
-- An opening failure is terminal for the GMC's item targets. If a page read
-  throws or rejects, every list open at the start of that read fails. Previously
-  closed lists keep their results. A `flagError(error)` at a single parent index
-  affects that list alone. Retain the error's position for late consumers.
+- A failure of `getFirstPage()` is terminal for the GMC's item targets. If a
+  page read throws or rejects, every list open at the start of that read fails.
+  Previously closed lists keep their results. A `flagError(error)` at a single
+  parent index affects that list alone. Retain the error's position for late
+  consumers.
 - A whole-list target receives a collection error if fetching its list fails. A
   stream can deliver previously fetched items before reaching the same failure.
   A collection failure on a pending stream produces a `completed` entry with its
@@ -640,11 +665,11 @@ property can select it with `access(super.getMeta(), ["m", key])`.
 
 `PgUnionAllStep` can materialize the union inside its GMC. It executes the
 batched query once, applies each parent's pagination bounds and ordering, and
-shares the result between page and keyed-data reads. Its reader returns one
-terminal page with `done: true` and one entry per input. Cursor construction,
-page flags and per-parent errors retain their connection semantics. Streamed
-item execution can then proceed in bounded batches over those results. The union
-itself must fit in memory.
+shares the result between page and keyed-data reads. It returns one terminal
+page with `next: false` and one entry per input. Cursor construction, page flags
+and per-parent errors retain their connection semantics. Streamed item execution
+can then proceed in bounded batches over those results. The union itself must
+fit in memory.
 
 `PgSelectStep` can also fetch incrementally from PostgreSQL. `@dataplan/pg` owns
 the SQL, pagination strategy and client lifetime. Each page fetch releases its
@@ -661,8 +686,8 @@ read can establish presence without fetching rows.
 
 For a non-unique order, backward pagination or another shape that cannot safely
 resume, materialize the requested lists **inside the GMC** and return a final
-page with `done: true`. Gra*fast* can still distribute that page in bounded item
-batches. Mutations execute once. Inlined and mutation rows can supply their
+page with `next: false`. Gra*fast* can still distribute that page in bounded
+item batches. Mutations execute once. Inlined and mutation rows can supply their
 materialized values to every target.
 
 The connection can depend on synchronous meta so pagination errors reach the
@@ -699,11 +724,12 @@ manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
-- Use a producer that fails on a second open. Exercise all five modes, including
-  zero opens for `noPages`. Cover skipped items, shared aliases, deferred
-  streams starting after exhaustion, repeated bucket uses, and runtime directive
-  conditions. Gate reads and projections to check initial latency, backpressure,
-  early publication and independent full-list fetching.
+- Use a producer that fails on a second `getFirstPage()` call or repeat use of a
+  page's continuation. Exercise all five modes, including zero page reads for
+  `noPages`. Cover skipped items, shared aliases, deferred streams starting
+  after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
+  reads and projections to check initial latency, backpressure, early
+  publication and independent full-list fetching.
 - Gate a stream read and an independent defer. With one client pull pending,
   release either gate and verify its result is delivered while the other stays
   blocked. Let the second finish between pulls and check that the next pull can
@@ -734,8 +760,9 @@ manages the rows it retains; the producer owns its internal buffers.
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
   materialization before fetching and is destroyed once.
-- Exercise a spec that supplies only `pages()`. Check that items are delivered
-  and that metadata and requested keyed data yield `undefined` for every parent.
+- Exercise a spec that supplies only `getFirstPage()`. Check that items are
+  delivered and that metadata and requested keyed data yield `undefined` for
+  every parent.
 - Start the last delayed target while a page read is pending. Verify that it
   receives the entire retained prefix once and the executor drops its replay
   reference before the target finishes projection. Complete the pending read and
@@ -749,13 +776,16 @@ manages the rows it retains; the producer owns its internal buffers.
   and the progress rule. Verify late consumers see the same sequence and
   terminal outcome. Check urgent and deferred data reads, both field orders for
   an upfront cursor, and zero and positive initial counts.
-- Verify that skipping a target releases its retained items and that
-  cancellation closes and destroys resources exactly once. Include pending
-  reads, rejected promises, and a producer that yields its GMC after abort. For
-  a trusted single-stream export with deferred page info, discard patches as
-  they arrive and measure peak retained items across increasing export sizes.
-  With bounded pages, batch sizes and parent count, retention must stay bounded
-  independently of total items.
+- With the last keyed-data read pending, check that graceful close preserves its
+  result and that destruction follows either fulfilment or rejection. Repeat
+  with an abort during close: destruction happens once before the read settles,
+  and a late rejection is observed. Include a pending page returning an unused
+  continuation and a producer yielding its spec after abort.
+- Verify that skipping a target releases its retained items. For a trusted
+  single-stream export with deferred page info, discard patches as they arrive
+  and measure peak retained items across increasing export sizes. With bounded
+  pages, batch sizes and parent count, retention must stay bounded independently
+  of total items.
 - Exercise a materialized union with multiple parents, including an empty list.
   Check ordinary and streamed items, concrete types, cursors and page flags.
   Reading page info and projecting streamed items must reuse the same union
