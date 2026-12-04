@@ -290,6 +290,14 @@ producer's layer plan even when a deferred field is the first caller. Repeated
 calls to the same accessor on that producer return the same step immediately,
 including across aliases and delivery groups.
 
+For the spike, exclude `__DataStep`, `__MetaStep` and `__RowsStep` from both
+hoisting and pushdown. Keep each in the layer plan chosen when it was created.
+When the executor populates a selection, it needs the bucket and positions that
+own its execution value. Moving the selection across a layer boundary can change
+those positions or put the write in a bucket that does not yet exist. This
+restriction is specific to those three step classes. The usual movement rules
+apply to producers and downstream steps.
+
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
 on the surviving producer, their `__MetaStep`s must deduplicate too. Their
@@ -944,6 +952,13 @@ producers that later deduplicate. Check immediate identity on repeated calls to
 each producer, then check that producer deduplication leaves one metadata step
 and one data step per distinct key, including a key selected only on the
 replaced producer.
+
+Once the end-to-end cases pass with fixed selection placement, revisit hoisting
+and pushdown separately for each of the three selection steps. For a proposed
+move, verify that writes still reach the correct bucket and parent positions and
+that stream and defer timing is preserved. Use deferred and polymorphic
+consumers to exercise those conditions. Relax the restriction where movement is
+safe and useful.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for
