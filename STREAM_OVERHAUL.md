@@ -39,9 +39,9 @@ GraphQL paths or bucket lifetimes.
 - **Prefix** — the initial sequence of items from one parent's list. For the
   first fetch, take the greatest `initialCount` across all reachable streams
   sharing the GMC, including deferred streams. Request at least that many items
-  per list, or the whole list if it is shorter. An upfront `firstItem`
-  dependency raises a zero minimum to one. A stream can publish fewer items than
-  Gra*fast* fetched.
+  per list, or the whole list if it is shorter. If any data key needed up front
+  has the `"firstItem"` scheduling hint, raise a zero minimum to one. The key
+  can have any name. A stream can publish fewer items than Gra*fast* fetched.
 - **Item bucket** — the runtime bucket in which Gra*fast* executes a batch of
   list items. It can contain items from several parents. A single source page
   can supply several item buckets.
@@ -274,9 +274,10 @@ For **delivery**, compatible streams in the same delivery group use the largest
 applicable GraphQL `initialCount` in that group. For the **first source read**,
 take the maximum of those counts across all reachable streams on the same GMC,
 including streams in later delivery groups. Use the directive values for this
-request. Raise that maximum to one if an upfront selection needs the first item.
-A deferred whole-list selection still drains in its own phase. A stream on a
-different GMC contributes to that GMC's own first read.
+request. If an upfront selection needs a data key for which `dataHint(key)`
+returns `"firstItem"`, raise a zero maximum to one. A deferred whole-list
+selection still drains in its own phase. A stream on a different GMC contributes
+to that GMC's own first read.
 
 This gives the producer one opportunity to fetch a prefix per parent before
 switching to tail pages of any distribution. Otherwise, even a deferred prefix
@@ -394,7 +395,9 @@ targets can refer to one copy of the raw items.
 
 ### When to request keyed data
 
-A producer can give a plan-time cost hint for each key:
+A producer can give a plan-time scheduling hint for each key. For example,
+`dataHint("openingBalance")` can return `"firstItem"` when the first item makes
+`getData("openingBalance")` cheap.
 
 ```ts
 type CollectionDataHint = "immediate" | "firstItem" | "initialCount" | "complete";
