@@ -36,9 +36,10 @@ iterables and async iterables returned for list execution are materialized up
 front. A stream directive can still govern delivery of that list.
 
 Share one `pages()` call when compatible projections such as `edges` and `nodes`
-can use the same list-item batch. Independent delivery groups can open
-independent readers on the same collection. In particular, deferred `nodes` can
-materialize later while streamed `edges` delivers its prefix.
+can use the same list-item batch. When a sibling defer needs the whole list, let
+it drain the source once the initial payload is ready. Stream from the growing
+arrays as client demand permits. Separate output plans can share a traversal
+across delivery groups.
 
 Gra*fast* owns scheduling, batching, reader lifetime and output. It is
 data-source independent. PostgreSQL query construction, pagination and client
@@ -221,10 +222,17 @@ step producing counts is still executing. For the spike, finish evaluating the
 current batch's rows before evaluating the next batch on this traversal. This
 bounds retention even if the client pulls again immediately. Publish ready
 outputs independently of separately announced nested defers. Allow up to two
-parent batches with outstanding descendant work. Once both are occupied, wait
-for one to finish before fetching or projecting another. Consumer backpressure
-also applies before each batch. The limit counts batches per traversal. An
-ordinary nested list still executes in the bucket sized for all its rows.
+parent batches with outstanding descendant work. Once both are occupied, the
+stream waits for one to finish before requesting its next batch. Client
+backpressure also applies before each stream batch. A sibling full-list read can
+continue fetching into the cache during either wait. An ordinary nested list
+still executes in the bucket sized for all its rows.
+
+Prioritise latency of the initial payload. A subsequent stream batch can publish
+IDs and announce their nested defers while a sibling counts projection is still
+running. Starting those defers after both projections finish is acceptable.
+Starting them as soon as their own inputs are ready is a stretch goal for the
+step-completion work, provided it keeps batching and lifetime tracking simple.
 
 Use the executor's step-completion point, when it has written the step's results
 and flags for that bucket. Track which of those completions an output plan
@@ -254,16 +262,18 @@ return lambda($rows, summarizePosts);
 
 In the proposed plan, each delivery group keeps the `__RowsStep` it needs.
 Compatible uses in that group can share one rows step. Each rows step depends
-directly on the GMC producer and calls `gmc.pages()` when its group executes. If
-only metadata or keyed data is requested, no reader is needed.
+directly on the GMC producer. The planner groups rows steps that can share a
+traversal of the same producer invocation. If only metadata or keyed data is
+requested, no reader is needed.
 
 - If the sole consumer of that rows step is an actively streamed list-item
   layer, the rows step hands it the reader. The layer uses that reader over
   successive item batches. Each page stays aligned with the producer batch.
-- Otherwise, the rows step drains and closes its reader. All of its consumers
-  share the resulting lists. This includes ordinary dependents such as the
-  lambda above and list-item layers doing synchronous output. A streamed layer
-  that shares those arrays can still deliver incrementally.
+- A rows step that needs complete lists can use the arrays retained by a sibling
+  traversal. Otherwise it drains a reader. Compatible full-list consumers share
+  the resulting arrays. This includes ordinary dependents such as the lambda
+  above and list-item layers doing synchronous output. A streamed layer that
+  shares those arrays can still deliver incrementally.
 
 With one list-item layer and `@stream(if: $enabled)`, the same plan can hand off
 the reader when the condition is true and materialize when it is false. This
@@ -271,11 +281,26 @@ choice is local to the rows step.
 
 For `edges @stream(initialCount: 2) { cursor } ... @defer { nodes { id } }`, the
 initial group's rows step supplies the edge layer with a reader. It can deliver
-two edges as soon as they are ready. The deferred group's rows step opens a
-second reader at the beginning and materializes the rows for `nodes` when the
-defer runs. Synchronous output of the deferred list requires all its rows. The
-initial payload has no dependency on that read. Gra*fast* passes
-`pageReaders: "many"` to `onPrepare` for this GMC.
+two edges as soon as they are ready. Once the deferred rows step runs it drains
+the traversal with `targetItemCount: Infinity`, including while the client is
+paused on the initial payload. Its output plan can project `nodes` as soon as
+the arrays are complete. Each parent has a stream delivery offset into its
+growing array. Edges consume cached rows in bounded batches. A stream that
+catches up can join an in-flight page read and resume as soon as that page
+arrives. A later source failure leaves already fetched rows available for stream
+delivery before the terminal error. Gra*fast* reports `pageReaders: "one"` for
+this pair. Memory for the raw rows grows with the requested list, including any
+columns fetched for `edges`. Its projected objects and child buckets can be
+released normally.
+
+The planner considers the rows steps of one producer at a time. Each invocation
+of that producer yields its own GMC. A nested field with its own producer
+therefore manages its own traversal, even when both fields read the same table.
+For rows steps of the same producer, the planner checks the layer plans between
+the producer and each rows step. A rows step reached through a streamed
+list-item layer can run again for each batch, so it can open its own reader.
+When only full-list consumers share a traversal, the first starts the read and
+the others reuse its in-flight or completed result.
 
 ### Collection data
 
@@ -341,11 +366,11 @@ reader. A keyed data read is finished once its value or error is stored.
 Downstream steps can then consume those results independently.
 
 For example, the deferred `nodes` position is known even before its bucket
-exists. Closing the `edges` reader leaves that position outstanding. If the
-defer runs, its rows step drains and closes its reader. If its branch is
-skipped, the executor accounts for the position without opening a reader.
-Request teardown still calls `onDestroy` immediately, including during a pending
-read.
+exists. If edge projection ends early, the deferred rows step can finish reading
+from the same source position. If the stream was skipped entirely, the defer can
+open the reader itself. If both branches are skipped, the executor releases the
+collection. Request teardown still calls `onDestroy` immediately, including
+during a pending read.
 
 The proposed owner is the bucket in which the producer ran. Use the [distributor
 lifetime logic at `eb6e56d5a`][distributor-plan] as a model. The planner
@@ -563,8 +588,9 @@ Start with the [producer API](grafast/grafast/src/materializableCollection.ts),
 - Each batch retains its newly created GMCs during projection. Once the output
   plans have identified the actual pending work, the executor transfers
   ownership using the producer IDs copied into each pending layer. A reader
-  survives the batch only when an output position claimed it. This accounts for
-  omitted branches without counting individual rows.
+  survives the batch while the stream owns it or the GMC holds it for a deferred
+  full-list consumer. This accounts for omitted branches without counting
+  individual rows.
 - An embedding application can pass `abortSignal` to `grafast` or `execute`
   while the initial response is pending. A collection yielded after cancellation
   goes directly to destruction. Returning the result iterator also cancels the
@@ -713,6 +739,14 @@ SQL and the choice of pagination strategy.
   alone missed this case and issued the one-row SQL twice. The producer saves
   the probe's rows and continuation keys so the first reader can reuse them when
   it requests the same prefix. GraphQL can still deliver zero rows initially.
+- **Proposal for review.** Give `onPrepare` the expected per-list prefix for the
+  producer's current delivery group. Keep `requiredPrefixLength` on the first
+  read of each traversal. Compute the expectation from the same runtime stream
+  settings and upfront first-item demand as the rows step. Deferred full-list
+  demand does not enlarge the streamed prefix. A numeric expectation allows
+  either the first page read or an upfront `getData("firstItem")` to start one
+  shared prefix fetch. Check both field orders with delivery counts of zero and
+  five, including the number of SQL reads and the rows in the initial payload.
 - The first page honours a required prefix greater than the usual 100 rows per
   PostgreSQL page. Continuations resume after the last ordering tuple. Clearing
   only the numeric offset left its step dependency active and reapplied the
