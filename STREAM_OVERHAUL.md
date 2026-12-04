@@ -113,12 +113,19 @@ fields have the same name or two producers read the same table.
 
 ## Producer and consumer interfaces
 
-A producer opts in at plan time through `CollectionPlan`. `CollectionStep`
-supplies that plan and its accessors as a base class. Every successful
-invocation of an opted-in producer yields a GMC in ordinary and incremental
-execution alike. The `MaterializableCollection` constructor brands the value
-with `$$materializableCollection`. The producer captures its execution inputs
-and request signal for use across reads. For example, inside a posts step:
+A producer extends `MaterializableCollectionStep` to declare that it yields a
+GMC. At plan time its `items()`, `getData(key)` and `getMeta()` methods create
+or reuse the corresponding selection steps. For example, a connection can call
+`$producer.getData("lastItem")` to select the item used for its end cursor. When
+Gra*fast* finalizes the operation plan, it records which selections and layer
+plans can consume that producer. At execution time the executor uses that
+information and the request's directive values to prepare the GMC.
+
+Each successful invocation of the producer's `execute()` yields a fresh GMC in
+ordinary and incremental execution alike. The `MaterializableCollection`
+constructor brands the value with `$$materializableCollection`. The producer
+captures its execution inputs and request signal for use across reads. For
+example, inside a posts step:
 
 ```ts
 const authorIds = details.indexMap((i) => details.values[0].at(i));
@@ -594,11 +601,24 @@ for.
 
 ## PostgreSQL collections
 
-`PgSelectStep` produces a GMC for ordinary and incremental execution.
-`@dataplan/pg` owns the SQL, pagination strategy and client lifetime. Each page
-fetch releases its client or transaction after its database work. A paused
-consumer can leave a stream open while another request uses the only client in
-the pool.
+`PgStmtBaseStep` inherits from `MaterializableCollectionStep`, so both
+`PgSelectStep` and `PgUnionAllStep` yield a GMC for ordinary and incremental
+execution. PostgreSQL item selections retain their type-specific planning
+behaviour. The no-argument `getMeta()` selects the GMC's metadata; the
+PostgreSQL `getMeta(key)` convenience selects a key within its `m` property.
+
+`PgUnionAllStep` can materialize the union inside its GMC. It executes the
+batched query once, applies each parent's pagination bounds and ordering, and
+shares the result between page and keyed-data reads. Its reader returns one
+terminal page with `done: true` and one entry per input. Cursor construction,
+page flags and per-parent errors retain their connection semantics. Streamed
+item execution can then proceed in bounded batches over those results. The union
+itself must fit in memory.
+
+`PgSelectStep` can also fetch incrementally from PostgreSQL. `@dataplan/pg` owns
+the SQL, pagination strategy and client lifetime. Each page fetch releases its
+client or transaction after its database work. A paused consumer can leave a
+stream open while another request uses the only client in the pool.
 
 For a forward order declared unique, fetch the required prefix for each parent
 and resume from each parent's last ordering tuple. Use the null-aware
@@ -702,6 +722,10 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   they arrive and measure peak retained items across increasing export sizes.
   With bounded pages, batch sizes and parent count, retention must stay bounded
   independently of total items.
+- Exercise a materialized union with multiple parents, including an empty list.
+  Check ordinary and streamed items, concrete types, cursors and page flags.
+  Reading page info and projecting streamed items must reuse the same union
+  result.
 - Exercise ordinary and incremental PostGraphile queries, including forward
   keysets with repeated leading values, null ordering, offsets and
   materialization fallback. Check SQL read counts and result equality. Pause
