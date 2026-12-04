@@ -33,11 +33,15 @@ GraphQL paths or bucket lifetimes.
   can be an array of items, `null`, or a flagged error.
 - **Item** — one element of a parent's list. In an array-valued entry,
   `page.results[i][j]` is the item at offset `j` within that page's
-  contribution. Items can be scalars, objects or other values. Use **row** when
-  specifically referring to a database row.
-- **Prefix** — the initial sequence of items from one parent's list. The
-  required fetch prefix is per list. The items published for a selection depend
-  on its delivery group's `initialCount`.
+  contribution. Items can be scalars, objects or other values.
+- **Row** — an **Item** that specifically refers to a database row. Use
+  sparingly.
+- **Prefix** — the initial sequence of items from one parent's list. For the
+  first fetch, take the greatest `initialCount` across all reachable streams
+  sharing the GMC, including deferred streams. Request at least that many items
+  per list, or the whole list if it is shorter. An upfront `firstItem`
+  dependency raises a zero minimum to one. A stream can publish fewer items than
+  Gra*fast* fetched.
 - **Item bucket** — the runtime bucket in which Gra*fast* executes a batch of
   list items. It can contain items from several parents. A single source page
   can supply several item buckets.
