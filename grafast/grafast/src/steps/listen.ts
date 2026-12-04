@@ -18,7 +18,7 @@ export class ListenStep<
   TTopics extends { [topic: string]: any },
   TTopic extends keyof TTopics,
   TPayloadStep extends Step,
-> extends Step<TTopics[TTopic][]> {
+> extends Step<AsyncIterable<TTopics[TTopic]>> {
   static $$export = {
     moduleName: "grafast",
     exportName: "ListenStep",
@@ -69,7 +69,7 @@ export class ListenStep<
     stream,
   }: ExecutionDetails<
     readonly [GrafastSubscriber<TTopics>, TTopic]
-  >): AwaitedExecutionResults<TTopics[TTopic][]> {
+  >): AwaitedExecutionResults<AsyncIterable<TTopics[TTopic]>> {
     if (!stream) {
       throw new Error("ListenStep must be streamed, never merely executed");
     }

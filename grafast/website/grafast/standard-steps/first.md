@@ -2,7 +2,7 @@
 
 Yields the first entry in the array the given step yields.
 
-Pass `false` as the second parameter to also handle iterables/async iterables.
+Pass `false` as the second parameter to also handle synchronous iterables.
 
 Usage:
 

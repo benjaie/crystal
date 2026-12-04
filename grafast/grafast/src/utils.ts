@@ -1473,6 +1473,18 @@ export function asyncIteratorWithCleanup<T>(
   };
 }
 
+const warnedAsyncIterableSteps = new WeakSet<Step>();
+
+/** @internal */
+export function warnAsyncIterableList(step: Step): void {
+  if (!warnedAsyncIterableSteps.has(step)) {
+    warnedAsyncIterableSteps.add(step);
+    console.warn(
+      `Returning an async iterable from a Grafast list step is deprecated (${step}). This will be an error in the next release. Return an array for a complete list or use a materializable collection for incremental fetching.`,
+    );
+  }
+}
+
 // Cached loaders can yield the same single-use iterator for several parents
 // or in later buckets. Collect it once per request, including any failure.
 const cachedLists = new WeakMap<

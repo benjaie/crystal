@@ -16,7 +16,12 @@ import type {
 import type { Multistep, UnwrapMultistep } from "../multistep.ts";
 import { multistep } from "../multistep.ts";
 import { Step } from "../step.ts";
-import { isPromiseLike, readCachedList, recordsMatch } from "../utils.ts";
+import {
+  isPromiseLike,
+  readCachedList,
+  recordsMatch,
+  warnAsyncIterableList,
+} from "../utils.ts";
 import {
   executeLoad,
   getLoadKeysetEquality,
@@ -46,8 +51,8 @@ export interface LoadManyInfo<
 export type LoadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -66,8 +71,8 @@ export type LoadManyCallback<
 export function loadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -84,8 +89,8 @@ export function loadManyCallback<
 export function loadManyLoader<
   const TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -106,14 +111,12 @@ interface LoadManyBaseParams {
 export type LoadManyAwaitedData<TData> =
   TData extends ReadonlyArray<infer TItem>
     ? ReadonlyArray<Awaited<TItem>>
-    : TData extends AsyncIterable<infer TItem>
-      ? AsyncIterable<Awaited<TItem>>
-      : TData;
+    : TData;
 
 export class LoadManyStep<
     const TLookup extends Multistep,
     TItem,
-    TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>>, // loadMany
+    TData extends Maybe<ReadonlyArray<Maybe<TItem>>>, // loadMany
     TParams extends LoadManyBaseParams = any,
     const TShared extends Multistep = never,
   >
@@ -196,7 +199,7 @@ export class LoadManyStep<
   listItem($item: Step) {
     return new LoadedRecordStep<
       TItem,
-      TData extends Maybe<ReadonlyArrayOrAsyncIterable<infer U>>
+      TData extends Maybe<ReadonlyArray<infer U>>
         ? U extends Maybe<TItem>
           ? U
           : never
@@ -302,13 +305,16 @@ export class LoadManyStep<
     if (!this.canReuseKeys && details.count === 1) {
       return loaded;
     }
-    const replay = (value: ExecutionResultValue<TData>) =>
-      !Array.isArray(value) && isAsyncIterable(value)
-        ? (readCachedList(
-            value,
-            details.abortSignal,
-          ) as unknown as Promise<TData>)
-        : value;
+    const replay = (value: ExecutionResultValue<TData>) => {
+      if (!Array.isArray(value) && isAsyncIterable(value)) {
+        warnAsyncIterableList(this);
+        return readCachedList(
+          value,
+          details.abortSignal,
+        ) as unknown as Promise<TData>;
+      }
+      return value;
+    };
     const replayAll = (values: Awaited<typeof loaded>) =>
       values.map((value) =>
         isPromiseLike(value) ? value.then(replay) : replay(value),
@@ -365,8 +371,8 @@ export class LoadManyStep<
 export interface LoadManyLoader<
   TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends LoadManyBaseParams = LoadManyBaseParams,
   TShared extends Multistep = never,
@@ -409,8 +415,8 @@ export interface LoadManyLoader<
 export function loadMany<
   const TLookup extends Multistep,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -456,7 +462,3 @@ export function loadMany<
       : loader,
   );
 }
-
-type ReadonlyArrayOrAsyncIterable<T> =
-  | ReadonlyArray<T>
-  | AsyncIterable<T, void, unknown>;

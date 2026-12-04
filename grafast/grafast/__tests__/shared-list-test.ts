@@ -101,6 +101,7 @@ function fib($max: Step<number>) {
   return loadMany($max, fibonacciLoader);
 }
 
+// @ts-expect-error Exercise legacy async iterable list support.
 const fibonacciLoader = loadManyCallback((maxes: readonly number[]) => {
   return maxes.map((max) => fibonacci(max));
 });

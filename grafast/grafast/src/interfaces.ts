@@ -153,11 +153,7 @@ type ListItemValue<TData> = ExecutionResultValue<
   TData extends readonly (infer TItem)[] ? TItem : never
 >;
 export type AwaitedExecutionResults<TData> = ReadonlyArray<
-  PromiseOrDirect<
-    | ExecutionResultValue<TData>
-    | AsyncIterable<ListItemValue<TData>>
-    | Iterable<ListItemValue<TData>>
-  >
+  PromiseOrDirect<ExecutionResultValue<TData> | Iterable<ListItemValue<TData>>>
 >;
 export type ExecutionResults<TData> =
   | PromiseOrDirect<

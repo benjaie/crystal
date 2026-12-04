@@ -35,6 +35,8 @@ import type {
 import type { Step, UnbatchedStep } from "../step.ts";
 import { __ItemStep } from "../steps/__item.ts";
 import { __ValueStep } from "../steps/__value.ts";
+import { ConnectionItemsStep } from "../steps/connection.ts";
+import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
 import {
   arrayOfLength,
@@ -42,6 +44,7 @@ import {
   isPromiseLike,
   readCachedList,
   sudo,
+  warnAsyncIterableList,
 } from "../utils.ts";
 import { CollectionScope } from "./CollectionExecution.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
@@ -346,6 +349,12 @@ export function executeBucket(
         }
         if (list) {
           if (isAsyncIterable(rawValue)) {
+            if (
+              !(finishedStep instanceof GraphQLResolverStep) &&
+              !(finishedStep instanceof ConnectionItemsStep)
+            ) {
+              warnAsyncIterableList(finishedStep);
+            }
             return readCachedList(rawValue, requestContext.abortSignal).then(
               storeList,
               (e) =>
