@@ -55,9 +55,10 @@ two parents. Alice's entry contributes **two items**. Bob's entry contributes
 
 Gra*fast* chooses the mode from the reachable **item consumers** of the GMC and
 reports it to the producer in `onPrepare`. Keyed data such as `endCursor` has
-its own scheduling rules. If only metadata or keyed data is needed, there is no
-item consumer and the mode is `null`.
+its own scheduling rules.
 
+- **`noPages`** applies when no reachable consumer needs items. Gra*fast* can
+  read metadata and request keyed data, and guarantees zero calls to `pages()`.
 - **`materializeOnly`** applies when the active phase needs a whole list. Drain
   the source as part of completing collection execution for that phase. Each
   ordinary dependent receives the complete array for its parent, or its null or
@@ -162,13 +163,14 @@ asynchronous result, is:
 type CollectionDataKey<TData> = keyof TData & string;
 
 type CollectionMode =
+  | "noPages"
   | "materializeOnly"
   | "streamOnly"
   | "streamWithReplay"
   | "streamAndMaterialize";
 
 interface CollectionPreparation<TData> {
-  readonly mode: CollectionMode | null;
+  readonly mode: CollectionMode;
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
   readonly expectedPrefixLength: number | null;
 }
@@ -186,10 +188,10 @@ interface MaterializableCollectionSpec<TItem, TData, TMeta> {
 
 Before any page or keyed-data request, Gra*fast* calls the optional `onPrepare`
 synchronously. It describes what **could** be requested, including reachable
-deferred selections. With `mode: null`, Gra*fast* will never call `pages()` on
-this GMC. Any non-null mode permits at most one call, shared by all item
-consumers. If those consumers are skipped, the reader can remain unopened. The
-GMC can omit bookkeeping for unrequested keys. `expectedPrefixLength`
+deferred selections. With `mode: "noPages"`, Gra*fast* will never call `pages()`
+on this GMC. Each of the other modes permits at most one call, shared by all
+item consumers. If those consumers are skipped, the reader can remain unopened.
+The GMC can omit bookkeeping for unrequested keys. `expectedPrefixLength`
 anticipates the first per-list fetch requirement across all reachable streams
 sharing this GMC, including streams inside a defer. Zero anticipates a presence
 read. Null means there is no specific prefix to prepare. The first actual
@@ -662,7 +664,8 @@ alongside their item tuples. Named collection data supplies page info:
   recent visible row per parent. It becomes authoritative when that list ends.
   An urgent data request can finish the bounded collection before the initial
   response. Coordinate with any in-flight read and buffer rows still needed for
-  page delivery. With `mode: null`, the producer can discard intermediate rows.
+  page delivery. With `mode: "noPages"`, the producer can discard intermediate
+  rows.
 - Page flags can use the traversal's lookahead or an independent query. Share
   completed boundary values, in-flight reads and errors across aliases.
   Replaying rows preserves their boundary data even if later database statements
@@ -679,11 +682,11 @@ manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
-- Use a producer that fails on a second open. Exercise all four modes,
-  metadata-only and skipped items, shared aliases, deferred streams starting
-  after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
-  reads and projections to check initial latency, backpressure, early
-  publication and independent full-list fetching.
+- Use a producer that fails on a second open. Exercise all five modes, including
+  zero opens for `noPages`. Cover skipped items, shared aliases, deferred
+  streams starting after exhaustion, repeated bucket uses, and runtime directive
+  conditions. Gate reads and projections to check initial latency, backpressure,
+  early publication and independent full-list fetching.
 - Gate a stream read and an independent defer. With one client pull pending,
   release either gate and verify its result is delivered while the other stays
   blocked. Let the second finish between pulls and check that the next pull can
