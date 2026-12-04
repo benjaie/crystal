@@ -283,13 +283,19 @@ The producer is opaque. An ordinary step that depends directly on it, as in
 `$posts.items()` to obtain the list selection step. The lambda depends on that
 step, so its callback receives one author's complete list. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
-mode. The producer step memoizes its `__DataStep` by key. The first selection of
-a key creates the step. Every later selection of that key on the same producer
-returns the same step instance, including across aliases and delivery groups.
-This identity holds as soon as `get(key)` returns, before the operation plan's
-deduplication phase. At execution time, the executor shares each key's in-flight
-result, completed values and failures per GMC. Output plans attach any error to
-their own response paths.
+mode. Each producer step memoizes one `__MetaStep` and one `__DataStep` per
+selected key. Repeated calls to the same accessor on that producer return the
+same step immediately, including across aliases and delivery groups.
+
+Two distinct producer steps can each have created selections before
+`OperationPlan` deduplicates the producers. Once both sets of selections depend
+on the surviving producer, their `__MetaStep`s must deduplicate too. Their
+`__DataStep`s deduplicate when their keys match. Subsequent accessor calls on
+the surviving producer reuse the surviving selections.
+
+At execution time, the executor shares each key's in-flight result, completed
+values and failures per GMC. Output plans attach any error to their own response
+paths.
 
 Execution values copied into descendant buckets must preserve the association
 with the producer invocation and its input index. This includes filtered,
@@ -929,6 +935,12 @@ PostgreSQL matrix, exports, dependency and documentation checks. The final
 change set must contain no added, modified or deleted JSON5 fixtures.
 
 ### Final consistency check
+
+Verify both plan-time identities. Select metadata and keyed data on two distinct
+producers that later deduplicate. Check immediate identity on repeated calls to
+each producer, then check that producer deduplication leaves one metadata step
+and one data step per distinct key, including a key selected only on the
+replaced producer.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for
