@@ -16,11 +16,13 @@ target with the value that target expects. Output plans project those values at
 their GraphQL paths.
 
 **Gra*fast* calls `pages()` at most once per GMC.** Only the executor opens the
-source reader and calls its `getNextPage()` method. A single read serves the
-whole execution batch. The executor serializes reads and pushes each batch to
-all ready row targets, preserving item order within each parent. Metadata-only
-and skipped selections can complete with zero opens. The producer controls how
-it fetches pages. It does not need to know GraphQL paths or bucket lifetimes.
+source reader and calls its `getNextPage()` method. If the step ran for twelve
+authors, each call returns one page with twelve entries, one per author in the
+original input order. An entry can contribute zero or more posts on that call.
+The executor serializes reads and pushes each batch to all ready row targets,
+preserving item order within each parent. Metadata-only and skipped selections
+can complete with zero opens. The producer controls how it fetches pages. It
+does not need to know GraphQL paths or bucket lifetimes.
 
 ## Collection consumption modes
 
