@@ -796,6 +796,11 @@ manages the rows it retains; the producer owns its internal buffers.
   field's initial payload and final list item are available. Release the gate
   and assert that all incremental work for the first field completes before the
   second field starts.
+- Queue two events on one subscription. Stream a list from the first event and
+  hold a nested defer open on its final item. With the second event available
+  and the client still pulling, verify that its first execution step has not
+  run. Release the defer and check that all incremental work for the first event
+  completes before execution begins for the second event.
 - Exercise GMC selections through at least two nested abstract types. Mix
   concrete types at both levels in the same result and give each parent
   distinguishable items and keyed data. Run the same operation with a producer
