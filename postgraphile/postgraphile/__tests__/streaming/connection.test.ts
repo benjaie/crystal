@@ -190,6 +190,27 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
   expect(reads[0]).not.toContain("as page limit");
 });
 
+it("uses the streamed edge page reads for deferred nodes", async () => {
+  const { data, sql } = await run(
+    parse(`{ allPeople(first: 5) {
+      edges @stream(initialCount: 2) { node { id } }
+      ... @defer { nodes { id } }
+    } }`),
+    {},
+    ({ allPeople }) => {
+      expect(allPeople.edges).toHaveLength(2);
+      expect(allPeople.nodes).toBeUndefined();
+    },
+  );
+  expect(data.allPeople.nodes).toHaveLength(5);
+  expect(data.allPeople.nodes).toEqual(
+    data.allPeople.edges.map((edge: { node: { id: number } }) => edge.node),
+  );
+  const reads = sql.filter((query) => query.includes('"c"."person"'));
+  expect(reads).toHaveLength(2);
+  expect(reads.every((query) => query.includes("as page limit"))).toBe(true);
+});
+
 it("resumes a declared composite order when the leading column repeats", async () => {
   const selection = `allCompoundKeys(orderBy: [PERSON_ID_1_ASC, PERSON_ID_2_ASC]) {
     nodes @stream(initialCount: 2) { personId1 personId2 }
