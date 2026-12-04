@@ -230,9 +230,9 @@ function onPrepare({ mode }: CollectionPreparation<ExportData>): void {
 }
 ```
 
-Once Gra*fast* calls `onPrepare`, it guarantees exactly one call to `onDestroy`
-if supplied, including when `onPrepare` itself throws. A preparation failure
-fails the GMC before any page or keyed-data read. The mode describes item
+If `onPrepare` throws, preparation fails before any page or keyed-data read. The
+call still counts for the
+[lifecycle guarantees](#graceful-close-and-destruction). The mode describes item
 retention by Gra*fast*. The producer controls buffering inside its own page and
 data reads.
 
@@ -435,24 +435,40 @@ targets can refer to one copy of the raw items.
 
 ### Graceful close and destruction
 
+For every spec Gra*fast* receives, including one received after request
+termination, the following guarantees apply:
+
+1. If supplied, `onDestroy()` is called exactly once.
+2. If supplied, `onPrepare(options)` is called at most once and must return
+   successfully before Gra*fast* first calls either `getFirstPage()` or
+   `getData(key)`.
+3. If supplied, `onClose()` is called exactly once if and only if Gra*fast*
+   invoked `onPrepare`. Entering `onPrepare` counts even if it throws. A spec
+   that omits `onPrepare` can serve reads and is destroyed without a close call.
+4. Destruction is terminal. Any `onClose` call precedes `onDestroy`. Once
+   destruction begins, Gra*fast* makes no further calls to the spec or its page
+   continuations. This also holds when `onDestroy` is absent.
+
 Gra*fast* stops issuing calls once every possible use of the GMC has either made
 its last request or been skipped. Exhausting the pages alone is insufficient
 while a deferred selection could still request keyed data.
 
-- **Normal completion.** Gra*fast* calls the optional synchronous `onClose()`
-  once to tell the producer it will receive no further page or data calls. Any
-  results already requested must still be allowed to finish. For example, if
-  `getData("firstItem")` is outstanding, preserve its query and client. Once
-  Gra*fast* has received or handled the rejection of every outstanding result,
-  it calls the optional synchronous `onDestroy()` exactly once. If nothing is
-  pending, destruction can follow close immediately. The same ordering applies
-  when the spec omits `onClose`.
+- **Normal completion.** When due, `onClose()` tells the producer it will
+  receive no further page or data calls. Any results already requested must
+  still be allowed to finish. For example, if `getData("firstItem")` is
+  outstanding, preserve its query and client. Once Gra*fast* has received or
+  handled the rejection of every outstanding result, it calls the optional
+  synchronous `onDestroy()` exactly once. If nothing is pending, destruction can
+  follow close immediately. The same ordering applies when the spec omits
+  `onClose`.
 - **Abandonment.** When the request aborts, delivery ends early, or the GMC has
-  no remaining consumers for pending or future work, Gra*fast* calls
-  `onDestroy()` immediately, even if a read is pending. This can happen directly
-  or during graceful close. Gra*fast* observes late rejections and discards late
-  results, including any returned continuation. A spec received after request
-  termination goes directly to destruction without preparation.
+  no remaining consumers for pending or future work, Gra*fast* calls any
+  outstanding `onClose()` due under rule 3, then invokes `onDestroy()` if
+  supplied, even if a read is pending. The two callbacks can run in the same
+  tick. An exception from `onClose` must still allow destruction to run.
+  Gra*fast* observes late rejections and discards late results, including any
+  returned continuation. A spec received after request termination goes directly
+  to destruction without preparation.
 - **Producer-owned work.** `onClose()` signals the start of graceful shutdown.
   Its void return supplies no asynchronous completion signal. Gra*fast* can
   track the promises returned to it. The producer owns any additional cleanup,
@@ -781,6 +797,13 @@ manages the rows it retains; the producer owns its internal buffers.
   with an abort during close: destruction happens once before the read settles,
   and a late rejection is observed. Include a pending page returning an unused
   continuation and a producer yielding its spec after abort.
+- Check callback order with `getFirstPage()` as the first read and again with
+  `getData(key)` as the first read. In both cases, preparation must finish
+  before the read begins.
+- Record callback order for a throwing `onPrepare`, a throwing `onClose` and an
+  abort before and after close. Check that each owed callback runs once,
+  destruction is last, and a spec with only `onClose` and `onDestroy` as
+  lifecycle hooks receives only `onDestroy`, even after successful reads.
 - Verify that skipping a target releases its retained items. For a trusted
   single-stream export with deferred page info, discard patches as they arrive
   and measure peak retained items across increasing export sizes. With bounded
