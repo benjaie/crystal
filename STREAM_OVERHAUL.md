@@ -39,9 +39,9 @@ does not need to know GraphQL paths or bucket lifetimes.
 - **Prefix** — the initial sequence of items from one parent's list. For the
   first fetch, take the greatest `initialCount` across all reachable streams
   sharing the GMC, including deferred streams. Request at least that many items
-  per list, or the whole list if it is shorter. If any data key needed up front
-  has the `"firstItem"` scheduling hint, raise a zero minimum to one. The key
-  can have any name. A stream can publish fewer items than Gra*fast* fetched.
+  per list, or the whole list if it is shorter. If a reachable data key uses the
+  `"firstItem"` scheduling hint, raise a zero minimum to one. The key can have
+  any name. A stream can publish fewer items than Gra*fast* fetched.
 - **Item bucket** — the runtime bucket in which Gra*fast* executes a batch of
   list items. It can contain items from several parents. A single source page
   can supply several item buckets.
@@ -162,6 +162,7 @@ asynchronous result, is:
 
 ```ts
 type CollectionDataKey<TData> = keyof TData & string;
+type CollectionDataPhase = "any" | "afterFirstPage" | "afterComplete";
 
 type CollectionMode =
   | "noPages"
@@ -172,7 +173,7 @@ type CollectionMode =
 
 interface CollectionPreparation<TData> {
   readonly mode: CollectionMode;
-  readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
+  readonly dataKeys: ReadonlyMap<CollectionDataKey<TData>, CollectionDataPhase>;
   /** Ceiling for the first page's requiredPrefixLength. */
   readonly maxPrefixLength: number;
 }
@@ -202,10 +203,12 @@ synchronously. It describes what **could** be requested, including reachable
 deferred selections. With `mode: "noPages"`, Gra*fast* will never call
 `getFirstPage()` on this GMC. Each of the other modes permits at most one call,
 shared by all item consumers. If those consumers are skipped, the traversal can
-remain unstarted. `dataKeys` is the read-only set of distinct keys collected
-during planning. With `dataKeys.size === 0`, the producer can skip all
-keyed-data bookkeeping. Use `dataKeys.has(key)` to check whether to track a
-particular key.
+remain unstarted only if no required keyed-data read needs a page milestone.
+`dataKeys` maps each reachable key to the earliest phase at which Gra*fast* can
+call `getData(key)` on this GMC. An absent key will never be requested. A
+present key might be skipped or requested later. Use `dataKeys.size` and
+`dataKeys.has(key)` for bookkeeping, and `dataKeys.get(key)` when the timing
+affects how the producer can serve the key.
 
 `onPrepare` receives `maxPrefixLength` as a ceiling across all reachable streams
 sharing this GMC, including deferred streams. `getFirstPage()` can request that
@@ -225,12 +228,25 @@ resolves to null, that stream will never start. Gra*fast* can release any items
 held solely for it and stop saving new items for it. The mode reported to the
 producer remains `streamWithReplay`.
 
-A producer serving a large export can reject a mode synchronously:
+A producer can use the map to decide whether to accept an unbounded export. For
+example, suppose its only expensive key is `lastItem`: the producer tracks the
+last item during paging, but an early read would force it to materialize. Given
+application limits on page size, projection and prefix:
 
 ```ts
-function onPrepare({ mode }: CollectionPreparation<ExportData>): void {
-  if (mode !== "streamOnly") {
-    throw new Error("This export requires streamOnly delivery.");
+function onPrepare({
+  mode,
+  dataKeys,
+  maxPrefixLength,
+}: CollectionPreparation<ExportData>): void {
+  if (reasonableBounds(limit)) return;
+  const lastItemPhase = dataKeys.get("lastItem");
+  if (
+    mode !== "streamOnly" ||
+    !reasonableBounds(maxPrefixLength) ||
+    (lastItemPhase !== undefined && lastItemPhase !== "afterComplete")
+  ) {
+    throw new Error("Use a smaller pagination limit for this selection.");
   }
 }
 ```
@@ -329,10 +345,12 @@ applicable GraphQL `initialCount` in that group. A sibling that needs the whole
 list causes materialization while each active stream keeps its delivery count.
 For the **first source read of a streamed GMC**, take the maximum of those
 counts across all reachable streams on the same GMC, including streams in later
-delivery groups. Use the directive values for this request. If an upfront
-selection needs a data key for which `dataHint(key)` returns `"firstItem"`,
-raise a zero maximum to one. A deferred whole-list selection still drains in its
-own phase. A stream on a different GMC contributes to that GMC's own first read.
+delivery groups. Use the directive values for this request. Include one in the
+maximum when a reachable selection, including a deferred one, uses the
+`"firstItem"` hint. While that requirement applies, both `maxPrefixLength` and
+the actual `requiredPrefixLength` are at least one, even when every stream has
+`initialCount: 0`. A deferred whole-list selection still drains in its own
+phase. A stream on a different GMC contributes to that GMC's own first read.
 
 This gives the producer one opportunity to fetch a prefix per parent before
 switching to tail pages of any distribution. Otherwise, even a deferred prefix
@@ -496,21 +514,44 @@ type CollectionDataHint = "immediate" | "firstItem" | "complete";
 dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
 ```
 
-`immediate` means cheap on receipt of the GMC. `firstItem` means each relevant
-list has supplied its first item or closed. A positive required prefix reaches
-this point on the first page. After a zero-prefix presence read, some open lists
-can still be waiting for their first item. `complete`, the default, means the
-collection has finished fetching.
+`immediate` means cheap on receipt of the GMC. With `firstItem` in use, the
+first page's required prefix guarantees a first item or a terminal outcome for
+every relevant list. `complete`, the default, means the collection has finished
+fetching.
 
-The executor considers both the hint and the phase that needs the value. A
-deferred `endCursor` can wait for a neighbouring stream to finish fetching. If
-the initial payload or an item projection requires the key, ask in time for that
-work to run. Wait for a milestone only when execution can reach it independently
-of the waiting target. Once called, `getData(key)` must answer or reject without
-waiting for a future executor action. It can fetch ahead, buffer items for page
-delivery or make a separate data query. Cross-page consistency is best effort
-and producer-defined. Consumers replaying an item see the same item the executor
-originally received.
+The producer's hint recommends when a call will be cheap. The phase returned to
+the producer in `onPrepare` is a guarantee. For `any`, the call can occur any
+time after preparation, including before `getFirstPage()`. For `afterFirstPage`,
+the key becomes eligible as soon as Gra*fast* receives the first page, including
+when `getFirstPage()` fulfils asynchronously. For `afterComplete`, wait until
+the traversal has ended and no further page can be requested. Neither milestone
+requires waiting for client delivery.
+
+Choose the floor before preparation, taking the earliest possible call across
+all consumers of the same key on this invocation. A sibling deferred `pageInfo`
+can receive an `afterComplete` floor when its only read of `lastItem` can wait
+for the stream to finish. An upfront alias of that key can require an `any`
+floor. The producer can then answer it with a cheap separate query if it has
+one. The scheduler must honour the advertised floor for the GMC's lifetime. For
+example, suppose edge projection fails halfway through the stream but a sibling
+deferred `endCursor` still needs `lastItem` with an `afterComplete` floor.
+Gra*fast* must finish paginating before calling `getData("lastItem")`. The
+keyed-data read now drives the traversal. Start it if necessary, or continue
+from the outstanding page or continuation. Discard items as they arrive if no
+item target needs them. This requires neither projecting more edges nor
+retaining the complete list. A source failure during the drain follows the usual
+collection error rules.
+
+Listing a key in `onPrepare` does not itself require a drain. If its selection
+is skipped too, or the request is aborted, the executor can abandon the
+traversal. Advertise `any` for keys in `noPages` mode, and choose an earlier
+floor during preparation if reaching the milestone would depend on the keyed
+result itself.
+
+Once called, `getData(key)` must answer or reject without waiting for a future
+executor action. It can fetch ahead, buffer items for page delivery or make a
+separate data query. Cross-page consistency is best effort and producer-defined.
+Consumers replaying an item see the same item the executor originally received.
 
 ### Client backpressure and scheduling
 
@@ -540,14 +581,15 @@ work as the client frees capacity, even with other results queued.
 Data dependencies determine when a bucket **can** run. Gra*fast* can also
 schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can
 have all its inputs, yet calling `getData("lastItem")` now could force the
-producer to fetch and retain the whole collection. With a `complete` hint, wake
-that bucket when the sibling GMC finishes fetching or terminates. It occupies no
-execution slot while waiting. If the bucket itself is needed to reach that
-milestone, drop the scheduling preference and request the data. Once the
-bucket's output is ready, enqueue it alongside stream results. The
-`streamAndMaterialize` source still drains eagerly for its whole-list target
-even while the client is paused. The scheduler can bound how far stream
-projection and publication run ahead of delivery independently of that fetch.
+producer to fetch and retain the whole collection. With an `afterComplete`
+floor, wake that bucket when the sibling GMC finishes fetching or terminates. It
+occupies no execution slot while waiting. If the bucket itself is needed to
+reach that milestone, account for the earlier call when assigning the key's
+floor before preparation. Once the bucket's output is ready, enqueue it
+alongside stream results. The `streamAndMaterialize` source still drains eagerly
+for its whole-list target even while the client is paused. The scheduler can
+bound how far stream projection and publication run ahead of delivery
+independently of that fetch.
 
 ### Item buckets and nested work
 
@@ -772,6 +814,10 @@ manages the rows it retains; the producer owns its internal buffers.
 - Schedule a sibling deferred `pageInfo` with a `complete` hint. Verify that the
   GMC continues paging, the data read begins after source completion and the
   deferred result is delivered through the same result iterator.
+- End the only item stream early while a sibling still needs an `afterComplete`
+  key. Check that Gra*fast* drains the same traversal without projecting
+  discarded items and calls `getData` only after the final page. Repeat with the
+  key skipped too and check that no further page is requested.
 - Gate a slow field beside a deferred stream with an initial count of two. Give
   the upfront alias an initial count of zero. Check that preparation and the
   first read both request two per list and the initial payload has empty lists.
@@ -783,6 +829,14 @@ manages the rows it retains; the producer owns its internal buffers.
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
   materialization before fetching and is destroyed once.
+- For the same `streamOnly` export, check the advertised floor and actual call
+  order for a deferred `endCursor`, an upfront `endCursor`, and both aliases
+  together. Verify that a producer requiring `afterComplete` for `lastItem` can
+  reject the early call before fetching. Include a data-only path. For a
+  deferred key with an `afterFirstPage` floor and a stream with
+  `initialCount: 0`, check that the first read requests one item per list, the
+  key waits while that read is pending, and no continuation is needed to make it
+  eligible.
 - Exercise a spec that supplies only `getFirstPage()`. Check that items are
   delivered and that metadata and requested keyed data yield `undefined` for
   every parent.
