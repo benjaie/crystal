@@ -63,19 +63,19 @@ item consumer and the mode is `null`.
   ordinary dependent receives the complete array for its parent, or its null or
   error. Only then can dependent steps and list-item layers run.
 - **`streamOnly`** applies when all item consumers stream and can receive items
-  together from the start. Fetch the initial prefix, then advance under client
-  backpressure. Once a batch finishes, its items can be released. Several output
-  plans can share this mode when they consume the same item batches. With a
-  bounded initial prefix, source pages and in-flight work, retained items stay
-  bounded as the export grows.
+  together from the start. Fetch the initial prefix, then advance under
+  request-wide backpressure. Once a batch finishes, its items can be released.
+  Several output plans can share this mode when they consume the same item
+  batches. With a bounded initial prefix, source pages and in-flight work,
+  retained items stay bounded as the export grows.
 - **`streamWithReplay`** applies when all item consumers stream and a target can
   start later than its siblings. When a delayed target becomes ready, Gra*fast*
   pushes the entire retained prefix to it once. Every subsequent batch goes to
   all active targets together. Once the last reachable target has received the
   prefix or been skipped, Gra*fast* releases the replay cache and distributes
-  further batches as in `streamOnly`. Client demand drives the single reader
-  throughout. If a target starts after source exhaustion, peak retention can
-  equal `streamAndMaterialize`.
+  further batches as in `streamOnly`. The request scheduler advances the single
+  reader under the same backpressure. If a target starts after source
+  exhaustion, peak retention can equal `streamAndMaterialize`.
 - **`streamAndMaterialize`** applies when items stream in one phase and a later
   phase needs the whole list. Fetch the initial prefix. Once that phase
   completes, eagerly drain the same reader independently of client pulls.
@@ -418,18 +418,55 @@ work to run. Wait for a milestone only when execution can reach it independently
 of the waiting target. Once called, `getData(key)` must answer or reject without
 waiting for a future executor action. It can fetch ahead, buffer items for page
 delivery or make a separate data query. Cross-page consistency is best effort
-and producer-defined. Consumers replaying a item see the same item the executor
+and producer-defined. Consumers replaying an item see the same item the executor
 originally received.
 
-### Item buckets and backpressure
+### Client backpressure and scheduling
+
+After the initial payload, the client pulls from one result iterator for the
+whole operation. A call to `next()` asks for the next publishable payload from
+any stream or defer. If results are already queued, return them promptly in a
+legal envelope. If none are ready, let independent runnable branches advance
+concurrently within the request's capacity. The first publishable result
+satisfies the pull. Other work already in flight can finish and enqueue its
+results for later pulls. Preserve list order and announce pending work before
+publishing results that refer to it.
+
+Schedule work by branch of the execution tree. For example, suppose one
+list-item bucket contains 100 posts and each post selects
+`... @defer { commentCount }`. Those posts occupy 100 positions in one parent
+bucket. As a starting policy, put the ready positions for that defer layer into
+one child bucket so its steps can compute the counts in a batch. If more
+positions in that parent bucket become ready for the same defer layer, let the
+running batch finish before starting the next. Independent branches can use
+available capacity while the count lookup waits on I/O. The useful degree of
+sibling concurrency needs measurement.
+
+Bound work in flight and completed results awaiting delivery across the request.
+Leave room for work already admitted to enqueue its results. Resume admitting
+work as the client frees capacity, even with other results queued.
+
+Data dependencies determine when a bucket **can** run. Gra*fast* can also
+schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can
+have all its inputs, yet calling `getData("lastItem")` now could force the
+producer to fetch and retain the whole collection. With a `complete` hint, wake
+that bucket when the sibling GMC finishes fetching or terminates. It occupies no
+execution slot while waiting. If the bucket itself is needed to reach that
+milestone, drop the scheduling preference and request the data. Once the
+bucket's output is ready, enqueue it alongside stream results. The
+`streamAndMaterialize` source still drains eagerly for its whole-list target
+even while the client is paused. The scheduler can bound how far stream
+projection and publication run ahead of delivery independently of that fetch.
+
+### Item buckets and nested work
 
 Gra*fast* executes list items breadth-first across parents. Execute all items
 due in the initial payload together. For a subsequent streamed item bucket,
 target 1,000 ready items in total. In parent-index order take as many buffered
 items as fit, skipping parents without ready items. With 750 ready for each of
 two parents, one bucket takes 750 and 250. The next can start with the second
-parent's remaining 500. A ready slice can run while a later source page is
-pending. Compatible aliases share these item positions.
+parent's remaining 500. A ready slice can run immediately. Compatible aliases
+share these item positions.
 
 The target applies to streamed tails. An ordinary nested list executes all its
 items together: 1,000 streamed posts each with 20 ordinary comments yield a
@@ -439,13 +476,23 @@ Run each output plan when all steps it reads in the relevant buckets have
 completed and written their values and flags. This includes copied inputs,
 child-bucket results and dependencies for announcing nested work. Aliases
 selecting IDs and slow comment counts can share an item bucket while publishing
-their ready results independently. Finish the current batch's item execution
-before projecting the next batch for that stream. Batch the descendant work
-across parents. Allow up to two parent batches per stream with outstanding
-descendant work, including nested defers; then wait for one to finish. Client
-backpressure applies before each stream batch. A whole-list target can continue
-fetching into the shared cache during that wait. Initial payload latency takes
-priority over starting every nested defer at the earliest possible moment.
+their ready results independently.
+
+For `streamOnly` and `streamWithReplay`, finish the nested execution spawned by
+the current page before calling `getNextPage()` again on that GMC. This includes
+nested streams and defers, recursively. A large page can feed several item
+buckets. Process its items in bounded batches, giving their descendants priority
+so intermediate values can be released. A ready patch can be published
+immediately. Execution is complete once the work has finished or been skipped
+and its results have been handed to the publisher.
+
+The scope of this rule is the active item subtree. An unrelated stream can
+advance while an item's deferred field waits on I/O. A sibling `pageInfo`
+scheduled for source completion, or a delayed replay target awaiting its
+handoff, can still start later. Neither holds the current page open. For
+`streamAndMaterialize`, the whole-list target drives its eager fetch while
+stream projection remains bounded. Initial payload latency takes priority over
+starting nested work.
 
 ## GraphQL planning and delivery
 
@@ -582,6 +629,19 @@ Gra*fast* manages the rows it retains; the producer owns its internal buffers.
   after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
   reads and projections to check initial latency, backpressure, early
   publication and independent full-list fetching.
+- Gate a stream read and an independent defer. With one client pull pending,
+  release either gate and verify its result is delivered while the other stays
+  blocked. Let the second finish between pulls and check that the next pull can
+  return its queued result immediately. Pause pulls to check that incremental
+  execution stays within the request's execution and output queue limits.
+- For both `streamOnly` and `streamWithReplay`, gate a defer inside a nested
+  stream. Check that an unrelated stream can publish while the gate is closed
+  and that the parent GMC receives no further page request. Release the gate and
+  check that the parent can resume under client demand. Include a source page
+  large enough to feed multiple item buckets.
+- Schedule a sibling deferred `pageInfo` with a `complete` hint. Verify that the
+  GMC continues paging, the data read begins after source completion and the
+  deferred result is delivered through the same result iterator.
 - Gate a slow field beside a deferred stream with an initial count of two. Give
   the upfront alias an initial count of zero. Check that preparation and the
   first read both request two per list and the initial payload has empty lists.
