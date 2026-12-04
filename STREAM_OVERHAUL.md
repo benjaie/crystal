@@ -176,15 +176,19 @@ interface CollectionPreparation<TData> {
 }
 
 interface MaterializableCollectionSpec<TItem, TData, TMeta> {
-  readonly meta: TMeta;
+  readonly meta?: TMeta;
   onPrepare?(options: CollectionPreparation<TData>): void;
   pages(): CollectionPages<TItem>;
-  getData<TKey extends CollectionDataKey<TData>>(
+  getData?<TKey extends CollectionDataKey<TData>>(
     key: TKey,
   ): PromiseOrDirect<readonly ExecutionResultValue<TData[TKey]>[]>;
   onDestroy?(): void;
 }
 ```
+
+Only `pages()` is required. If the spec omits `meta`, `$producer.getMeta()`
+yields `undefined`. If it omits `getData`, `$producer.get(key)` yields
+`undefined` for every parent and every requested key.
 
 Before any page or keyed-data request, Gra*fast* calls the optional `onPrepare`
 synchronously. It describes what **could** be requested, including reachable
@@ -215,9 +219,11 @@ function onPrepare({ mode }: CollectionPreparation<ExportData>): void {
 }
 ```
 
-A preparation failure fails the GMC before any page or keyed-data read and still
-triggers destruction exactly once. The mode describes item retention by
-Gra*fast*. The producer controls buffering inside its own page and data reads.
+Once Gra*fast* calls `onPrepare`, it guarantees exactly one call to `onDestroy`
+if supplied, including when `onPrepare` itself throws. A preparation failure
+fails the GMC before any page or keyed-data read. The mode describes item
+retention by Gra*fast*. The producer controls buffering inside its own page and
+data reads.
 
 ### What a step receives
 
@@ -720,6 +726,8 @@ manages the rows it retains; the producer owns its internal buffers.
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
   materialization before fetching and is destroyed once.
+- Exercise a spec that supplies only `pages()`. Check that items are delivered
+  and that metadata and requested keyed data yield `undefined` for every parent.
 - Start the last delayed target while a page read is pending. Verify that it
   receives the entire retained prefix once and the executor drops its replay
   reference before the target finishes projection. Complete the pending read and
