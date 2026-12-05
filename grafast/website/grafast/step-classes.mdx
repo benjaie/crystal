@@ -156,11 +156,13 @@ list. If your source supplies a synchronous iterable, convert it to an array
 in the step, for example with `Array.from(source)`. <Grafast /> accesses the
 items by index. The array can contain promises for individual items.
 
-<Grafast /> waits for every promise in the array to settle before dependent
-steps run, even with `@stream(initialCount: 0)`. For a list in the initial
-payload, this means delivery waits for the whole array.
+An ordinary list step completes the whole list up front, with or without
+`@stream`. <Grafast /> settles every item promise before dependent steps run.
+With `@stream`, the list-item layer can then execute child fields and deliver
+the items in batches.
 
-A materializable collection can return a promise for a whole page. The
+Only a materializable collection can fetch further source items on demand.
+It can return a promise for a whole page. The
 producer must resolve every item before it supplies that page. Promises inside
 a page's item arrays are unsupported.
 
