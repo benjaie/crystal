@@ -319,29 +319,31 @@ gets an array (or `null` for a null list). A step that consumes a list item gets
 the item itself. Descendant buckets copy these values just as they would for any
 other list.
 
-Ordinary list steps can yield arrays or synchronous iterables. Deprecate async
-iterables yielded by ordinary steps in list positions. Remove this option from
-the public TypeScript list result types immediately. For one release, warn the
-first time each step instance yields one and materialize it as before. In the
-next release, report an execution error on every occurrence. In the following
-release, remove the experimental async iterable handling from this path.
-Materialize synchronous iterables in list positions up front. Arrays can contain
-promises; settle all their elements before step completion, even for
-`initialCount: 0`. Promises as values within other iterables are unsupported.
-Preserve an iterable object's identity in an ordinary object position. A
-streamed list-item layer can execute incrementally from a materialized array. A
-GMC can also fetch incrementally.
+Ordinary list steps yield arrays. A step backed by a synchronous iterable
+materializes it itself so Gra*fast* can index the array directly. Deprecate
+async iterables yielded by ordinary steps in list positions. Remove this option
+from the public TypeScript list result types immediately. For one release, warn
+the first time each step instance yields one and materialize it as before. In
+the next release, report an execution error on every occurrence. In the
+following release, remove the experimental async iterable handling from this
+path. A list array yielded by an ordinary `execute()` can contain promises for
+individual items. Gra*fast* settles them before the step completes, even for
+`initialCount: 0`. A legacy step yielding an async iterable must supply the item
+itself in each iterator result. Preserve an iterable object's identity in an
+ordinary object position. A streamed list-item layer can execute incrementally
+from a materialized array. A GMC can also fetch incrementally.
 
-In GraphQL.js resolver emulation, `GraphQLResolverStep` remains an ordinary
-step. At a list position that can stream, the planner adds a `GraphQLListStep`.
-It extends `MaterializableCollectionStep` and consumes the raw list values
-before eager iterable materialization. Its `execute()` yields one spec for the
-batch. For example, the same resolver can yield an array for Alice, an async
-iterable for Bob and `null` for Carol. The adapter can supply Alice's existing
-array and Carol's null on the first page and resume Bob's iterator on later
-pages. Ordinary list completion suffices where streaming is never needed. The
-subscription event source has its own lifecycle. Lists within each event use the
-same completion rules as query fields.
+GraphQL.js resolver emulation accepts arrays, synchronous iterables and async
+iterables at list positions, with or without `@stream`. `GraphQLResolverStep`
+remains an ordinary step. At a list position that can stream, the planner adds a
+`GraphQLListStep`. It extends `MaterializableCollectionStep` and consumes the
+raw list values before eager iterable materialization. Its `execute()` yields
+one spec for the batch. For example, the same resolver can yield an array for
+Alice, an async iterable for Bob and `null` for Carol. The adapter can supply
+Alice's existing array and Carol's null on the first page and resume Bob's
+iterator on later pages. Ordinary list completion suffices where streaming is
+never needed. The subscription event source has its own lifecycle. Lists within
+each event use the same completion rules as query fields.
 
 ## Page contract
 
@@ -365,9 +367,11 @@ Gra*fast* calls each returned page's `next` **at most once**. The producer can
 reuse the same function on successive pages. A skipped or cancelled traversal
 can leave a continuation unused. After a call throws or rejects, that
 continuation is spent. Synchronous reads stay synchronous; one promise can cover
-an asynchronous page for the entire batch. `results.length === details.count` on
-every read. The same index always refers to the same parent. Different parents
-can contribute different numbers of items.
+an asynchronous page for the entire batch. A GMC producer must resolve all items
+before returning or fulfilling the page. Promises within a page's item arrays
+are unsupported. `results.length === details.count` on every read. The same
+index always refers to the same parent. Different parents can contribute
+different numbers of items.
 
 For an `isSyncAndSafe` producer, `getFirstPage()` must return a terminal page
 synchronously (`next: false`), even for a zero-length prefix request. Each array
@@ -877,9 +881,9 @@ manages the rows it retains; the producer owns its internal buffers.
 - Return a gated async generator from an emulated list resolver. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
   second is gated. Without streaming, verify that completion waits for both. Mix
-  arrays, async iterables and null lists across parents in one batch. Exercise
-  cancellation with an open iterator and a later iterator failure for one parent
-  while another parent's list succeeds.
+  arrays, synchronous iterables, async iterables and null lists across parents
+  in one batch. Exercise cancellation with an open iterator and a later iterator
+  failure for one parent while another parent's list succeeds.
 - Use a producer that fails on a second `getFirstPage()` call or repeat use of a
   page's continuation. Exercise all five modes, including zero page reads for
   `noPages`. Cover skipped items, shared aliases, deferred streams starting
