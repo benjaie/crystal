@@ -326,12 +326,14 @@ from the public TypeScript list result types immediately. For one release, warn
 the first time each step instance yields one and materialize it as before. In
 the next release, report an execution error on every occurrence. In the
 following release, remove the experimental async iterable handling from this
-path. A list array yielded by an ordinary `execute()` can contain promises for
-individual items. Gra*fast* settles them before the step completes, even for
-`initialCount: 0`. A legacy step yielding an async iterable must supply the item
-itself in each iterator result. Preserve an iterable object's identity in an
-ordinary object position. A streamed list-item layer can execute incrementally
-from a materialized array. A GMC can also fetch incrementally.
+path.
+
+An ordinary `execute()` completes the whole list up front, with or without
+`@stream`. Gra*fast* settles every promise in a list array and drains a legacy
+async iterable before the step completes. Each iterator result must supply the
+item itself. Preserve an iterable object's identity in an ordinary object
+position. A streamed list-item layer can project and deliver the materialized
+items in batches. Only a GMC can fetch further source items between batches.
 
 GraphQL.js resolver emulation accepts arrays, synchronous iterables and async
 iterables at list positions, with or without `@stream`. `GraphQLResolverStep`
