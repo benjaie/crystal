@@ -156,6 +156,54 @@ for (const useAsyncIterable of [false, true]) {
   });
 }
 
+it("only walks synchronous iterables returned by a GraphQL resolver", async () => {
+  let iteratorLookups = 0;
+  const source = {
+    get [Symbol.iterator]() {
+      iteratorLookups++;
+      return function* () {
+        yield 1;
+        yield 2;
+      };
+    },
+  };
+  class NativeListStep extends Step<number[]> {
+    isSyncAndSafe = false;
+    execute({ indexMap }: ExecutionDetails): ExecutionResults<number[]> {
+      // @ts-expect-error An iterable alone cannot represent a native list.
+      return indexMap(() => source);
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { native: [Int!] resolved: [Int!] page: Page } type Page { nodes: [Int!] }",
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          native: () => new NativeListStep(),
+          resolved: { resolve: () => source },
+          page: () => connection(new NativeListStep()),
+        },
+      },
+    },
+  });
+  for (const directive of ["", "@stream"]) {
+    const result = await grafast({ schema, source: `{ native ${directive} }` });
+    expect(result)
+      .to.have.nested.property("errors[0].path")
+      .deep.equal(["native"]);
+    expect(result).to.have.nested.property("data.native", null);
+    expect(iteratorLookups).to.equal(0);
+  }
+  const page = await grafast({ schema, source: "{ page { nodes } }" });
+  expect(page).to.have.nested.property("errors[0].path").deep.equal(["page"]);
+  expect(page).to.have.nested.property("data.page", null);
+  expect(iteratorLookups).to.equal(0);
+  const result = await grafast({ schema, source: "{ resolved }" });
+  expect(result).to.deep.equal({ data: { resolved: [1, 2] } });
+});
+
 it("warns once per planned list step across parents and requests", async () => {
   async function* numbers(value: number) {
     yield value;

@@ -1,4 +1,4 @@
-import { isAsyncIterable, isIterable } from "iterall";
+import { isAsyncIterable } from "iterall";
 
 import * as assert from "../assert.ts";
 import type { LayerPlan } from "../engine/LayerPlan.ts";
@@ -6,6 +6,7 @@ import {
   currentFieldStreamDetails,
   currentLayerPlan,
 } from "../engine/lib/withGlobalLayerPlan.ts";
+import { flagError } from "../error.ts";
 import type {
   BaseGraphQLArguments,
   ExecutionDetails,
@@ -359,7 +360,6 @@ interface ConnectionResult<TItem> {
   hasPreviousPage: PromiseOrDirect<boolean>;
   items:
     | ReadonlyArray<MaybeIndexed<TItem>>
-    | Iterable<MaybeIndexed<TItem>>
     | AsyncIterable<MaybeIndexed<TItem>>;
 }
 
@@ -400,14 +400,12 @@ export class ConnectionStep<
     TEdgeDataStep
   >,
   TCursorValue = string,
-  TCollectionStep extends
-    | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
-    | Step<Iterable<TItem>> = StepRepresentingList<
+  TCollectionStep extends StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
     TCursorValue
-  >,
+  > = StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>,
 > extends Step<ConnectionResult<TItem> | null> {
   static $$export = {
     moduleName: "grafast",
@@ -948,7 +946,12 @@ export class ConnectionStep<
         if (result == null) {
           return null;
         }
-        if (!Array.isArray(result.items) && isAsyncIterable(result.items)) {
+        if (result.items != null && !Array.isArray(result.items)) {
+          if (!isAsyncIterable(result.items)) {
+            return flagError(
+              new Error("Expected an array for connection items."),
+            );
+          }
           warnAsyncIterableList(this.dependencies[this.collectionDepId]);
         }
         const awaitFlags =
@@ -980,56 +983,24 @@ export class ConnectionStep<
 
       // The value is either a list of items, or an object that contains the
       // `items` key.
-      let mode: Mode = MODE_NULL;
-      let collection:
-        | Array<TItem>
-        | Iterable<TItem>
-        | AsyncIterable<TItem>
-        | null = null;
-      if (collectionValue == null) {
-        mode = MODE_NULL;
-      } else if (Array.isArray(collectionValue)) {
-        collection = collectionValue;
-        mode = MODE_ARRAY;
-      } else if (isIterable(collectionValue)) {
-        collection = collectionValue; // [Symbol.iterator]();
-        mode = MODE_ITERABLE;
-      } else if (isAsyncIterable(collectionValue)) {
-        collection = collectionValue; //[Symbol.asyncIterator]();
-        mode = MODE_ASYNC_ITERABLE;
-      } else if (
+      const collection =
+        !Array.isArray(collectionValue) &&
+        collectionValue != null &&
         typeof collectionValue === "object" &&
-        "items" in collectionValue
-      ) {
-        const items = collectionValue.items;
-        if (items == null) {
-          mode = MODE_NULL;
-        } else if (Array.isArray(items)) {
-          collection = items;
-          mode = MODE_ARRAY;
-        } else if (isIterable(items)) {
-          collection = items; // [Symbol.iterator]();
-          mode = MODE_ITERABLE;
-        } else if (isAsyncIterable(items)) {
-          collection = items; // [Symbol.asyncIterator]();
-          mode = MODE_ASYNC_ITERABLE;
-        } else {
-          // WTF?
-          mode = MODE_NULL;
+        "items" in collectionValue &&
+        !isAsyncIterable(collectionValue)
+          ? collectionValue.items
+          : collectionValue;
+      if (collection == null) return null;
+      if (!Array.isArray(collection)) {
+        if (!isAsyncIterable(collection)) {
+          return flagError(
+            new Error("Expected an array for connection items."),
+          );
         }
-      } else {
-        // WTF?
-        mode = MODE_NULL;
-      }
-      if (mode === MODE_NULL || collection === null) {
-        return null;
-      }
-
-      if (mode === MODE_ASYNC_ITERABLE) {
         warnAsyncIterableList(this.dependencies[this.collectionDepId]);
       }
-      const result = makeProcessedCollection(
-        mode,
+      const result = makeProcessedCollection<TItem>(
         collection,
         params,
         !this.collectionPaginationSupport?.cursor,
@@ -1052,18 +1023,8 @@ export class ConnectionStep<
   }
 }
 
-const MODE_NULL = 0;
-const MODE_ARRAY = 1;
-const MODE_ITERABLE = 2;
-const MODE_ASYNC_ITERABLE = 3;
-type Mode =
-  | typeof MODE_NULL
-  | typeof MODE_ARRAY
-  | typeof MODE_ITERABLE
-  | typeof MODE_ASYNC_ITERABLE;
 function makeProcessedCollection<TItem>(
-  mode: Exclude<Mode, typeof MODE_NULL>,
-  collection: Array<TItem> | Iterable<TItem> | AsyncIterable<TItem>,
+  collection: TItem[] | AsyncIterable<TItem>,
   params: PaginationParams<any>,
   wrapIndicies: boolean,
 ): ConnectionResult<TItem> {
@@ -1085,12 +1046,9 @@ function makeProcessedCollection<TItem>(
   }
 
   let hasNext: boolean | PromiseLike<boolean>;
-  let items:
-    | Array<MaybeIndexed<TItem>>
-    | Iterable<MaybeIndexed<TItem>>
-    | AsyncIterable<MaybeIndexed<TItem>>;
-  if (mode === MODE_ARRAY) {
-    const array = collection as TItem[];
+  let items: Array<MaybeIndexed<TItem>> | AsyncIterable<MaybeIndexed<TItem>>;
+  if (Array.isArray(collection)) {
+    const array = collection;
     let start = Math.min(Math.max(__skipOver, 0), array.length);
     let end =
       __limit === null
@@ -1334,14 +1292,12 @@ export function connection<
     TEdgeDataStep
   >,
   TCursorValue = any,
-  TCollectionStep extends
-    | StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>
-    | Step<Iterable<TItem>> = StepRepresentingList<
+  TCollectionStep extends StepRepresentingList<
     TItem,
     TNodeStep,
     TEdgeStep,
     TCursorValue
-  >,
+  > = StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>,
   TFieldArgs extends BaseGraphQLArguments = any,
 >(
   step: TCollectionStep,
@@ -1392,7 +1348,7 @@ export type ItemsStep<TStep extends StepRepresentingList<any>> =
   TStep extends StepWithItems ? ReturnType<TStep["items"]> : TStep;
 
 export function itemsOrStep<
-  T extends Step<Maybe<readonly any[] | Iterable<any>>> | StepWithItems,
+  T extends Step<Maybe<readonly any[]>> | StepWithItems,
 >($step: T): Step<Maybe<readonly any[]>> {
   return "items" in $step && typeof $step.items === "function"
     ? $step.items()
@@ -1823,7 +1779,7 @@ export class ConnectionItemsStep extends Step {
 }
 
 async function iterableToArray<T>(
-  input: Iterable<T> | AsyncIterable<T>,
+  input: readonly T[] | AsyncIterable<T>,
 ): Promise<ReadonlyArray<T>> {
   const items: T[] = [];
   for await (const item of input) {

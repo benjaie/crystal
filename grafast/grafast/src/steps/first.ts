@@ -1,4 +1,7 @@
+import { isAsyncIterable } from "iterall";
+
 import { $$deepDepSkip } from "../constants.ts";
+import { flagError } from "../error.ts";
 import type {
   ExecutionDetails,
   GrafastResultsList,
@@ -51,7 +54,9 @@ export class FirstStep<TData> extends Step<TData> {
       const val = values0.at(i);
       if (val == null) return val;
       if (Array.isArray(val)) return val[0];
-      // Iterable? Return the first entry
+      if (!isAsyncIterable(val)) {
+        return flagError(new Error("Expected an array for list items."));
+      }
       return (async () => {
         for await (const e of val) {
           return e;
@@ -81,8 +86,7 @@ export class FirstStep<TData> extends Step<TData> {
  *
  * @param plan - the list plan
  * @param array - set this true if the plan represents an array (or
- * null/undefined) - i.e. it' won't be an (async) iterable - to enable greater
- * optimization
+ * null/undefined). False enables the legacy async iterable fallback.
  */
 export function first<TData>(
   plan: StepRepresentingList<TData>,
