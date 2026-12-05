@@ -365,7 +365,10 @@ export function executeBucket(
                   flags | FLAG_ERROR,
                 ),
             );
-          } else if (isIterable(rawValue)) {
+          } else if (
+            finishedStep instanceof GraphQLResolverStep &&
+            isIterable(rawValue)
+          ) {
             try {
               const items: any[] = [];
               for (const item of rawValue) {
