@@ -149,11 +149,11 @@ export type ExecutionResultValue<T> =
 export type GrafastResultsList<TData> = ReadonlyArray<
   PromiseOrDirect<ExecutionResultValue<TData>>
 >;
-type ListItemValue<TData> = ExecutionResultValue<
-  TData extends readonly (infer TItem)[] ? TItem : never
->;
+type ListExecutionResult<TData> = TData extends readonly (infer TItem)[]
+  ? ReadonlyArray<PromiseOrDirect<ExecutionResultValue<TItem>>>
+  : never;
 export type AwaitedExecutionResults<TData> = ReadonlyArray<
-  PromiseOrDirect<ExecutionResultValue<TData> | Iterable<ListItemValue<TData>>>
+  PromiseOrDirect<ExecutionResultValue<TData> | ListExecutionResult<TData>>
 >;
 export type ExecutionResults<TData> =
   | PromiseOrDirect<
@@ -481,9 +481,8 @@ export interface StepOptions {
    */
   stream: StepStreamOptions | true | null;
   /**
-   * Should we walk an iterable if presented. This is important because we
-   * don't want to walk things like Map/Set except if we're doing it as part of
-   * a list step.
+   * This value is used as a list or subscription source. Ordinary list steps
+   * yield arrays. Resolver emulation can also complete synchronous iterables.
    */
   walkIterable: boolean;
 }

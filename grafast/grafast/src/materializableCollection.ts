@@ -11,6 +11,7 @@ export interface CollectionPreparation<TData> {
   readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
 }
 
+/** The page can arrive asynchronously. Its item arrays must contain resolved values. */
 export type CollectionPageEntry<TItem> =
   | readonly ExecutionResultValue<TItem>[]
   | null
