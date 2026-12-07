@@ -998,7 +998,7 @@ export class OperationPlan {
           );
         },
       );
-      subscribeStep._stepOptions.stream = stepStreamOptions;
+      subscribeStep._stepOptions.subscriptionSource = true;
       subscribeStep._stepOptions.walkIterable = true;
 
       this.rootLayerPlan.setRootStep(subscribeStep);
@@ -3191,15 +3191,9 @@ export class OperationPlan {
       }
       assertStep(step);
 
-      // `undefined` for non-lists (?)
-      if (stepStreamOptions !== undefined) {
-        // `null` is fine! `undefined` is not.
-        step._stepOptions.stream = stepStreamOptions;
-
-        if (streamDetails === true) {
-          // Subscriptions need to be informed to walkIterable
-          step._stepOptions.walkIterable = true;
-        }
+      if (streamDetails === true) {
+        step._stepOptions.subscriptionSource = true;
+        step._stepOptions.walkIterable = true;
       }
       return {
         step,
@@ -3565,7 +3559,7 @@ export class OperationPlan {
       return EMPTY_ARRAY;
     }
 
-    if (step._stepOptions.stream === true) return EMPTY_ARRAY;
+    if (step._stepOptions.subscriptionSource) return EMPTY_ARRAY;
 
     if (this.stepTracker.internalDependencies.has(step)) {
       // PERF: we need to set up correct tracking, then internal deps can be deduped
@@ -3599,7 +3593,7 @@ export class OperationPlan {
           possiblyPeer.implicitSideEffectStep === implicitSideEffectStep &&
           possiblyPeer.isSyncAndSafe === isSyncAndSafe &&
           isPeerLayerPlan(possiblyPeer.layerPlan, layerPlan) &&
-          possiblyPeer._stepOptions.stream !== true &&
+          !possiblyPeer._stepOptions.subscriptionSource &&
           possiblyPeer.peerKey === peerKey
         ) {
           if (allPeers === null) {
@@ -3638,7 +3632,7 @@ export class OperationPlan {
           rawPossiblyPeer.hasSideEffects ||
           rawPossiblyPeer.implicitSideEffectStep !== implicitSideEffectStep ||
           rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-          rawPossiblyPeer._stepOptions.stream === true ||
+          rawPossiblyPeer._stepOptions.subscriptionSource ||
           rawPossiblyPeer.constructor !== stepConstructor ||
           rawPossiblyPeer.peerKey !== peerKey
         ) {
@@ -3708,7 +3702,7 @@ export class OperationPlan {
               rawPossiblyPeer.implicitSideEffectStep !==
                 implicitSideEffectStep ||
               rawPossiblyPeer.isSyncAndSafe !== isSyncAndSafe ||
-              rawPossiblyPeer._stepOptions.stream === true ||
+              rawPossiblyPeer._stepOptions.subscriptionSource ||
               rawPossiblyPeer.constructor !== stepConstructor ||
               rawPossiblyPeer.peerKey !== peerKey
             ) {
@@ -4244,11 +4238,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       winner.polymorphicPaths = polymorphicPaths;
     }
 
-    // Equivalent steps cannot be streaming; so we can no longer stream either.
-    if (equivalentSteps.length > 0) {
-      winner._stepOptions.stream = null;
-    }
-
     // Give the steps a chance to pass their responsibilities to the winner.
     if (winner !== step) {
       const wasLocked = isDev && unlock(step);
@@ -4411,8 +4400,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       return step;
     }
 
-    // We know if it's streaming or not based on the LayerPlan it's contained within.
-    // const stepOptions = step._stepOptions;
     let meta;
     if (step.optimizeMetaKey !== undefined) {
       meta = this.optimizeMeta.get(step.optimizeMetaKey);
@@ -4422,15 +4409,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       }
     }
     const wasLocked = isDev && unlock(step);
-    const replacementStep = step.optimize({
-      stream:
-        step._stepOptions.stream != null
-          ? {
-              // We could add more details here, but for now we don't really need them?
-            }
-          : null,
-      meta,
-    });
+    const replacementStep = step.optimize({ meta });
     if (wasLocked) lock(step);
     if (replacementStep == null) {
       throw new Error(
@@ -4574,14 +4553,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     for (const step of this.stepTracker.activeSteps) {
       const wasLocked = isDev && unlock(step);
       step.finalize();
-      if (
-        step._stepOptions.stream != null &&
-        !(step instanceof MaterializableCollectionStep)
-      ) {
-        // A legacy step can yield an async iterable. A collection producer's
-        // sync contract also applies when the field is streamed.
-        step.isSyncAndSafe = false;
-      }
+      if (step._stepOptions.subscriptionSource) step.isSyncAndSafe = false;
       if (wasLocked) lock(step);
       assertFinalized(step);
       if (isDev && this.stepTracker.stepCount !== initialStepCount) {
@@ -5240,7 +5212,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     function printStep(step: Step): GrafastPlanStepJSONv1 {
       const metaString = step.toStringMeta();
       const sstep = sudo(step);
-      const { stream } = step._stepOptions;
       return {
         id: step.id,
         stepClass: step.constructor.name,
@@ -5261,12 +5232,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         supportsUnbatched:
           typeof (step as any).unbatchedExecute === "function" || undefined,
         hasSideEffects: step.hasSideEffects || undefined,
-        stream:
-          stream === true
-            ? {}
-            : stream
-              ? { initialCountStepId: stream.initialCountStepId }
-              : undefined,
+        stream: step._stepOptions.subscriptionSource ? {} : undefined,
         extra: step.planJSONExtra(),
       };
     }
@@ -5702,10 +5668,8 @@ type QueueTuple<T extends CommonPlanningDetails> = [
 ];
 
 function isSafeForUnbatched(step: UnbatchedExecutableStep): boolean {
-  // Never run (potential) stream steps as unbatched, otherwise they won't be
-  // able to stream!
-  if (step._stepOptions.walkIterable || step._stepOptions.stream != null)
-    return false;
+  // List completion and subscription setup run in the normal execution phase.
+  if (step._stepOptions.walkIterable) return false;
   // Non-unary steps are safe for unbatched execution
   if (step._isUnary === false) return true;
   // Unary steps are only safe for unbatched execution _if_ their polymorphic

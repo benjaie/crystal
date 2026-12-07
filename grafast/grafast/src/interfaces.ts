@@ -465,21 +465,10 @@ export type TrackedArguments<
  * `@stream` directive meta.
  */
 export type StepStreamOptions = LayerPlanReasonListItemStream;
-/**
- * Additional details about the planning for a field; currently only relates to
- * the `@stream` directive.
- */
+/** Execution roles established during planning. */
 export interface StepOptions {
-  /**
-   * Details for the `@stream` directive.
-   *
-   * object - `@stream` details
-   *
-   * true - no stream directive, but is inside a subscription field
-   *
-   * null - no stream directive
-   */
-  stream: StepStreamOptions | true | null;
+  /** This step yields the event source for the subscription operation. */
+  subscriptionSource: boolean;
   /**
    * This value is used as a list or subscription source. Ordinary list steps
    * yield arrays. Resolver emulation can also complete synchronous iterables.
@@ -491,19 +480,6 @@ export interface StepOptions {
  * Options passed to the `optimize` method of a plan to give more context.
  */
 export interface StepOptimizeOptions {
-  /**
-   * If null, this step will not stream. If non-null, this step _might_ stream,
-   * but it's not guaranteed - it may be dependent on user variables, e.g. the
-   * `if` parameter.
-   */
-  stream:
-    | null
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-    | {
-        // if?: Step<Maybe<boolean>>;
-        // initialCount?: Step<Maybe<number>>;
-        // label?: Step<Maybe<string>>;
-      };
   meta: Record<string, unknown> | undefined;
 }
 
@@ -652,18 +628,9 @@ export interface ExecutionExtraBase {
   _bucket: Bucket;
   /** @internal */
   _requestContext: RequestTools;
-  /**
-   * @internal
-   *
-   * @remarks We populate it here, but users should only access it from
-   * UnbatchedExecutionExtra or directly from ExecutionDetails.
-   */
-  stream: ExecutionDetailsStream | null;
 }
 export interface ExecutionExtra extends ExecutionExtraBase {}
-export interface UnbatchedExecutionExtra extends ExecutionExtraBase {
-  stream: ExecutionDetailsStream | null;
-}
+export interface UnbatchedExecutionExtra extends ExecutionExtraBase {}
 
 export type ExecutionValue<TData = any> =
   | BatchExecutionValue<TData>
@@ -806,15 +773,6 @@ export interface ExecutionDetails<
    * @experimental
    */
   batch: BatchFunction;
-
-  /**
-   * If this step is expected to return a stream (e.g. because it's a
-   * `subscription`, or because of the `@stream` incremental delivery
-   * directive) then an object with details of the stream, such as how many
-   * records were requested up front (`initialCount`). For subscriptions,
-   * `initialCount` will always be `0`.
-   */
-  stream: ExecutionDetailsStream | null;
 
   /** Currently experimental, use it at your own risk (and see the source for docs) */
   extra: ExecutionExtra;

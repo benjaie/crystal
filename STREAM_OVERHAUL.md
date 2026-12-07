@@ -269,6 +269,12 @@ call still counts for the
 retention by Gra*fast*. The producer controls buffering inside its own page and
 data reads.
 
+An ordinary step uses the same `execute()` and `optimize()` inputs whether its
+list field is streamed or unstreamed. Gra*fast* supplies the delivery demand to
+the GMC during preparation and page reads. A subscription event source is a
+separate role assigned to the step returned by the subscription plan resolver.
+If optimisation replaces that step, the replacement inherits the role.
+
 ### What a step receives
 
 Only the executor can access the GMC and its continuations. Ordinary steps must

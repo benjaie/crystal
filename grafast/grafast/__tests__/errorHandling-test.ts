@@ -46,24 +46,19 @@ class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
   execute({
     indexMap,
     values: [values0],
-    stream,
   }: ExecutionDetails<[TIn]>): ExecutionResults<TOut> {
-    if (!stream) {
-      return indexMap((i) => this.callback(values0.at(i)));
-    } else {
-      // @ts-expect-error Exercise legacy async iterable list support.
-      return (async () => {
-        await sleep(0);
-        const { callback } = this;
-        return indexMap((i) => {
-          const entry = values0.at(i);
-          return (async function* () {
-            const data = await callback(entry);
-            yield* data;
-          })();
-        });
-      })();
-    }
+    // @ts-expect-error Exercise legacy async iterable list support.
+    return (async () => {
+      await sleep(0);
+      const { callback } = this;
+      return indexMap((i) => {
+        const entry = values0.at(i);
+        return (async function* () {
+          const data = await callback(entry);
+          yield* data;
+        })();
+      });
+    })();
   }
 }
 

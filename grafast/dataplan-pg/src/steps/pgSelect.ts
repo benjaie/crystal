@@ -11,7 +11,6 @@ import type {
   ExecutionResultValue,
   MaterializableCollectionSpec,
   Maybe,
-  StepOptimizeOptions,
   UnbatchedExecutionExtra,
 } from "grafast";
 import {
@@ -2208,13 +2207,8 @@ export class PgSelectStep<
     return this._fieldMightStream;
   }
 
-  optimize(options: StepOptimizeOptions): Step {
+  optimize(): Step {
     const mightHaveStream = this.mightHaveStream();
-    if (options.stream && !mightHaveStream) {
-      throw new Error(
-        `Inconsistency: we didn't think we might have a stream, but optimize says we might!`,
-      );
-    }
 
     // In case we have any lock actions in future:
     this.lock();

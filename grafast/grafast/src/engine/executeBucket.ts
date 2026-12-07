@@ -19,7 +19,6 @@ import type {
   BatchExecutionValue,
   ExecuteStepEvent,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEntryFlags,
   ExecutionExtra,
   ExecutionValue,
@@ -316,7 +315,7 @@ export function executeBucket(
         }
         const stepOptions = finishedStep._stepOptions;
         const list = stepOptions.walkIterable;
-        if (stepOptions.stream === true && list) {
+        if (stepOptions.subscriptionSource) {
           bucket.setResult(finishedStep, resultIndex, rawValue, flags);
           return;
         }
@@ -413,7 +412,6 @@ export function executeBucket(
           stopTime,
           meta,
           eventEmitter,
-          stream: evaluateStream(bucket, step),
           _bucket: bucket,
           _requestContext: requestContext,
         };
@@ -667,7 +665,6 @@ export function executeBucket(
       indexMap: makeIndexMap(count),
       indexForEach: makeIndexForEach(count),
       batch,
-      stream: extra.stream,
       extra,
     };
     const result =
@@ -902,7 +899,6 @@ export function executeBucket(
         stopTime,
         meta,
         eventEmitter,
-        stream: evaluateStream(bucket, step),
         _bucket: bucket,
         _requestContext: requestContext,
       };
@@ -1563,34 +1559,4 @@ function makeIndexForEach(count: number) {
 }
 function executeStepFromEvent(event: ExecuteStepEvent) {
   return event.step.execute(event.executeDetails);
-}
-
-function evaluateStream(
-  bucket: Bucket,
-  step: Step,
-): ExecutionDetailsStream | null {
-  const stream = step._stepOptions.stream;
-  if (stream === null) return null;
-  // Shared projections can be in a nullable child bucket. A missing
-  // directive input there precludes choosing a shared prefix here.
-  if (
-    stream !== true &&
-    ((stream.ifStepId != null && !bucket.store.has(stream.ifStepId)) ||
-      (stream.initialCountStepId != null &&
-        !bucket.store.has(stream.initialCountStepId)))
-  ) {
-    return null;
-  }
-
-  const shouldStream =
-    stream === true || stream.ifStepId == null
-      ? true
-      : (bucket.store.get(stream.ifStepId)?.unaryValue() ?? true);
-  if (!shouldStream) return null;
-
-  const initialCount =
-    stream === true || stream.initialCountStepId == null
-      ? 0
-      : (bucket.store.get(stream.initialCountStepId)?.unaryValue() ?? 0);
-  return { initialCount };
 }

@@ -108,7 +108,6 @@ execute(details: ExecutionDetails): PromiseOrDirect<GrafastResultsList>
 interface ExecutionDetails {
   count: number; // Size of the batch being processed
   values: [...ExecutionValue[]]; // Represents your dependencies
-  stream: ExecutionDetailsStream | null; // Relates to `@stream`/`subscription`
   // ...
   indexMap<T>(callback: (batchIndex: number) => T): ReadonlyArray<T>;
   indexForEach(callback: (batchIndex: number) => any): void;
@@ -118,9 +117,6 @@ type ExecutionValue<TData = any> = {
   unaryValue(): TData; // Throws if `isBatch` is true.
   at(batchIndex: number): TData; // Get data entry (`0 <= batchIndex < count`)
 };
-interface ExecutionDetailsStream {
-  initialCount: number;
-}
 type GrafastResultsList<T = any> = ReadonlyArray<PromiseOrDirect<T>>;
 ```
 
@@ -513,7 +509,7 @@ it would represent the SQL query `SELECT id, name, avatar_url FROM users`.
 _This method is optional._
 
 ```ts
-optimize(options: { stream: {} | null, meta?: Record<string, unknown> }): Step
+optimize(options: { meta: Record<string, unknown> | undefined }): Step
 ```
 
 This method is called on each step during the optimize lifecycle event. It

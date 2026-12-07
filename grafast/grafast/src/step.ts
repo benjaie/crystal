@@ -316,7 +316,7 @@ export /* abstract */ class Step<TData = any> {
     this.dependents = [];
     this.isOptimized = false;
     this.allowMultipleOptimizations = false;
-    this._stepOptions = { stream: null, walkIterable: false };
+    this._stepOptions = { subscriptionSource: false, walkIterable: false };
     this.store = true;
     this.polymorphicPaths = currentPolymorphicPaths();
 
@@ -538,7 +538,7 @@ export /* abstract */ class Step<TData = any> {
       `${this.constructor.name.replace(/Step$/, "")}${
         this.layerPlan.id === 0 ? "" : chalk.grey(`{${this.layerPlan.id}}`)
       }${this._isUnary ? "➊" : ""}${
-        this._stepOptions.stream != null ? "@s" : ""
+        this._stepOptions.subscriptionSource ? "@s" : ""
       }${meta != null && meta.length ? chalk.grey(`<${meta}>`) : ""}[${inspect(
         this.id,
         { colors: true },
