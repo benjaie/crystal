@@ -123,29 +123,35 @@ class CollectionReplay {
    * already leads back here, this target cannot also gate the nested read. */
   waitFor(nested: CollectionReplay): boolean {
     if (this === nested) return true;
-    const dependencies = (this.dependencies ??= new Map());
-    dependencies.set(nested, (dependencies.get(nested) ?? 0) + 1);
-    return (
-      nested.dependencies !== undefined && nested.dependsOn(this, new Set())
-    );
+    const count = this.dependencies?.get(nested);
+    if (count !== undefined) {
+      this.dependencies!.set(nested, count + 1);
+      return false;
+    }
+    if (nested.dependsOn(this)) return true;
+    (this.dependencies ??= new Map()).set(nested, 1);
+    return false;
   }
 
-  private dependsOn(
-    group: CollectionReplay,
-    seen: Set<CollectionReplay>,
-  ): boolean {
-    const dependencies = this.dependencies;
-    if (dependencies === undefined || seen.has(this)) return false;
-    if (dependencies.has(group)) return true;
-    seen.add(this);
-    for (const child of dependencies.keys()) {
-      if (child.dependsOn(group, seen)) return true;
+  // A chain can span many sibling fields even in a shallow operation.
+  private dependsOn(group: CollectionReplay): boolean {
+    if (this.dependencies === undefined) return false;
+    if (this.dependencies.has(group)) return true;
+    const pending: CollectionReplay[] = [this];
+    const seen = new Set<CollectionReplay>(pending);
+    while (pending.length > 0) {
+      for (const child of pending.pop()!.dependencies!.keys()) {
+        const dependencies = child.dependencies;
+        if (dependencies === undefined || seen.has(child)) continue;
+        if (dependencies.has(group)) return true;
+        seen.add(child);
+        pending.push(child);
+      }
     }
     return false;
   }
 
   finishWait(nested: CollectionReplay) {
-    if (this === nested) return;
     const dependencies = this.dependencies!;
     const count = dependencies.get(nested)!;
     if (count > 1) {
@@ -228,7 +234,7 @@ export class ReplayTarget implements ReplayPosition {
   batch = 0;
   private claimed = false;
   private suspensions = 0;
-  readonly group: CollectionReplay;
+  private readonly group: CollectionReplay;
   constructor(group: CollectionReplay) {
     this.group = group;
   }
@@ -251,9 +257,11 @@ export class ReplayTarget implements ReplayPosition {
   }
 
   finishWait(child: ReplayTarget, suspended: boolean) {
-    this.group.finishWait(child.group);
-    if (suspended && --this.suspensions === 0 && this.claimed)
-      this.group.activate(this);
+    if (suspended) {
+      if (--this.suspensions === 0 && this.claimed) this.group.activate(this);
+    } else {
+      this.group.finishWait(child.group);
+    }
   }
 }
 
