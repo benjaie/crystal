@@ -159,3 +159,9 @@ export interface Bucket {
     };
   };
 }
+
+/** Inputs retained for a later item bucket after its parent has completed. */
+export type BucketInputs = Pick<
+  Bucket,
+  "size" | "store" | "flagUnion" | "polymorphicPathList"
+>;

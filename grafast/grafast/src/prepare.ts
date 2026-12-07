@@ -2,7 +2,7 @@ import * as graphql from "graphql";
 import type { ExecutionResult } from "graphql/execution/execute.js";
 import { isAsyncIterable, isIterable } from "iterall";
 
-import type { Bucket, RequestTools } from "./bucket.ts";
+import type { Bucket, BucketInputs, RequestTools } from "./bucket.ts";
 import {
   $$contextPlanCache,
   $$eventEmitter,
@@ -36,7 +36,6 @@ import type { OutputPlan } from "./engine/OutputPlan.ts";
 import {
   coerceError,
   getChildBucketAndIndex,
-  getDirectLayerPlanChild,
   nonNullError,
 } from "./engine/OutputPlan.ts";
 import { isFlaggedValue } from "./error.ts";
@@ -103,6 +102,70 @@ export interface GrafastOperationOptions {
 }
 
 function noop() {}
+
+function copyStreamInputs(
+  source: Bucket["store"],
+  stepIds: readonly number[],
+  indexes: readonly number[] | undefined,
+): Bucket["store"] {
+  const store: Bucket["store"] = new Map();
+  for (const id of stepIds) {
+    const value = source.get(id)!;
+    if (indexes !== undefined && value.isBatch) {
+      const copy = batchExecutionValue([], []);
+      for (let i = 0; i < indexes.length; i++) {
+        copy._copyResult(i, value, indexes[i]);
+      }
+      store.set(id, copy);
+    } else {
+      store.set(id, value);
+    }
+  }
+  return store;
+}
+
+/** Detach pending streams from the buckets that supplied their initial data. */
+function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
+  for (const [parent, siblings] of Map.groupBy(
+    streams,
+    (spec) => spec.inputs,
+  )) {
+    for (const [layer, specs] of Map.groupBy(
+      siblings,
+      (spec) => spec.itemLayer,
+    )) {
+      // Aliases can use the same parent position. Preserve the original indices
+      // when every position is used so we can share the execution values.
+      let indexes: number[] | undefined;
+      if (parent.size > 1) {
+        const positions = new Map<number, number>();
+        for (const spec of specs) {
+          if (!positions.has(spec.bucketIndex)) {
+            positions.set(spec.bucketIndex, positions.size);
+          }
+        }
+        if (positions.size < parent.size) {
+          indexes = Array.from(positions.keys());
+          for (const spec of specs) {
+            spec.bucketIndex = positions.get(spec.bucketIndex)!;
+          }
+        }
+      }
+      const inputs: BucketInputs = {
+        size: indexes?.length ?? parent.size,
+        store: copyStreamInputs(parent.store, layer.copyStepIds, indexes),
+        flagUnion: parent.flagUnion,
+        polymorphicPathList:
+          indexes === undefined
+            ? parent.polymorphicPathList
+            : indexes.map((i) => parent.polymorphicPathList[i]),
+      };
+      for (const spec of specs) {
+        spec.inputs = inputs;
+      }
+    }
+  }
+}
 
 function streamForSpec(spec: SubsequentStreamSpec) {
   return spec.continuation.delivery;
@@ -237,7 +300,6 @@ function outputBucket(
   rootBucketIndex: number,
   requestContext: RequestTools,
   path: readonly (string | number)[],
-  variables: { [key: string]: any },
   asString: boolean,
   nonNull = false,
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
@@ -248,7 +310,7 @@ function outputBucket(
     errors: [],
     queue: [],
     streams: [],
-    variables,
+    variables: requestContext.variableValues,
   };
   const ctx: OutputPlanContext = {
     requestContext,
@@ -457,9 +519,6 @@ function executePreemptive(
         ZERO,
         requestContext,
         [],
-        rootBucket.store
-          .get(operationPlan.variableValuesStep.id)!
-          .at(rootBucketIndex),
         outputDataAsString,
       );
       return finalize(
@@ -615,7 +674,6 @@ function executePreemptive(
       rootBucketIndex,
       requestContext,
       [],
-      rootBucket.store.get(operationPlan.variableValuesStep.id)!.at(0),
       outputDataAsString,
     );
     return finalize(
@@ -776,6 +834,7 @@ class IncrementalPublisher {
 
   announce(root: Pick<PayloadRoot, "streams" | "queue">): PendingResult[] {
     const pending: PendingResult[] = [];
+    if (root.streams.length > 0) retainStreamInputs(root.streams);
     const created: PendingDefer[] = [];
     for (const specs of [root.streams, root.queue]) {
       for (const spec of specs) {
@@ -819,17 +878,12 @@ class IncrementalPublisher {
           }
           this.contributions.set(spec, states);
         }
-        const layer = isStreamSpec(spec)
-          ? getDirectLayerPlanChild(
-              spec.bucket.layerPlan,
-              spec.outputPlan.layerPlan,
-            )
-          : spec.outputPlan.layerPlan;
-        if (isStreamSpec(spec)) {
-          spec.continuation.delivery.claim?.();
-        }
+        const stream = isStreamSpec(spec);
+        const layer = stream ? spec.itemLayer : spec.outputPlan.layerPlan;
+        const store = stream ? spec.inputs.store : spec.bucket.store;
+        if (stream) spec.continuation.delivery.claim?.();
         for (const stepId of layer.collectionCopyIds) {
-          const ev = spec.bucket.store.get(stepId);
+          const ev = store.get(stepId);
           if (ev === undefined || ev._flagsAt(spec.bucketIndex) !== NO_FLAGS)
             continue;
           const source: CollectionExecution = ev.at(spec.bucketIndex).execution;
@@ -1195,11 +1249,11 @@ async function processStream(
       let completed: CompletedResult[] = [];
       let incremental: IncrementalResult[] = [];
       const nested: PayloadRoot = {
-        errorBehavior: specs[0].root.errorBehavior,
+        errorBehavior: requestContext.onError,
         errors: [],
         streams: [],
         queue: [],
-        variables: specs[0].root.variables,
+        variables: requestContext.variableValues,
       };
       const finished: SubsequentStreamSpec[] = [];
       const next: SubsequentStreamSpec[] = [];
@@ -1220,167 +1274,146 @@ async function processStream(
       };
       // Each layer executes all its parents' items in a single bucket. Output
       // plans for aliases of the same parent can read the same item positions.
-      for (const [parent, bucketSpecs] of Map.groupBy(
+      for (const [inputs, layerSpecs] of Map.groupBy(
         active,
-        (spec) => spec.bucket,
+        (spec) => spec.inputs,
       )) {
-        const layers = Map.groupBy(bucketSpecs, (spec) =>
-          getDirectLayerPlanChild(parent.layerPlan, spec.outputPlan.layerPlan),
-        );
-        for (const [layer, layerSpecs] of layers) {
-          const parentIndexes: number[] = [];
-          const values: any[] = [];
-          const flags: number[] = [];
-          let union = parent.flagUnion;
-          const starts = new Map<number, number>();
-          for (const spec of layerSpecs) {
-            const rows = entries[spec.continuation.index];
-            if (!Array.isArray(rows) || starts.has(spec.bucketIndex)) continue;
-            starts.set(spec.bucketIndex, values.length);
-            for (const row of rows) {
-              const flagged =
-                row != null && typeof row === "object" && isFlaggedValue(row);
-              const value = flagged ? row.value : row;
-              const flag =
-                (flagged ? row.flags : NO_FLAGS) |
-                (value == null ? FLAG_NULL : NO_FLAGS);
-              values.push(value);
-              flags.push(flag);
-              union |= flag;
-              parentIndexes.push(spec.bucketIndex);
-            }
+        const layer = layerSpecs[0].itemLayer;
+        const parentIndexes: number[] = [];
+        const values: any[] = [];
+        const flags: number[] = [];
+        let union = inputs.flagUnion;
+        const starts = new Map<number, number>();
+        for (const spec of layerSpecs) {
+          const rows = entries[spec.continuation.index];
+          if (!Array.isArray(rows) || starts.has(spec.bucketIndex)) continue;
+          starts.set(spec.bucketIndex, values.length);
+          for (const row of rows) {
+            const flagged =
+              row != null && typeof row === "object" && isFlaggedValue(row);
+            const value = flagged ? row.value : row;
+            const flag =
+              (flagged ? row.flags : NO_FLAGS) |
+              (value == null ? FLAG_NULL : NO_FLAGS);
+            values.push(value);
+            flags.push(flag);
+            union |= flag;
+            parentIndexes.push(spec.bucketIndex);
           }
-          let bucket: Bucket | undefined;
-          if (values.length > 0) {
-            const store: Bucket["store"] = new Map();
-            for (const id of layer.copyStepIds) {
-              const ev = parent.store.get(id)!;
-              store.set(
-                id,
-                ev.isBatch
-                  ? batchExecutionValue(
-                      parentIndexes.map((i) => ev.at(i)),
-                      parentIndexes.map((i) => ev._flagsAt(i)),
-                    )
-                  : ev,
-              );
-            }
-            store.set(layer.rootStep!.id, batchExecutionValue(values, flags));
-            bucket = newBucket(
-              {
-                sharedState: parent.sharedState,
-                metaByMetaKey:
-                  parent.layerPlan.operationPlan.makeMetaByMetaKey(),
-              },
-              {
-                layerPlan: layer,
-                size: values.length,
-                store,
-                flagUnion: union,
-                polymorphicPathList: parentIndexes.map(
-                  (i) => parent.polymorphicPathList[i],
-                ),
-                polymorphicType: null,
-              },
-              true,
-            );
-            scopes.push(bucket.sharedState.collectionScope);
-          }
-          const project = (spec: SubsequentStreamSpec) => {
-            const rows = entries[spec.continuation.index];
-            if (!Array.isArray(rows)) {
-              const errors =
-                rows == null
-                  ? undefined
-                  : [
-                      coerceError(
-                        (rows as import("./error.ts").FlaggedValue<Error>)
-                          .value,
-                        spec.outputPlan.locationDetails,
-                        spec.path,
-                      ),
-                    ];
-              finished.push(spec);
-              completed.push(publisher.complete(spec, errors));
-              return;
-            }
-            const items: unknown[] = [];
-            const errors: graphql.GraphQLError[] = [];
-            const id = publisher.id(spec);
-            let failed = false;
-            for (let i = 0; i < rows.length; i++) {
-              const path = [...spec.path, spec.startIndex + i];
-              const [ctx, result] = outputBucket(
-                spec.outputPlan,
-                bucket!,
-                starts.get(spec.bucketIndex)! + i,
-                requestContext,
-                path,
-                spec.root.variables,
-                asString,
-                spec.nonNullItem,
-              );
-              if (
-                result === null &&
-                ctx.root.errors.length > 0 &&
-                (ctx.root.errorBehavior === "HALT" ||
-                  (ctx.root.errorBehavior === "PROPAGATE" && spec.nonNullItem))
-              ) {
-                finished.push(spec);
-                completed.push(publisher.complete(spec, ctx.root.errors));
-                failed = true;
-                break;
-              }
-              items.push(result);
-              errors.push(...ctx.root.errors);
-              nested.streams.push(...ctx.root.streams);
-              nested.queue.push(...ctx.root.queue);
-            }
-            if (items.length > 0)
-              incremental.push(
-                errors.length > 0 ? { id, items, errors } : { id, items },
-              );
-            if (failed) return;
-            spec.startIndex += rows.length;
-            if (delivery.hasMore(spec.continuation.index)) next.push(spec);
-            else {
-              finished.push(spec);
-              completed.push(publisher.complete(spec));
-            }
-          };
-          if (bucket === undefined) {
-            for (const spec of layerSpecs) project(spec);
-            continue;
-          }
-          const projections = Map.groupBy(
-            layerSpecs,
-            (spec) => spec.outputPlan,
+        }
+        let bucket: Bucket | undefined;
+        if (values.length > 0) {
+          const store = copyStreamInputs(
+            inputs.store,
+            layer.copyStepIds,
+            parentIndexes,
           );
-          const state = bucket.sharedState;
-          let waiting = false;
-          for (const [plan, group] of projections) {
-            const branch = plan.layerPlan.ancestry[layer.depth + 1];
-            if (branch?.reason.type !== "streamBranch") continue;
-            (state.streamBranches ??= new Map()).set(branch.id, () => {
-              projections.delete(plan);
-              for (const spec of group) project(spec);
-              if (waiting) flush();
-            });
+          store.set(layer.rootStep!.id, batchExecutionValue(values, flags));
+          bucket = newBucket(
+            null,
+            {
+              layerPlan: layer,
+              size: values.length,
+              store,
+              flagUnion: union,
+              polymorphicPathList: parentIndexes.map(
+                (i) => inputs.polymorphicPathList[i],
+              ),
+              polymorphicType: null,
+            },
+            true,
+          );
+          scopes.push(bucket.sharedState.collectionScope);
+        }
+        const project = (spec: SubsequentStreamSpec) => {
+          const rows = entries[spec.continuation.index];
+          if (!Array.isArray(rows)) {
+            const errors =
+              rows == null
+                ? undefined
+                : [
+                    coerceError(
+                      (rows as import("./error.ts").FlaggedValue<Error>).value,
+                      spec.outputPlan.locationDetails,
+                      spec.path,
+                    ),
+                  ];
+            finished.push(spec);
+            completed.push(publisher.complete(spec, errors));
+            return;
           }
-          const execution = executeBucket(bucket, requestContext);
-          if (isPromiseLike(execution)) {
-            waiting = true;
-            layerWork.push(Promise.resolve(execution).then(finish));
-          } else {
-            finish();
-          }
-          function finish() {
-            state.streamBranches = undefined;
-            for (const group of projections.values()) {
-              for (const spec of group) project(spec);
+          const items: unknown[] = [];
+          const errors: graphql.GraphQLError[] = [];
+          const id = publisher.id(spec);
+          let failed = false;
+          for (let i = 0; i < rows.length; i++) {
+            const path = [...spec.path, spec.startIndex + i];
+            const [ctx, result] = outputBucket(
+              spec.outputPlan,
+              bucket!,
+              starts.get(spec.bucketIndex)! + i,
+              requestContext,
+              path,
+              asString,
+              spec.nonNullItem,
+            );
+            if (
+              result === null &&
+              ctx.root.errors.length > 0 &&
+              (ctx.root.errorBehavior === "HALT" ||
+                (ctx.root.errorBehavior === "PROPAGATE" && spec.nonNullItem))
+            ) {
+              finished.push(spec);
+              completed.push(publisher.complete(spec, ctx.root.errors));
+              failed = true;
+              break;
             }
-            if (layerWork.length > 0) flush();
+            items.push(result);
+            errors.push(...ctx.root.errors);
+            nested.streams.push(...ctx.root.streams);
+            nested.queue.push(...ctx.root.queue);
           }
+          if (items.length > 0)
+            incremental.push(
+              errors.length > 0 ? { id, items, errors } : { id, items },
+            );
+          if (failed) return;
+          spec.startIndex += rows.length;
+          if (delivery.hasMore(spec.continuation.index)) next.push(spec);
+          else {
+            finished.push(spec);
+            completed.push(publisher.complete(spec));
+          }
+        };
+        if (bucket === undefined) {
+          for (const spec of layerSpecs) project(spec);
+          continue;
+        }
+        const projections = Map.groupBy(layerSpecs, (spec) => spec.outputPlan);
+        const state = bucket.sharedState;
+        let waiting = false;
+        for (const [plan, group] of projections) {
+          const branch = plan.layerPlan.ancestry[layer.depth + 1];
+          if (branch?.reason.type !== "streamBranch") continue;
+          (state.streamBranches ??= new Map()).set(branch.id, () => {
+            projections.delete(plan);
+            for (const spec of group) project(spec);
+            if (waiting) flush();
+          });
+        }
+        const execution = executeBucket(bucket, requestContext);
+        if (isPromiseLike(execution)) {
+          waiting = true;
+          layerWork.push(Promise.resolve(execution).then(finish));
+        } else {
+          finish();
+        }
+        function finish() {
+          state.streamBranches = undefined;
+          for (const group of projections.values()) {
+            for (const spec of group) project(spec);
+          }
+          if (layerWork.length > 0) flush();
         }
       }
       flush();
@@ -1477,7 +1510,6 @@ function processSingleDeferred(
         bucketIndex,
         requestContext,
         spec.path,
-        spec.root.variables,
         asString,
       );
       let group = groups.get(iterator);
