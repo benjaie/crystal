@@ -204,11 +204,12 @@ function outputBucket(
   path: readonly (string | number)[],
   variables: { [key: string]: any },
   asString: boolean,
+  nonNull = false,
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 >*/ {
   const root: PayloadRoot = {
-    errorBehavior: requestContext.args.onError ?? "PROPAGATE",
+    errorBehavior: requestContext.onError,
     errors: [],
     queue: [],
     streams: [],
@@ -247,6 +248,9 @@ function outputBucket(
       childBucketIndex,
       asString,
     );
+    if (nonNull && (result == null || (asString && result === "null"))) {
+      throw nonNullError(outputPlan.locationDetails, path);
+    }
     return [ctx, result ?? null];
   } catch (e) {
     const error = coerceError(e, outputPlan.locationDetails, path);
@@ -1270,18 +1274,16 @@ async function processStream(
                 path,
                 spec.root.variables,
                 asString,
+                spec.nonNullItem,
               );
-              if (result === null && spec.nonNullItem) {
-                const itemErrors = ctx.root.errors;
+              if (
+                result === null &&
+                ctx.root.errors.length > 0 &&
+                (ctx.root.errorBehavior === "HALT" ||
+                  (ctx.root.errorBehavior === "PROPAGATE" && spec.nonNullItem))
+              ) {
                 finished.push(spec);
-                completed.push(
-                  publisher.complete(
-                    spec,
-                    itemErrors.length > 0
-                      ? itemErrors
-                      : [nonNullError(spec.outputPlan.locationDetails, path)],
-                  ),
-                );
+                completed.push(publisher.complete(spec, ctx.root.errors));
                 failed = true;
                 break;
               }
