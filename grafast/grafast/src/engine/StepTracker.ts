@@ -592,6 +592,11 @@ export class StepTracker {
     )
       $replacement._adoptSelections($original);
 
+    if ($original._stepOptions.subscriptionSource) {
+      $replacement._stepOptions.subscriptionSource = true;
+      $replacement._stepOptions.walkIterable = true;
+    }
+
     // Replace all references to $original with $replacement
     const oldAliases = this.aliasesById[$original.id];
     const newAliases = this.aliasesById[$replacement.id] ?? [$replacement.id];

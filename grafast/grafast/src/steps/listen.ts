@@ -66,12 +66,11 @@ export class ListenStep<
   execute({
     indexMap,
     values,
-    stream,
   }: ExecutionDetails<
     readonly [GrafastSubscriber<TTopics>, TTopic]
   >): AwaitedExecutionResults<AsyncIterable<TTopics[TTopic]>> {
-    if (!stream) {
-      throw new Error("ListenStep must be streamed, never merely executed");
+    if (!this._stepOptions.subscriptionSource) {
+      throw new Error("ListenStep must supply a subscription event source");
     }
     const pubsubValue = values[this.pubsubDep as 0];
     const topicValue = values[this.topicDep as 1];
