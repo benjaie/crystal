@@ -228,7 +228,7 @@ const processFragment = (
   operationPlan: OperationPlan,
   parentStepId: number,
   objectType: graphql.GraphQLObjectType,
-  isMutation: boolean,
+  eager: boolean,
   selectionSetDigest: SelectionSetDigest,
   selection: SelectionNode,
   fragmentSelectionSet: SelectionSetNode,
@@ -254,7 +254,7 @@ const processFragment = (
       ) ?? undefined)
     : undefined;
   const deferredDigest =
-    deferIf === true
+    !eager && deferIf === true
       ? deferredGroup(
           selectionSetDigest,
           [
@@ -274,7 +274,7 @@ const processFragment = (
     objectType,
     fragmentSelectionSet.selections,
     deferredDigest,
-    isMutation,
+    eager,
     visitedFragments,
   );
 };
@@ -393,7 +393,7 @@ export function collectSubfields(
   selections: FieldSelections,
   depth: number,
   resolverEmulation: boolean,
-  isMutation: boolean,
+  eager: boolean,
 ) {
   const root = newSelectionSetDigest(
     resolverEmulation,
@@ -410,7 +410,7 @@ export function collectSubfields(
         objectType,
         source.selections,
         group,
-        isMutation,
+        eager,
       );
     }
   } else {
@@ -420,7 +420,7 @@ export function collectSubfields(
       objectType,
       selections,
       root,
-      isMutation,
+      eager,
     );
   }
   if (root.deferred !== undefined) mergeOverlappingDeferredFields(root);
@@ -473,7 +473,7 @@ export function graphqlCollectFields(
   objectType: graphql.GraphQLObjectType,
   selections: readonly SelectionNode[],
   selectionSetDigest: SelectionSetDigest,
-  isMutation = false,
+  eager = false,
   // This is significantly faster than an array or a Set
   visitedFragments: { [fragmentName: string]: true } = Object.create(null),
 ): SelectionSetDigest {
@@ -544,7 +544,7 @@ export function graphqlCollectFields(
           operationPlan,
           parentStepId,
           objectType,
-          isMutation,
+          eager,
           selectionSetDigest,
           selection,
           fragmentSelectionSet,
@@ -589,7 +589,7 @@ export function graphqlCollectFields(
           operationPlan,
           parentStepId,
           objectType,
-          isMutation,
+          eager,
           selectionSetDigest,
           selection,
           fragmentSelectionSet,

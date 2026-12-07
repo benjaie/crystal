@@ -125,6 +125,7 @@ export interface LayerPlanReasonMutationField {
   type: "mutationField";
   parentLayerPlan: LayerPlan;
   mutationIndex: number;
+  completeResponseKey: string | null;
 }
 
 /** Non-branching, deferred */

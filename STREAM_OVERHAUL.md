@@ -419,8 +419,8 @@ GraphQL type, with or without `@stream`. For `[[Post]]`, this adapts both the
 outer list and each inner list. An unstreamed list consumes the whole collection
 when its delivery group runs. A streamed list can consume a prefix and resume on
 later pages. Output plans handle item completion, null propagation and error
-paths. A subscription consumes its event source until it reports completion.
-On early termination, forward the client error to the iterator's `throw()` if
+paths. A subscription consumes its event source until it reports completion. On
+early termination, forward the client error to the iterator's `throw()` if
 available, otherwise call its optional `return()`. Close the source at most
 once, including when an event read is pending. Lists within each event use the
 same completion rules as query fields.
@@ -1128,11 +1128,16 @@ manages the rows it retains; the producer owns its internal buffers.
   field's initial payload and final list item are available. Release the gate
   and assert that all incremental work for the first field completes before the
   second field starts. The operation's initial payload includes the upfront
-  selections of both fields. This leaves a delivery choice for the earlier
-  field. Gra*fast* can retain its incremental patches until the initial payload
-  is ready, or include its completed result in the initial payload. Either
-  choice retains data while the next field executes. A producer that relies on
-  bounded retention must be able to detect this in `onPrepare`.
+  selections of both fields. Collect the fields after applying `@skip` and
+  `@include` and merging repeated response keys. Include each earlier field in
+  full in the initial payload. Its item and deferred selections run as ordinary
+  work, and its output plan captures the field value and its errors before the
+  next mutation can change the data. Once the field has been projected, its
+  execution bucket can be released while the next field runs. A GMC supplying an
+  earlier list receives `materializeOnly` during preparation. The final mutation
+  field retains its requested delivery behaviour. This keeps the initial result
+  in response-key order and avoids queueing patches before they can be
+  published.
 - For the subscription executor, queue 2 events on the same subscription. Stream
   a list from the first event and hold a nested defer open on its final item.
   With the second event available and the client still pulling, verify that its

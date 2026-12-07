@@ -260,6 +260,8 @@ export class OperationPlan {
 
   public readonly queryType: GraphQLObjectType;
   public readonly mutationType: GraphQLObjectType | null;
+  /** Only the final selected mutation field can publish work after the initial result. */
+  private finalMutationField: string | null = null;
   public readonly subscriptionType: GraphQLObjectType | null;
   public readonly unionsContainingObjectType: {
     [objectTypeName: string]: ReadonlyArray<GraphQLUnionType>;
@@ -1129,6 +1131,12 @@ export class OperationPlan {
     return itemStep;
   }
 
+  private mustFinishBeforeNextMutation(path: readonly string[]): boolean {
+    return (
+      this.finalMutationField !== null && path[0] !== this.finalMutationField
+    );
+  }
+
   *processGroupedFieldSet(details: ProcessGroupedFieldSetDetails) {
     const {
       outputPlan,
@@ -1343,6 +1351,8 @@ export class OperationPlan {
               type: "mutationField",
               parentLayerPlan: outputPlan.layerPlan,
               mutationIndex: ++mutationIndex,
+              completeResponseKey:
+                responseKey === this.finalMutationField ? null : responseKey,
             })
           : outputPlan.layerPlan;
         const objectFieldArgs = objectField.args;
@@ -1452,7 +1462,12 @@ export class OperationPlan {
               field: objectField,
               fieldNodes,
               trackedArguments,
-              streamDetails: isList ? (streamDetails ?? false) : null,
+              streamDetails: isList
+                ? streamDetails !== null &&
+                  !this.mustFinishBeforeNextMutation(fieldPath)
+                  ? streamDetails
+                  : false
+                : null,
             },
           ));
           fieldLayerPlan.latestSideEffectStep = latestSideEffectStep;
@@ -1638,9 +1653,17 @@ export class OperationPlan {
       selections,
       path.length,
       resolverEmulation,
-      isMutation,
+      isMutation || this.mustFinishBeforeNextMutation(path),
     );
     const objectTypeFields = objectType.getFields();
+    if (isMutation) {
+      // Root collection has already applied skip/include and grouped aliases.
+      for (const [key, nodes] of groupedFieldSet.fields) {
+        if (objectTypeFields[nodes[0].name.value] !== undefined) {
+          this.finalMutationField = key;
+        }
+      }
+    }
     this.queueNextLayer(this.processGroupedFieldSet, {
       outputPlan,
       path,
@@ -2300,15 +2323,19 @@ export class OperationPlan {
         $step,
       );
       const $rows = isSkippableEach($list) ? $list.getListStep() : $list;
-      const stream: LayerPlanReasonListItemStream | undefined = streamDetails
-        ? {
-            // These are already marked as internal dependencies
-            initialCountStepId: streamDetails.initialCount.id,
-            ifStepId: streamDetails.if.id,
-            labelStepId: streamDetails.label.id,
-          }
-        : undefined;
+      const requestedStream: LayerPlanReasonListItemStream | undefined =
+        streamDetails
+          ? {
+              // These are already marked as internal dependencies
+              initialCountStepId: streamDetails.initialCount.id,
+              ifStepId: streamDetails.if.id,
+              labelStepId: streamDetails.label.id,
+            }
+          : undefined;
 
+      const stream = this.mustFinishBeforeNextMutation(path)
+        ? undefined
+        : requestedStream;
       const $delivery = withGlobalLayerPlan(
         parentLayerPlan,
         polymorphicPaths,
@@ -2329,7 +2356,9 @@ export class OperationPlan {
         OUTPUT_PLAN_TYPE_ARRAY,
         locationDetails,
       );
-      listOutputPlan.stream = stream;
+      // Keep the directive on the output plan to validate its count even when
+      // the mutation field supplies all items in the initial result.
+      listOutputPlan.stream = requestedStream;
       parentOutputPlan.addChild(parentObjectType, responseKey, {
         type: "outputPlan",
         outputPlan: listOutputPlan,
