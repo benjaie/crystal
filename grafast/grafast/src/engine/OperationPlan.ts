@@ -187,7 +187,9 @@ const {
   defaultFieldResolver,
   getNamedType,
   getNullableType,
+  isAbstractType,
   isEnumType,
+  isEqualType,
   isInterfaceType,
   isListType,
   isNonNullType,
@@ -1780,6 +1782,67 @@ export class OperationPlan {
     }
   }
 
+  /** Plan the boundary in the common polymorphic layer when every path
+   * requests the same field step. Concrete object output still starts in its
+   * partition, where the type-specific root and fields are available. */
+  private sharePartitionField(batch: QueueTuple<CommonPlanningDetails>[]) {
+    const [method, first] = batch[0];
+    const partition = first.layerPlan.reason;
+    if (
+      batch.length < 2 ||
+      method !== this.planFieldReturnType ||
+      partition.type !== "polymorphicPartition"
+    ) {
+      return;
+    }
+    const parent = partition.parentLayerPlan;
+    const type = first.positionType;
+    const nullableType = getNullableType(type);
+    if (
+      !(
+        isObjectType(type) ||
+        isListType(nullableType) ||
+        isAbstractType(nullableType)
+      ) ||
+      first.parentStep._stepOptions.stream != null ||
+      parent.latestSideEffectStep !== null ||
+      !layerPlanHeirarchyContains(parent, first.parentStep.layerPlan)
+    ) {
+      return;
+    }
+
+    const paths = new Set<string>();
+    for (const [plan, details, , , sideEffect] of batch) {
+      const field = details as PlanFieldReturnTypeDetails;
+      const reason = field.layerPlan.reason;
+      if (
+        plan !== method ||
+        field.parentStep !== first.parentStep ||
+        field.outputPlan.partitionParentId !== parent.id ||
+        field.outputPlan.layerPlan !== field.layerPlan ||
+        reason.type !== "polymorphicPartition" ||
+        reason.parentLayerPlan !== parent ||
+        field.layerPlan.parentSideEffectStep !== null ||
+        sideEffect !== null ||
+        field.streamDetails != null ||
+        field.polymorphicPaths === null ||
+        !isEqualType(field.positionType, type)
+      ) {
+        return;
+      }
+      for (const path of field.polymorphicPaths) {
+        paths.add(path);
+      }
+    }
+    if (!setsMatch(paths, parent.reason.polymorphicPaths)) {
+      return;
+    }
+
+    for (const [, details] of batch) {
+      details.layerPlan = parent;
+    }
+  }
+
   private mutateTodos(todo: Todo) {
     for (const [_planningPath, batch] of todo) {
       const polymorphicResolveTypeEntriesByPolyType = new Map<
@@ -1834,6 +1897,8 @@ export class OperationPlan {
           }
         }
       }
+
+      this.sharePartitionField(batch);
 
       // Handle calls to `polymorphicResolveType` by performing the combined
       // layer plan / `planType` shuffle.
@@ -1946,10 +2011,21 @@ export class OperationPlan {
               this.getCombinedLayerPlanForLayerPlans(layerPlans);
           }
 
+          // The shared specifier and null check must run on every source path.
+          for (const detailsRecord of detailsRecordList) {
+            detailsRecord.layerPlan = commonLayerPlan;
+            const polymorphicPaths = detailsRecord.polymorphicPaths;
+            if (polymorphicPaths) {
+              for (const path of polymorphicPaths) {
+                combinedPolymorphicPaths!.add(path);
+              }
+            }
+          }
+
           commonStep = graphqlType.extensions?.grafast?.toSpecifier
             ? withGlobalLayerPlan(
                 commonLayerPlan,
-                polymorphicPaths,
+                combinedPolymorphicPaths,
                 planningPath,
                 null,
                 graphqlType.extensions.grafast.toSpecifier,
@@ -1959,7 +2035,7 @@ export class OperationPlan {
             : stepHasToSpecifier($original)
               ? withGlobalLayerPlan(
                   commonLayerPlan,
-                  polymorphicPaths,
+                  combinedPolymorphicPaths,
                   planningPath,
                   null,
                   $original.toSpecifier,
@@ -1968,7 +2044,7 @@ export class OperationPlan {
               : stepHasToRecord($original)
                 ? withGlobalLayerPlan(
                     commonLayerPlan,
-                    polymorphicPaths,
+                    combinedPolymorphicPaths,
                     planningPath,
                     null,
                     $original.toRecord,
@@ -1980,23 +2056,13 @@ export class OperationPlan {
           // we need to explicitly inhibit nulls
           commonStep = withGlobalLayerPlan(
             commonLayerPlan,
-            polymorphicPaths,
+            combinedPolymorphicPaths,
             planningPath,
             null,
             inhibitOnNull,
             null,
             commonStep,
           );
-
-          for (const detailsRecord of detailsRecordList) {
-            detailsRecord.layerPlan = commonLayerPlan;
-            const polymorphicPaths = detailsRecord.polymorphicPaths;
-            if (polymorphicPaths) {
-              for (const path of polymorphicPaths) {
-                combinedPolymorphicPaths!.add(path);
-              }
-            }
-          }
         }
 
         // Call planTypes and plan each of the types?
@@ -2804,6 +2870,10 @@ export class OperationPlan {
         },
         locationDetails,
       );
+      if (polymorphicLayerPlan.reason.type === "polymorphicPartition") {
+        objectOutputPlan.partitionParentId =
+          polymorphicLayerPlan.reason.parentLayerPlan.id;
+      }
       this.planSelectionSet({
         outputPlan: objectOutputPlan,
         path,

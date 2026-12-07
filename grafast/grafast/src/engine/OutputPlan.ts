@@ -46,6 +46,7 @@ const {
 interface FieldTypeDigest {
   fieldType: "__typename" | "outputPlan!" | "outputPlan?";
   sameBucket: boolean;
+  fromPolymorphicParent: boolean;
 }
 export type OutputPlanTypeIntrospection = {
   mode: "introspection";
@@ -225,6 +226,10 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
   public deferredOutputPlans: OutputPlan<
     OutputPlanTypeObject | OutputPlanTypePolymorphicObject
   >[] = [];
+
+  /** Only concrete output plans dispatched from a polymorphic partition can
+   * read fields using the row saved by the polymorphic executor. */
+  public partitionParentId: number | null = null;
 
   public layerPlan: LayerPlan;
   public readonly type: TType;
@@ -466,6 +471,8 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
     _bucketIndex: number,
     _rawBucketRootValue?: any,
     _bucketRootFlags?: ExecutionEntryFlags,
+    _polymorphicBucket?: Bucket,
+    _polymorphicIndex?: number,
   ): JSONValue {
     throw new Error(`OutputPlan.execute has yet to be built!`);
   }
@@ -482,6 +489,8 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
     _bucketIndex: number,
     _rawBucketRootValue?: any,
     _bucketRootFlags?: ExecutionEntryFlags,
+    _polymorphicBucket?: Bucket,
+    _polymorphicIndex?: number,
   ): string {
     throw new Error(`OutputPlan.executeString has yet to be built!`);
   }
@@ -593,6 +602,13 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
                 : spec.isNonNull
                   ? "outputPlan!"
                   : "outputPlan?",
+            fromPolymorphicParent:
+              this.partitionParentId !== null &&
+              spec.type === "outputPlan" &&
+              (spec.outputPlan.layerPlan.id === this.partitionParentId ||
+                (spec.outputPlan.layerPlan.reason.type === "nullableBoundary" &&
+                  spec.outputPlan.layerPlan.reason.parentLayerPlan.id ===
+                    this.partitionParentId)),
             sameBucket:
               spec.type === "__typename" ||
               spec.outputPlan.layerPlan.id === this.layerPlan.id,
@@ -775,6 +791,8 @@ interface Execute {
     _bucketIndex: number,
     rawBucketRootValue?: any,
     bucketRootFlags?: ExecutionEntryFlags,
+    polymorphicBucket?: Bucket,
+    polymorphicIndex?: number,
   ): JSONValue;
   displayName?: string;
   name?: string;
@@ -791,6 +809,8 @@ interface ExecuteString {
     _bucketIndex: number,
     rawBucketRootValue?: any,
     bucketRootFlags?: ExecutionEntryFlags,
+    polymorphicBucket?: Bucket,
+    polymorphicIndex?: number,
   ): string;
   displayName?: string;
   name?: string;
@@ -812,6 +832,8 @@ interface MakeExecutorOptions<
     bucketIndex: number,
     rawBucketRootValue: any,
     bucketRootFlags: ExecutionEntryFlags,
+    polymorphicBucket?: Bucket,
+    polymorphicIndex?: number,
   ) => TAsString extends true ? string : JSONValue;
   nameExtra: string;
   asString: TAsString;
@@ -842,6 +864,8 @@ function makeExecutor<
     bucketIndex: number,
     rawBucketRootValue = bucket.store.get(this.rootStep.id)!.at(bucketIndex),
     bucketRootFlags = bucket.store.get(this.rootStep.id)!._flagsAt(bucketIndex),
+    polymorphicBucket?: Bucket,
+    polymorphicIndex?: number,
   ) {
     if (this.sideEffectStep !== null) {
       const sideEffectBucketDetails = getChildBucketAndIndex(
@@ -901,6 +925,8 @@ function makeExecutor<
       bucketIndex,
       rawBucketRootValue,
       bucketRootFlags,
+      polymorphicBucket,
+      polymorphicIndex,
     );
   } as any;
   fn.displayName = `outputPlan${asString ? "String" : ""}_${nameExtra}`;
@@ -1117,6 +1143,33 @@ function makePolymorphicExecutor<TAsString extends boolean>(
           typeName,
         );
         return (asString ? "null" : null) as any;
+      }
+
+      if (childOutputPlan.partitionParentId !== null) {
+        // Both edges are known at plan-time. Keep the intermediate row for
+        // fields planned outside the concrete type's partition.
+        const common = bucket.children[childOutputPlan.partitionParentId];
+        const commonIndex = common?.map.get(bucketIndex) as number | undefined;
+        const child = common?.bucket.children[childOutputPlan.layerPlan.id];
+        const index =
+          commonIndex === undefined
+            ? undefined
+            : (child?.map.get(commonIndex) as number | undefined);
+        if (index === undefined) {
+          return (asString ? "null" : null) as TAsString extends true
+            ? string
+            : JSONValue;
+        }
+        return childOutputPlan[asString ? "executeString" : "execute"](
+          root,
+          mutablePath,
+          child.bucket,
+          index,
+          undefined,
+          undefined,
+          common.bucket,
+          commonIndex,
+        ) as TAsString extends true ? string : JSONValue;
       }
 
       const directChild = bucket.children[childOutputPlan.layerPlan.id];
@@ -1473,7 +1526,7 @@ function makeObjectExecutor<TAsString extends boolean>(
           `Unsafe key: ${responseKey}; doesn't conform to 'Name' in the GraphQL spec`,
         );
       }
-      const { fieldType, sameBucket } = fieldSpec;
+      const { fieldType, sameBucket, fromPolymorphicParent } = fieldSpec;
       const addComma = asString && i > 0;
       switch (fieldType) {
         case "__typename": {
@@ -1492,6 +1545,7 @@ function makeObjectExecutor<TAsString extends boolean>(
             responseKey,
             stringPrefix: asString ? `"${responseKey}":` : null,
             sameBucket,
+            fromPolymorphicParent,
             isNonNull: fieldType === "outputPlan!",
           } as const;
         }
@@ -1513,6 +1567,8 @@ function makeObjectExecutor<TAsString extends boolean>(
       bucketIndex,
       rawBucketRootValue,
       bucketRootFlags,
+      polymorphicBucket,
+      polymorphicIndex,
     ): TAsString extends true ? string : JSONValue {
       let string: string | undefined = asString ? "{" : undefined;
       const obj: Record<string, JSONValue> | undefined = asString
@@ -1559,17 +1615,33 @@ function makeObjectExecutor<TAsString extends boolean>(
               obj![responseKey] = val;
             }
           } else {
-            const directChild = bucket.children[spec.outputPlan.layerPlan.id];
+            const source = digest.fromPolymorphicParent
+              ? polymorphicBucket!
+              : bucket;
+            const sourceIndex = digest.fromPolymorphicParent
+              ? polymorphicIndex!
+              : bucketIndex;
+            const directChild = source.children[spec.outputPlan.layerPlan.id];
             let childBucket, childBucketIndex;
-            if (directChild !== undefined) {
+            if (
+              digest.fromPolymorphicParent &&
+              source.layerPlan === spec.outputPlan.layerPlan
+            ) {
+              // Lists and abstract fields read their root from the shared row.
+              childBucket = source;
+              childBucketIndex = sourceIndex;
+            } else if (directChild !== undefined) {
               childBucket = directChild.bucket;
-              childBucketIndex = directChild.map.get(bucketIndex);
+              childBucketIndex = directChild.map.get(sourceIndex);
+            } else if (digest.fromPolymorphicParent) {
+              // No rows passed the shared nullable boundary.
+              childBucket = childBucketIndex = null;
             } else {
               const c = getChildBucketAndIndex(
                 spec.outputPlan.layerPlan,
                 this,
-                bucket,
-                bucketIndex,
+                source,
+                sourceIndex,
               );
               if (c !== null) {
                 [childBucket, childBucketIndex] = c;
