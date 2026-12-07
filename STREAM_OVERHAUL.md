@@ -814,8 +814,9 @@ subfields. For example:
 Fetch the posts and project their IDs up front. A deferred bucket computes the
 counts across those posts. Its output plans contribute at
 `subPath: ["posts", i]` under the same root pending ID. The posts and their IDs
-are delivered once. Keep count-producing steps inside the defer even when they
-are synchronous. Unrelated defers remain free to share common input steps.
+are delivered once. Steps needed only to compute `commentCount` run in the
+deferred bucket, even if they are synchronous. The initial payload needs only
+the posts and their IDs. Unrelated defers can still share common input steps.
 
 Collect selections per concrete object type before assigning them to defer
 layers. Merge compatible stream demands before planning list-item layers.
