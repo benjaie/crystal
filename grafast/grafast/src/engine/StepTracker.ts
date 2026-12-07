@@ -149,6 +149,7 @@ export class StepTracker {
     const id = this.layerPlans.push(layerPlan) - 1;
     switch (layerPlan.reason.type) {
       case "root":
+      case "streamBranch":
       case "subscription":
       case "mutationField":
       case "polymorphicPartition":

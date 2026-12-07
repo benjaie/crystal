@@ -11,14 +11,20 @@ export class __ListDeliveryStep extends Step {
   isSyncAndSafe = false;
   readonly demands: (LayerPlanReasonListItemStream | null)[] = [];
 
-  constructor(list: Step) {
+  private readonly streamed: boolean;
+
+  constructor(list: Step, streamed: boolean) {
     super();
+    this.streamed = streamed;
     this.addStrongDependency(list);
     list._stepOptions.walkIterable = true;
   }
 
   deduplicate(peers: this[]) {
-    return peers.filter((peer) => peer.layerPlan === this.layerPlan);
+    return peers.filter(
+      (peer) =>
+        peer.streamed === this.streamed && peer.layerPlan === this.layerPlan,
+    );
   }
 
   deduplicatedWith(replacement: this) {

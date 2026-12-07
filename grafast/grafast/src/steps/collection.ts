@@ -54,11 +54,13 @@ export class CollectionPlan<TItem, TData, TMeta> {
 
   getMeta(): Step<TMeta> {
     const producer = this.producer;
-    return producer.operationPlan.cacheStep(
-      producer,
-      "collection.meta",
-      null,
-      () => new __MetaStep<TMeta>(producer),
+    return producer.withLayerPlan(() =>
+      producer.operationPlan.cacheStep(
+        producer,
+        "collection.meta",
+        null,
+        () => new __MetaStep<TMeta>(producer),
+      ),
     );
   }
 
@@ -71,6 +73,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
     const fullLists: __RowsStep<unknown>[] = [];
     for (const { step } of this.producer.dependents) {
       if (step instanceof __RowsStep) {
+        step.deliveryStep = step.findDeliveryStep();
         const path = step.layerPlan.ancestry.slice(
           this.producer.layerPlan.depth + 1,
         );
@@ -311,9 +314,18 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
 > {
   needsFirstItem = false;
   sharedRows: "stream" | "full" | null = null;
-  get deliveryStep() {
+  deliveryStep: __ListDeliveryStep | undefined = undefined;
+
+  /** @internal Called once after step movement and output plan optimisation. */
+  findDeliveryStep() {
     const step = this.dependents.length === 1 && this.dependents[0].step;
-    return step instanceof __ListDeliveryStep ? step : undefined;
+    if (!(step instanceof __ListDeliveryStep)) return undefined;
+    // An ordinary list output can consume these rows without a dependent step.
+    const tracker = this.operationPlan.stepTracker;
+    return (tracker.outputPlansByRootStep.get(this)?.size ?? 0) > 0 ||
+      (tracker.layerPlansByParentStep.get(this)?.size ?? 0) > 0
+      ? undefined
+      : step;
   }
 
   protected select(execution: CollectionExecution, details: ExecutionDetails) {

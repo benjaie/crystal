@@ -29,6 +29,7 @@ import { planningErrorOrFallback } from "../error.ts";
 import {
   checkIncrementalArgument,
   collectSubfields,
+  evalDirectiveArgDirect,
   graphqlCollectFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
@@ -1395,6 +1396,17 @@ export class OperationPlan {
             } else {
               checkIncrementalArgument(this, streamDirective, "if");
               checkIncrementalArgument(this, streamDirective, "initialCount");
+              if (
+                this.withRootLayerPlan(() =>
+                  evalDirectiveArgDirect<boolean>(
+                    streamDirective,
+                    "if",
+                    this.trackedVariableValuesStep,
+                    true,
+                  ),
+                ) === false
+              )
+                break;
               streamDetails = this.withRootLayerPlan(() => ({
                 initialCount: this.internalDependency(
                   directiveArgument<number>(
@@ -2308,8 +2320,8 @@ export class OperationPlan {
           this.cacheStep(
             $rows,
             "list delivery",
-            null,
-            () => new __ListDeliveryStep($rows),
+            stream !== undefined,
+            () => new __ListDeliveryStep($rows, stream !== undefined),
           ),
       );
       $delivery.demands.push(stream ?? null);
@@ -2640,6 +2652,16 @@ export class OperationPlan {
         polymorphicPaths,
       );
 
+      const delivery = listOutputPlan.rootStep;
+      const itemLayer =
+        stream !== undefined &&
+        delivery instanceof __ListDeliveryStep &&
+        delivery.demands.length > 1
+          ? new LayerPlan(this, {
+              type: "streamBranch",
+              parentLayerPlan: $__item.layerPlan,
+            })
+          : $item.layerPlan;
       this.queueNextLayer(this.planIntoOutputPlan, {
         outputPlan: listOutputPlan,
         path,
@@ -2647,7 +2669,7 @@ export class OperationPlan {
         polymorphicPaths: newPolymorphicPaths,
         parentStep: $item,
         positionType: nullableFieldType.ofType,
-        layerPlan: $item.layerPlan,
+        layerPlan: itemLayer,
         selections,
         parentObjectType: null,
         responseKey: null,
@@ -3847,6 +3869,7 @@ export class OperationPlan {
         // expensive stuff at a higher level if only certain types need it.
         return;
       }
+      case "streamBranch":
       case "subroutine": {
         // Should be safe to hoist.
         break;
@@ -3861,11 +3884,14 @@ export class OperationPlan {
         }
       }
       case "listItem": {
-        if (step.layerPlan.reason.streamTail) return;
+        if (
+          step.layerPlan.reason.streamTail ||
+          (step.layerPlan.reason.stream !== undefined && !step.isSyncAndSafe)
+        )
+          return;
         // Should be safe to hoist so long as it doesn't depend on the
         // `__ItemStep` itself (which is just a regular dependency, so it'll be
         // checked later).
-        // NOTE: this is true even if the listItem streams.
         break;
       }
       case "mutationField": {
@@ -3956,10 +3982,13 @@ export class OperationPlan {
     if (this.isImmoveable(step)) {
       return step;
     }
-    if (step.getAndFreezeIsUnary()) {
-      // Don't push unary steps down
+    const unary = step.getAndFreezeIsUnary();
+    if (
+      unary &&
+      (step.layerPlan.reason.type !== "listItem" ||
+        step.layerPlan.reason.stream === undefined)
+    )
       return step;
-    }
     switch (step.layerPlan.reason.type) {
       case "root":
       case "subscription":
@@ -3968,6 +3997,7 @@ export class OperationPlan {
       case "polymorphicPartition":
       case "subroutine":
       case "nullableBoundary":
+      case "streamBranch":
       case "listItem": {
         // Fine to push lower
         break;
@@ -4089,6 +4119,9 @@ export class OperationPlan {
     let deepest = step.layerPlan;
     outerloop: for (let i = minPathLength - 1; i >= 0; i--) {
       const expected = paths[0][i];
+      // A branch preserves every item position. Moving a unary lookup into
+      // its sole branch keeps that request off sibling branches’ critical paths.
+      if (unary && expected.reason.type !== "streamBranch") break;
       if (expected.reason.type === "polymorphic") {
         // PERF: reconsider
         // Let's not pass polymorphic boundaries for now
@@ -4749,6 +4782,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         case "root":
         case "nullableBoundary":
         case "listItem":
+        case "streamBranch":
         case "defer":
         case "subroutine":
         case "subscription":
@@ -5276,6 +5310,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
           const { type, parentStep, stream } = reason;
           return { type, parentStepId: parentStep.id, stream };
         }
+        case "streamBranch":
         case "subscription": {
           const { type } = reason;
           return { type };
@@ -5684,7 +5719,8 @@ type QueueTuple<T extends CommonPlanningDetails> = [
 function isSafeForUnbatched(step: UnbatchedExecutableStep): boolean {
   // Never run (potential) stream steps as unbatched, otherwise they won't be
   // able to stream!
-  if (step._stepOptions.walkIterable || step._stepOptions.stream != null) return false;
+  if (step._stepOptions.walkIterable || step._stepOptions.stream != null)
+    return false;
   // Non-unary steps are safe for unbatched execution
   if (step._isUnary === false) return true;
   // Unary steps are only safe for unbatched execution _if_ their polymorphic

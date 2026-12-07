@@ -495,10 +495,10 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
 it("keeps only the announced collection consumers alive across defer and stream", async () => {
   const release = Promise.withResolvers<number>();
   const events: string[] = [];
-  class Rows extends CollectionStep<number, { last: number }> {
+  class Rows extends CollectionStep<number, { last: number }, string> {
     execute() {
       return {
-        meta: undefined,
+        meta: "posts",
         onPrepare({ pageReaders, dataKeys }) {
           events.push(`prepare ${pageReaders} ${[...dataKeys]}`);
         },
@@ -518,7 +518,11 @@ it("keeps only the announced collection consumers alive across defer and stream"
         onDestroy() {
           events.push("destroy");
         },
-      } satisfies MaterializableCollectionSpec<number, { last: number }>;
+      } satisfies MaterializableCollectionSpec<
+        number,
+        { last: number },
+        string
+      >;
     }
   }
   // The object owns the plan-time reference, while its scalar and list
@@ -538,7 +542,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
   }
   const schema = makeGrafastSchema({
     typeDefs:
-      "type Query { box: Box!, slow: Int } type Box { rows: [Int!], last: Int }",
+      "type Query { box: Box!, slow: Int } type Box { rows: [Int!], last: Int, name: String }",
     enableDeferStream: true,
     objects: {
       Query: {
@@ -550,6 +554,12 @@ it("keeps only the announced collection consumers alive across defer and stream"
       Box: {
         plans: {
           rows: ($box: Box) => $box.rows.items(),
+          name: ($box: Box) => {
+            const producer = $box.rows;
+            const meta = producer.getMeta();
+            assert.equal(meta.layerPlan, producer.layerPlan);
+            return meta;
+          },
           last: ($box: Box) => $box.rows.getData("last"),
         },
       },
@@ -558,7 +568,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
   const result = await grafast({
     schema,
     source:
-      "{ box { rows @stream ... @defer { last again: last } } ... @defer { slow } }",
+      "{ box { rows @stream ... @defer { name last again: last } } ... @defer { slow } }",
   });
   assert.ok(Symbol.asyncIterator in result);
   const iterator = result[Symbol.asyncIterator]();
@@ -582,7 +592,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
     }
     composed.assertComplete();
     assert.deepEqual(composed.data, {
-      box: { rows: [1, 2], last: 2, again: 2 },
+      box: { rows: [1, 2], name: "posts", last: 2, again: 2 },
       slow: 42,
     });
     assert.deepEqual(composed.errors, []);
@@ -1310,6 +1320,156 @@ it("destroys a collection returned after its GraphQL request was aborted", async
   } satisfies MaterializableCollectionSpec<number>);
   await destroyed.promise;
   assert.deepEqual(calls, ["abort", "destroy"]);
+});
+
+it("executes the streamed projection in batches when another alias needs every item upfront", async () => {
+  const gate = Promise.withResolvers<void>();
+  let fetches = 0;
+  const batches: number[] = [];
+  const posts = Array.from({ length: 1001 }, (_, i) => i);
+  class Posts extends CollectionStep<number> {
+    deduplicate(peers: this[]) {
+      return peers;
+    }
+    execute() {
+      return {
+        pages: () => ({
+          getNextPage: () => {
+            fetches++;
+            return { done: true, results: [posts] };
+          },
+        }),
+      };
+    }
+  }
+  class Score extends Step<number> {
+    isSyncAndSafe = false;
+    constructor(post: Step) {
+      super();
+      this.addDependency(post);
+    }
+    execute({ count, values, indexMap }: ExecutionDetails<[number]>) {
+      batches.push(count);
+      return gate.promise.then(() => indexMap((i) => values[0].at(i) * 2));
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { id: Int!, score: Int! }",
+    objects: {
+      Query: { plans: { posts: () => new Posts().items() } },
+      Post: {
+        plans: { id: ($post) => $post, score: ($post) => new Score($post) },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: "{ posts { id } scores: posts @stream { score } }",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const iterator = result[Symbol.asyncIterator]();
+  const composed = new IncrementalResult();
+  try {
+    composed.apply((await iterator.next()).value!);
+    assert.equal(composed.data.posts.length, 1001);
+    assert.deepEqual(composed.data.scores, []);
+    gate.resolve();
+    for await (const packet of result) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.errors, []);
+    assert.deepEqual(batches, [1000, 1]);
+    assert.equal(fetches, 1);
+  } finally {
+    gate.resolve();
+    await iterator.return?.();
+  }
+});
+
+it("deduplicates a lookup across stream branches and executes branch-exclusive work in its branch", async () => {
+  const posts = [10, 20];
+  const lookups: number[] = [];
+  const branchSizes: number[] = [];
+  const gate = Promise.withResolvers<void>();
+  class Author extends Step<number> {
+    isSyncAndSafe = true;
+    constructor(post: Step) {
+      super();
+      this.addDependency(post);
+    }
+    deduplicate(peers: this[]) {
+      return peers;
+    }
+    execute({ count, indexMap, values }: ExecutionDetails<[number]>) {
+      assert.equal(this.layerPlan.reason.type, "listItem");
+      lookups.push(count);
+      return indexMap((i) => values[0].at(i) + 1);
+    }
+  }
+  class Score extends Step<number> {
+    isSyncAndSafe = false;
+    constructor(author: Step) {
+      super();
+      this.addDependency(author);
+    }
+    execute({ count, indexMap, values }: ExecutionDetails<[number]>) {
+      assert.equal(this.layerPlan.reason.type, "streamBranch");
+      branchSizes.push(count);
+      return gate.promise.then(() => indexMap((i) => 2 * values[0].at(i)));
+    }
+  }
+  class Unit extends Step<string> {
+    isSyncAndSafe = false;
+    execute() {
+      assert.equal(this.layerPlan.reason.type, "streamBranch");
+      return gate.promise.then(() => ["points"]);
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { posts: [Post!]! } type Post { authorId: Int!, authorScore: Int!, unit: String! }",
+    objects: {
+      Query: { plans: { posts: () => constant(posts) } },
+      Post: {
+        plans: {
+          authorId: ($post) => new Author($post),
+          authorScore: ($post) => new Score(new Author($post)),
+          unit: () => new Unit(),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source:
+      "{ ids: posts @stream { authorId } scores: posts @stream { authorScore unit } }",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const iterator = result[Symbol.asyncIterator]();
+  const composed = new IncrementalResult();
+  try {
+    composed.apply((await iterator.next()).value!);
+    composed.apply((await iterator.next()).value!);
+    assert.deepEqual(composed.data, {
+      ids: [{ authorId: 11 }, { authorId: 21 }],
+      scores: [],
+    });
+    assert.deepEqual(lookups, [2]);
+    assert.deepEqual(branchSizes, [2]);
+    gate.resolve();
+    for await (const packet of result) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.errors, []);
+    assert.deepEqual(composed.data.scores, [
+      { authorScore: 22, unit: "points" },
+      { authorScore: 42, unit: "points" },
+    ]);
+  } finally {
+    gate.resolve();
+    await iterator.return?.();
+  }
 });
 
 for (const nested of [false, true]) {

@@ -46,11 +46,8 @@ export interface RequestTools {
 /** @internal */
 export interface SharedBucketState {
   readonly collectionScope: CollectionScope;
-  /** Installed for a streamed batch with independent projections. Called once
-   * for copied values and after the executor finishes writing a step. */
-  stepsCompleted:
-    | ((layerId: number, ids: Iterable<number>) => void)
-    | undefined;
+  /** Publish an active branch after its synchronous output subtree has executed. */
+  streamBranches: Map<number, () => void> | undefined;
   _retainedBuckets: Map<LayerPlan["id"], Bucket>;
   _doneBucketIds: Set<LayerPlan["id"]>;
 
