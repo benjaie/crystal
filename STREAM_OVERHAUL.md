@@ -891,19 +891,19 @@ value and flag. Preserve the original parent and absolute item index even when
 the destination indexes change. Only the mapping needed by the delayed branch
 survives the handoff.
 
-For example, if 3 item buckets finish before the defer starts, the delayed
-branch has 3 `BucketInputs` entries. At activation, process them in order. For
-each entry, add the defer's inputs by parent position and populate an ordinary
-branch bucket for execution. Install the saved execution values directly when
-the positions still match. If activation skips or remaps positions, apply the
-same copy rule to the saved mapping and values. Each batch can be released
-separately. Its output plan assembles the requested prefix for each list, even
-if that prefix spans batches. Transfer the backlog at activation and bound its
-execution as for live items. Release each batch as its uses finish, or drop the
-inputs for a skipped target. This preserves shared work across replay without
-constructing a parent bucket spanning all 3 batches. Once caught up, both
-children consume each new shared batch. Advancing the GMC still waits for both
-active streams' nested work.
+For example, if 3 listItem buckets (all for the same listItem layer plan) finish
+before the defer starts, the delayed branch has 3 `BucketInputs` entries. At
+activation, process them in order. For each entry, add the defer's inputs by
+parent position and populate an ordinary branch bucket for execution. Install
+the saved execution values directly when the positions still match. If
+activation skips or remaps positions, apply the same copy rule to the saved
+mapping and values. Each batch can be released separately. Its output plan
+assembles the requested prefix for each list, even if that prefix spans batches.
+Transfer the backlog at activation and bound its execution as for live items.
+Release each batch as its uses finish, or drop the inputs for a skipped target.
+This preserves shared work across replay without constructing a parent bucket
+spanning all 3 batches. Once caught up, both children consume each new shared
+batch. Advancing the GMC still waits for both active streams' nested work.
 
 If `countsByPost` instead selects the unstreamed list, the mode is
 `streamAndMaterialize`. Use a streamed list-item layer for `posts` and an
