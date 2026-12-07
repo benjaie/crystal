@@ -819,11 +819,13 @@ deferred bucket, even if they are synchronous. The initial payload needs only
 the posts and their IDs. Unrelated defers can still share common input steps.
 
 Collect selections per concrete object type before assigning them to defer
-layers. Merge compatible stream demands before planning list-item layers.
-Independently executing deferred buckets keep distinct planning paths. When
-subfields inherited from an outer defer differ between the initial prefix and
-later streamed items, use the appropriate item projection for each. Defers
-declared inside a list item have a distinct pending ID per parent.
+layers. Merge compatible stream demands before planning list-item layers. If 2
+independently scheduled defer groups select fields on the same abstract type,
+keep their polymorphic work in separate buckets so each group can run when its
+own inputs are ready. When subfields inherited from an outer defer differ
+between the initial prefix and later streamed items, use the appropriate item
+projection for each. Defers declared inside a list item have a distinct pending
+ID per parent.
 
 Sibling deferred fragments can share a list or object. The first successful
 fragment that needs its shape publishes it once. Gather each fragment's
