@@ -359,6 +359,17 @@ const $posts = iterable($postSource);
 return $posts.items();
 ```
 
+On abandonment, `IterableStep` calls the optional `return()` method of each
+still-open source iterator exactly once. An iterator that has already returned
+`done: true` needs no cleanup call. Close every open iterator even if another
+throws during cleanup. The GMC lifecycle hooks are synchronous, so the adapter
+must observe rejections from asynchronous `return()` calls itself.
+
+An async generator queues `return()` behind a pending `next()`. If the request
+aborts during that read, Gra*fast* ends delivery without waiting for either
+call, discards late items and observes late rejections. A source that needs to
+interrupt I/O must pass the request's abort signal to that operation.
+
 In GraphQL.js resolver emulation, `GraphQLResolverStep` calls the resolver and
 the planner applies `iterable($source)` at every list position in the declared
 GraphQL type, with or without `@stream`. For `[[Post]]`, this adapts both the
@@ -941,8 +952,13 @@ manages the rows it retains; the producer owns its internal buffers.
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
   second is gated. Without streaming, verify that completion waits for both. Mix
   arrays, synchronous iterables, async iterables and null lists across parents
-  in the same batch. Exercise cancellation with an open iterator and a later
-  iterator failure for a parent while another parent's list succeeds.
+  in the same batch. Exercise an iterator failure for a parent while another
+  parent's list succeeds.
+- Abort with a source `next()` still pending. Verify that delivery ends before
+  releasing the read, then exercise both a late item and a late rejection. Check
+  that every open iterator with a `return()` method receives exactly 1 call,
+  even if another iterator's cleanup throws or rejects. An exhausted iterator
+  receives no call, and every cleanup rejection is observed.
 - For an emulated `[[Int]]` field without `@stream`, return a synchronous
   iterable whose entries are async iterables. Verify that both list levels use
   the adapter and the response contains the complete nested arrays in order.
