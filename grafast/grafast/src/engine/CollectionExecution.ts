@@ -48,6 +48,51 @@ export function destroyCollection(
   }
 }
 
+interface ReplayTarget {
+  page: number;
+  active: boolean;
+}
+
+/** Readers can replay previously fetched pages immediately. A new source
+ * page waits for demand from every stream the publisher has announced. */
+class CollectionReplay {
+  private active = 0;
+  private ready = 0;
+  private latestPage = 0;
+  private waiting: PromiseWithResolvers<void> | undefined;
+
+  activate(target: ReplayTarget) {
+    if (target.active) return;
+    target.active = true;
+    this.active++;
+    if (target.page > this.latestPage) this.ready++;
+  }
+
+  requestNext(target: ReplayTarget): Promise<void> | undefined {
+    target.page++;
+    if (target.page <= this.latestPage) return;
+    if (target.active) this.ready++;
+    if (this.ready === this.active) this.advance();
+    else return (this.waiting ??= Promise.withResolvers<void>()).promise;
+  }
+
+  release(target: ReplayTarget) {
+    if (!target.active) return;
+    target.active = false;
+    this.active--;
+    if (target.page > this.latestPage) this.ready--;
+    if (this.waiting !== undefined && this.ready === this.active)
+      this.advance();
+  }
+
+  private advance() {
+    this.latestPage++;
+    this.ready = 0;
+    this.waiting?.resolve();
+    this.waiting = undefined;
+  }
+}
+
 export class CollectionExecution {
   readonly count: number;
   private source: MaterializableCollectionSpec<any, any, any> | null;
@@ -60,6 +105,7 @@ export class CollectionExecution {
   // Undefined until the first traversal opens, null after it closes.
   private primary: CollectionReader<any> | null | undefined;
   private primaryClaimed = false;
+  private readonly replay: CollectionReplay | undefined;
   private reserved: CollectionReader<any> | undefined;
   private readonly preparation: CollectionPreparation<any>;
   private sharedRows: CollectionReader<any> | undefined;
@@ -91,6 +137,10 @@ export class CollectionExecution {
     this.count = count;
     this.source = source;
     this.preparation = preparation;
+    this.replay =
+      preparation.mode === "streamWithReplay"
+        ? new CollectionReplay()
+        : undefined;
     const readFirst = (options: CollectionFirstPageDemand) => {
       const result = source.getFirstPage(options);
       if (
@@ -278,6 +328,9 @@ export class CollectionExecution {
   }
 
   private createReader() {
+    const replay = this.replay;
+    const target =
+      replay === undefined ? undefined : { page: 0, active: false };
     const reader = new CollectionReader(
       {
         getFirstPage: (options) => {
@@ -290,15 +343,18 @@ export class CollectionExecution {
       () => {
         this.readers.get(reader)?.readers?.delete(reader);
         this.readers.delete(reader);
+        if (target !== undefined) replay!.release(target);
         if (this.primary === reader) this.primaryClaimed = false;
         this.checkFinished();
       },
       () => {
         this.readers.get(reader)?.readers?.delete(reader);
+        if (target !== undefined) replay!.activate(target);
         if (this.primary === reader) this.primaryClaimed = true;
       },
       this.preparation.maxPrefixLength,
       (result) => this.observe(result, "getFirstPage"),
+      target === undefined ? undefined : () => replay!.requestNext(target),
     );
     if (this.primary === undefined) {
       this.primary = reader;
