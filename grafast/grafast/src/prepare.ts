@@ -1405,16 +1405,16 @@ async function processStream(
         const projections = Map.groupBy(layerSpecs, (spec) => spec.outputPlan);
         const state = bucket.sharedState;
         let waiting = false;
+        const branchDepth =
+          (layer.sharedStreamItems?.itemLayer ?? layer).depth + 1;
         for (const [plan, group] of projections) {
-          const branch =
-            layer.sharedStreamItems === undefined
-              ? plan.layerPlan.ancestry[layer.depth + 1]
-              : layer.sharedStreamItems.targets
-                  .get(layer)!
-                  .branches.find((branch) =>
-                    plan.layerPlan.ancestry.includes(branch),
-                  );
-          if (branch?.reason.type !== "streamBranch") continue;
+          const branch = plan.layerPlan.ancestry[branchDepth];
+          if (
+            branch?.reason.type !== "streamBranch" ||
+            (branch.streamItemHost !== undefined &&
+              branch.streamItemHost !== layer)
+          )
+            continue;
           (state.streamBranches ??= new Map()).set(branch.id, () => {
             projections.delete(plan);
             for (const spec of group) project(spec);
