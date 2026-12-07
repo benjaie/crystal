@@ -4483,6 +4483,15 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         `Bug in ${step}'s class: the 'optimize' method must return a step. Hint: did you forget 'return this;'?`,
       );
     }
+    if (
+      replacementStep !== step &&
+      step.collectionPlan !== undefined &&
+      replacementStep.collectionPlan === undefined
+    ) {
+      throw new Error(
+        `${step}.optimize() returned ${replacementStep}; a collection producer must return a collection producer`,
+      );
+    }
     step.isOptimized = true;
     return replacementStep;
   }

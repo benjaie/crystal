@@ -71,6 +71,14 @@ export class CollectionPlan<TItem, TData, TMeta> {
 
   /** @internal */
   finalize() {
+    if (
+      "unbatchedExecute" in this.producer &&
+      typeof this.producer.unbatchedExecute === "function"
+    ) {
+      throw new Error(
+        `${this.producer} implements unbatchedExecute(); a collection producer must execute the whole batch`,
+      );
+    }
     const dataKeys = new Set<CollectionDataKey<TData>>();
     const positions = [];
     let readers = 0;

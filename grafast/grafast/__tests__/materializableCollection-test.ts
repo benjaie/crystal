@@ -512,6 +512,36 @@ it("executes one synchronous collection for a batch of parents", () => {
   assert.equal(closes, 1);
 });
 
+it("reports invalid collection producer definitions during planning", () => {
+  class Rows extends CollectionStep<number> {
+    execute() {
+      return { getFirstPage: () => ({ results: [[1]], next: false as const }) };
+    }
+  }
+  class ReplacedRows extends Rows {
+    optimize() {
+      return constant([1]);
+    }
+  }
+  class UnbatchedRows extends Rows {
+    unbatchedExecute() {
+      return [1];
+    }
+  }
+  class InheritedUnbatchedRows extends UnbatchedRows {}
+  for (const [Producer, message] of [
+    [ReplacedRows, /ReplacedRows.*optimize\(\).*Constant.*collection producer/],
+    [InheritedUnbatchedRows, /InheritedUnbatchedRows.*unbatchedExecute/],
+  ] as const) {
+    const schema = makeGrafastSchema({
+      typeDefs: "type Query { rows: [Int] }",
+      objects: { Query: { plans: { rows: () => new Producer().items() } } },
+    });
+    const result = grafastSync({ schema, source: "{ rows }" });
+    assert.match(result.errors![0].message, message);
+  }
+});
+
 it("pulls a shared page for parents and publishes their independent pending IDs", async () => {
   const hints: (number | null)[] = [];
   const tail = Array.from({ length: 125 }, (_, i) => i + 1);
