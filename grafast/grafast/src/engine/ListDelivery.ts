@@ -1,3 +1,4 @@
+import type { ReplayTarget } from "./CollectionExecution.ts";
 import type { PromiseOrDirect } from "../interfaces.ts";
 import type { CollectionPageEntry } from "../materializableCollection.ts";
 
@@ -5,13 +6,6 @@ export const STREAM_BATCH_TARGET = 1000;
 export const EMPTY_ROWS: readonly never[] = Object.freeze([]);
 
 export const $$listContinuation = Symbol("listContinuation");
-
-/** An active reader participating in the shared page/batch barrier. */
-export interface ReplayTarget {
-  readonly group: object;
-  suspend(): void;
-  resume(): void;
-}
 
 export interface ReplayAncestors {
   readonly target: ReplayTarget;

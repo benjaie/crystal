@@ -11,6 +11,7 @@ import {
 import type { CollectionReader } from "../dist/engine/CollectionReader.js";
 import type { MaterializableCollectionSpec } from "../dist/index.js";
 import {
+  constant,
   grafast,
   makeGrafastSchema,
   MaterializableCollectionStep,
@@ -207,6 +208,88 @@ for (const deferred of [false, true]) {
     }
   });
 }
+
+it("finishes mutually nested streams sharing the same 2 source traversals", async () => {
+  const reads = new Map<string, string[]>();
+  class Labels extends MaterializableCollectionStep<string> {
+    private readonly name: string;
+    constructor(name: string) {
+      super();
+      this.name = name;
+    }
+    execute(): MaterializableCollectionSpec<string> {
+      const events: string[] = [];
+      assert.ok(!reads.has(this.name));
+      reads.set(this.name, events);
+      const name = this.name;
+      let index = 0;
+      const next = () => {
+        const item = name + ++index;
+        events.push(item);
+        return {
+          results: [[item]],
+          next: index === 2 ? (false as const) : next,
+        };
+      };
+      return {
+        onPrepare({ mode }) {
+          assert.equal(mode, "streamWithReplay");
+        },
+        getFirstPage() {
+          events.push("prefix");
+          return { results: [[]], next };
+        },
+      };
+    }
+  }
+  let $teams: Labels;
+  let $people: Labels;
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: `
+      type Query { directory: Directory! }
+      type Directory { teams: [Team!]!, people: [Person!]! }
+      type Team { id: String!, people: [Person!]! }
+      type Person { id: String!, teams: [Team!]! }
+    `,
+    objects: {
+      Query: {
+        plans: {
+          directory() {
+            $teams = new Labels("t");
+            $people = new Labels("p");
+            return constant(true);
+          },
+        },
+      },
+      Directory: {
+        plans: { teams: () => $teams.items(), people: () => $people.items() },
+      },
+      Team: { plans: { id: ($row) => $row, people: () => $people.items() } },
+      Person: { plans: { id: ($row) => $row, teams: () => $teams.items() } },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source: `{ directory {
+      teams @stream { id people @stream { id } }
+      people @stream { id teams @stream { id } }
+    } }`,
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const composed = new IncrementalResult();
+  for await (const packet of result) composed.apply(packet);
+  composed.assertComplete();
+  assert.deepEqual(composed.errors, []);
+  const teams = [{ id: "t1" }, { id: "t2" }];
+  const people = [{ id: "p1" }, { id: "p2" }];
+  assert.deepEqual(composed.data.directory, {
+    teams: teams.map(({ id }) => ({ id, people })),
+    people: people.map(({ id }) => ({ id, teams })),
+  });
+  assert.deepEqual(reads.get("t"), ["prefix", "t1", "t2"]);
+  assert.deepEqual(reads.get("p"), ["prefix", "p1", "p2"]);
+});
 
 for (const abort of [false, true]) {
   it(`replays a cached page and wakes a waiting reader on ${abort ? "request abort" : "branch completion"}`, async () => {

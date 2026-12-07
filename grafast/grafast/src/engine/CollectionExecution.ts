@@ -110,12 +110,51 @@ function compareReplayPosition(a: ReplayPosition, b: ReplayPosition): number {
  * page, including when another target received a smaller initial prefix. */
 class CollectionReplay {
   private readonly active = new Set<ReplayPosition>();
+  private dependencies: Map<CollectionReplay, number> | undefined;
+
   private readonly waiting = new Map<
     ReplayPosition,
     PromiseWithResolvers<void>
   >();
   private readonly latest: ReplayPosition = { page: 0, batch: 0 };
   private ready = 0;
+
+  /** The outer stream waits for a nested stream. If another active nesting
+   * already leads back here, this target cannot also gate the nested read. */
+  waitFor(nested: CollectionReplay): boolean {
+    if (this === nested) return true;
+    const dependencies = (this.dependencies ??= new Map());
+    dependencies.set(nested, (dependencies.get(nested) ?? 0) + 1);
+    return (
+      nested.dependencies !== undefined && nested.dependsOn(this, new Set())
+    );
+  }
+
+  private dependsOn(
+    group: CollectionReplay,
+    seen: Set<CollectionReplay>,
+  ): boolean {
+    const dependencies = this.dependencies;
+    if (dependencies === undefined || seen.has(this)) return false;
+    if (dependencies.has(group)) return true;
+    seen.add(this);
+    for (const child of dependencies.keys()) {
+      if (child.dependsOn(group, seen)) return true;
+    }
+    return false;
+  }
+
+  finishWait(nested: CollectionReplay) {
+    if (this === nested) return;
+    const dependencies = this.dependencies!;
+    const count = dependencies.get(nested)!;
+    if (count > 1) {
+      dependencies.set(nested, count - 1);
+    } else {
+      dependencies.delete(nested);
+      if (dependencies.size === 0) this.dependencies = undefined;
+    }
+  }
 
   activate(target: ReplayPosition) {
     if (this.active.has(target)) return;
@@ -184,7 +223,7 @@ class CollectionReplay {
 
 /** Descendants can suspend the same ancestor concurrently. A suspended target
  * still owns its replay history and catches up when its subtree finishes. */
-class ReplayStreamTarget implements ReplayPosition {
+export class ReplayTarget implements ReplayPosition {
   page = 0;
   batch = 0;
   private claimed = false;
@@ -204,12 +243,17 @@ class ReplayStreamTarget implements ReplayPosition {
     this.group.release(this);
   }
 
-  suspend() {
-    if (++this.suspensions === 1 && this.claimed) this.group.release(this);
+  waitFor(child: ReplayTarget): boolean {
+    const suspended = this.group.waitFor(child.group);
+    if (suspended && ++this.suspensions === 1 && this.claimed)
+      this.group.release(this);
+    return suspended;
   }
 
-  resume() {
-    if (--this.suspensions === 0 && this.claimed) this.group.activate(this);
+  finishWait(child: ReplayTarget, suspended: boolean) {
+    this.group.finishWait(child.group);
+    if (suspended && --this.suspensions === 0 && this.claimed)
+      this.group.activate(this);
   }
 }
 
@@ -530,8 +574,7 @@ export class CollectionExecution {
       }
     }
     const replay = this.replay;
-    const target =
-      replay === undefined ? undefined : new ReplayStreamTarget(replay);
+    const target = replay === undefined ? undefined : new ReplayTarget(replay);
     const reader = new CollectionReader(
       {
         getFirstPage: (options) => {
