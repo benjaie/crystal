@@ -1022,20 +1022,22 @@ The connection can depend on synchronous meta so pagination errors reach the
 connection field. Edge projections can use the cursor descriptor in that meta
 alongside their item tuples. Named collection data supplies page info:
 
-- `firstItem` supplies `startCursor` and has the `firstItem` hint. Track the
-  first row per parent, distinguishing unknown, empty, null and failed lists.
-  Either the first page request or an upfront data request can initiate the
-  prefix fetch using `maxPrefixLength`. If the first page requests a smaller
-  prefix, the GMC can return the surplus it already fetched. Share the fetch and
-  its continuation keys irrespective of field selection order. If a data read
-  needs first rows still unknown, fetch them for the unresolved parents in a
-  single bounded query.
-- `lastItem` supplies `endCursor` and has the `complete` hint. Keep the most
-  recent visible row per parent. It becomes authoritative when that list ends.
-  An urgent data request can finish the bounded collection before the initial
-  response. Coordinate with any in-flight read and buffer rows still needed for
-  page delivery. With `mode: "noPages"`, the producer can discard intermediate
-  rows.
+- `firstItem` supplies the first visible row. `PgCursorStep` uses that row and
+  the cursor descriptor to build `startCursor`. The key has the `firstItem`
+  hint. Track the first row per parent, distinguishing unknown, empty, null and
+  failed lists. Either the first page request or an upfront data request can
+  initiate the prefix fetch using `maxPrefixLength`. If the first page requests
+  a smaller prefix, the GMC can return the surplus it already fetched. Share the
+  fetch and its continuation keys irrespective of field selection order. If a
+  data read needs first rows still unknown, fetch them for the unresolved
+  parents in a single bounded query.
+- `lastItem` supplies the last visible row. `PgCursorStep` uses that row and the
+  cursor descriptor to build `endCursor`. The key has the `complete` hint. Keep
+  the most recent visible row per parent. It becomes authoritative when that
+  list ends. An urgent data request can finish the bounded collection before the
+  initial response. Coordinate with any in-flight read and buffer rows still
+  needed for page delivery. With `mode: "noPages"`, the producer can discard
+  intermediate rows.
 - Page flags can use the traversal's lookahead or an independent query. Share
   completed boundary values, in-flight reads and errors across aliases.
   Replaying rows preserves their boundary data even if later database statements
