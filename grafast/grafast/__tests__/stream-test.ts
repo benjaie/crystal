@@ -666,9 +666,10 @@ async function streamRowsWithDeferredDetail(
   return result[Symbol.asyncIterator]();
 }
 
-it("advances a parent stream while batching and bounding its nested defers", async () => {
+it("finishes a streamed item batch’s nested defers before reading the next batch", async () => {
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
+  const firstStarted = Promise.withResolvers<void>();
   const secondStarted = Promise.withResolvers<void>();
   const sizes: number[] = [];
   let pulled = 0;
@@ -680,6 +681,7 @@ it("advances a parent stream while batching and bounding its nested defers", asy
   const iterator = await streamRowsWithDeferredDetail(rows, async (ids) => {
     sizes.push(ids.length);
     if (ids[0] === 0) {
+      firstStarted.resolve();
       await first.promise;
     } else if (ids[0] === 100) {
       secondStarted.resolve();
@@ -696,22 +698,22 @@ it("advances a parent stream while batching and bounding its nested defers", asy
     };
     await read();
     expect(composed.data).to.deep.equal({ rows: [] });
+    while (composed.data.rows.length < 100) await read();
+    await firstStarted.promise;
+    const waiting = read();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(pulled).to.equal(100);
+    expect(sizes).to.deep.equal([100]);
+    first.resolve();
+    await waiting;
     while (composed.data.rows.length < 200) await read();
-    expect(composed.data.rows).to.deep.equal(
-      Array.from({ length: 200 }, (_, id) => ({ id })),
-    );
     await secondStarted.promise;
+    expect(composed.data.rows[99]).to.deep.equal({ id: 99, detail: 99 });
     expect(pulled).to.equal(200);
     expect(sizes).to.deep.equal([100, 100]);
-
     second.resolve();
     while (composed.data.rows[200]?.detail !== 200) await read();
-    expect(composed.data.rows.slice(100)).to.deep.equal(
-      Array.from({ length: 101 }, (_, i) => ({ id: i + 100, detail: i + 100 })),
-    );
     expect(sizes).to.deep.equal([100, 100, 1]);
-    first.resolve();
-    while (composed.data.rows[99]?.detail !== 99) await read();
     composed.assertComplete();
     expect(composed.errors).to.be.empty;
     expect(composed.data.rows).to.deep.equal(
@@ -725,12 +727,11 @@ it("advances a parent stream while batching and bounding its nested defers", asy
   }
 });
 
-it("closes the parent source when cancelled with two deferred batches pending", async () => {
+it("closes the parent source when cancelled with a nested defer batch pending", async () => {
   const release = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   let pulled = 0;
-  let batches = 0;
   function* rows() {
     try {
       while (true) {
@@ -741,20 +742,17 @@ it("closes the parent source when cancelled with two deferred batches pending", 
     }
   }
   const iterator = await streamRowsWithDeferredDetail(rows, async (ids) => {
-    if (++batches === 2) {
-      started.resolve();
-    }
+    started.resolve();
     await release.promise;
     return ids;
   });
   try {
     await iterator.next(); // Initial payload
     await iterator.next(); // First 100 parents
-    await iterator.next(); // Next 100 parents
     await started.promise;
     await iterator.return?.();
     await closed.promise;
-    expect(pulled).to.equal(200);
+    expect(pulled).to.equal(100);
   } finally {
     release.resolve();
     await iterator.return?.();
