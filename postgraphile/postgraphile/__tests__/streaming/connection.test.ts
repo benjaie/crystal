@@ -222,6 +222,29 @@ it("resumes a declared composite order when the leading column repeats", async (
   ).toBeGreaterThan(1);
 });
 
+it.each(["ABOUT_ASC", "ABOUT_DESC"])(
+  "resumes a nullable %s ordering key across a page boundary",
+  async (order) => {
+    const field = `allPeople(orderBy: [${order}, PRIMARY_KEY_DESC])`;
+    const expected = await run(
+      parse(`{ ${field} { nodes { id about } } }`),
+      {},
+    );
+    const result = await run(
+      parse(`{ ${field} { nodes @stream(initialCount: 1) { id about } } }`),
+      {},
+      ({ allPeople }) => expect(allPeople.nodes).toHaveLength(1),
+    );
+    expect(result.data).toEqual(expected.data);
+    const people = result.data.allPeople.nodes as { about: string | null }[];
+    expect(people.some((person) => person.about === null)).toBe(true);
+    expect(people.some((person) => person.about !== null)).toBe(true);
+    expect(
+      result.sql.filter((query) => query.includes("as page limit")),
+    ).toHaveLength(2);
+  },
+);
+
 it("uses the sole client for bounded page reads between payloads", async () => {
   const pool = getTestDb().pgPool;
   pool.options.max = 1;
