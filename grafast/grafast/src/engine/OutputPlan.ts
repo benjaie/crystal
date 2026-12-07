@@ -1631,7 +1631,7 @@ function makeObjectExecutor<TAsString extends boolean>(
           root.queue.push({
             prefixOwner: undefined,
             path: mutablePath.slice(1),
-            bucket,
+            parentBucket: bucket,
             bucketIndex,
             outputPlan: defer,
             usages: defer.type.deferUsages!,

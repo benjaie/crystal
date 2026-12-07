@@ -119,59 +119,75 @@ it("bounds live source items across growing exports with deferred boundary data"
   }
 });
 
-it("releases unrelated producer bucket values while a stream is paused", async () => {
-  class Scratch {}
-  let generated = 0;
-  class Rows extends MaterializableCollectionStep<number> {
-    execute(): MaterializableCollectionSpec<number> {
-      return {
-        getFirstPage() {
-          return { results: [[]], next };
-        },
-      };
-    }
-  }
-  function next(): CollectionPage<number> {
-    return { results: [[++generated]], next: generated < 3 ? next : false };
-  }
-  const schema = makeGrafastSchema({
-    enableDeferStream: true,
-    typeDefs: "type Query { summary: Int!, rows: [Int!]! }",
-    objects: {
-      Query: {
-        plans: {
-          summary() {
-            const $scratch = lambda(null, () => new Scratch());
-            return lambda($scratch, (scratch) =>
-              Number(scratch instanceof Scratch),
-            );
+for (const withDefer of [false, true]) {
+  it(`releases unrelated producer bucket values while a stream is paused (pending defer: ${withDefer})`, async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<number>();
+    class Scratch {}
+    let generated = 0;
+    class Rows extends MaterializableCollectionStep<number> {
+      execute(): MaterializableCollectionSpec<number> {
+        return {
+          getFirstPage() {
+            return { results: [[]], next };
           },
-          rows: () => new Rows().items(),
-        },
-      },
-    },
-  });
-  const result = await grafast({ schema, source: "{ summary rows @stream }" });
-  assert.ok(Symbol.asyncIterator in result);
-  const iterator = result[Symbol.asyncIterator]();
-  try {
-    const initial = await iterator.next();
-    assert.ok(!initial.done);
-    assert.deepEqual({ ...initial.value.data }, { summary: 1, rows: [] });
-    await nextTurn();
-    assert.equal(queryObjects(Scratch, { format: "count" }), 0);
-    const items = [];
-    for await (const packet of result) {
-      if ("incremental" in packet) {
-        for (const entry of packet.incremental ?? [])
-          items.push(...(entry.items ?? []));
+        };
       }
     }
-    assert.deepEqual(items, [1, 2, 3]);
-  } finally {
-    await iterator.return?.();
-  }
-});
+    function next(): CollectionPage<number> {
+      return { results: [[++generated]], next: generated < 3 ? next : false };
+    }
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs: "type Query { summary: Int!, rows: [Int!]!, delayed: Int! }",
+      objects: {
+        Query: {
+          plans: {
+            summary() {
+              const $scratch = lambda(null, () => new Scratch());
+              return lambda($scratch, (scratch) =>
+                Number(scratch instanceof Scratch),
+              );
+            },
+            rows: () => new Rows().items(),
+            delayed: {
+              resolve() {
+                started.resolve();
+                return release.promise;
+              },
+            },
+          },
+        },
+      },
+    });
+    const source = withDefer
+      ? "{ summary rows @stream ... @defer { delayed } }"
+      : "{ summary rows @stream }";
+    const result = await grafast({ schema, source });
+    assert.ok(Symbol.asyncIterator in result);
+    const iterator = result[Symbol.asyncIterator]();
+    try {
+      const initial = await iterator.next();
+      assert.ok(!initial.done);
+      assert.deepEqual({ ...initial.value.data }, { summary: 1, rows: [] });
+      if (withDefer) await started.promise;
+      await nextTurn();
+      assert.equal(queryObjects(Scratch, { format: "count" }), 0);
+      release.resolve(7);
+      const items = [];
+      for await (const packet of result) {
+        if ("incremental" in packet) {
+          for (const entry of packet.incremental ?? [])
+            items.push(...(entry.items ?? []));
+        }
+      }
+      assert.deepEqual(items, [1, 2, 3]);
+    } finally {
+      release.resolve(7);
+      await iterator.return?.();
+    }
+  });
+}
 
 it("copies the right parent inputs when only some lists have streamed tails", async () => {
   class Items extends Step<number[]> {
