@@ -297,18 +297,18 @@ step, so its callback receives one author's complete list. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
 mode. Each producer step memoizes one `__MetaStep` and one `__DataStep` per
 selected key. On a cache miss, the producer creates the selection inside
-`this.withMyLayerPlan(() => ...)`. The selection therefore belongs to the
+`this.withMyLayerPlan(() => ...)`. The selection therefore starts in the
 producer's layer plan even when a deferred field is the first caller. Repeated
 calls to the same accessor on that producer return the same step immediately,
 including across aliases and delivery groups.
 
-For the spike, exclude `__DataStep`, `__MetaStep` and `__RowsStep` from both
-hoisting and pushdown. Keep each in the layer plan chosen when it was created.
-When the executor populates a selection, it needs the bucket and positions that
-own its execution value. Moving the selection across a layer boundary can change
-those positions or put the write in a bucket that does not yet exist. This
-restriction is specific to those three step classes. The usual movement rules
-apply to producers and downstream steps.
+Explore hoisting and pushdown of `__DataStep`, `__MetaStep` and `__RowsStep`
+during implementation. Keeping a selection alongside its producer gives the
+executor a straightforward place to write its values and flags. For any other
+placement, establish how each destination receives the value for the correct
+producer invocation and input position, including when a deferred bucket does
+not yet exist. Preserve the advertised keyed-data schedule. Record the movement
+rules chosen for each selector and the cases that justify them.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
@@ -775,12 +775,20 @@ plan when that branch's same-phase subtree completes. This requires no per-step
 checks of output readiness. A single projection can run directly on the item
 layer.
 
-During planning, hoist eligible steps into the shared item layer so equivalent
-steps can deduplicate. Then push work used by only 1 branch back into that
-branch wherever its dependencies allow. Include uses by output plans and
-descendant layers when determining placement. Preserve side-effect ordering,
-type conditions and defer timing. In particular, work used only by a delayed
-branch must not start early just because its inputs are available.
+As a starting point, plan the list field in its enclosing layer, where its
+parent inputs are available. Record `@stream` delivery demand for that field.
+The `listItem` layer introduces `__ItemStep`. Start planning each independently
+scheduled stream's item selection in its own `streamBranch`, using that shared
+item step. For example, if both aliases select the same author lookup for a
+post, hoist eligible lookups through the branches into `listItem` so they can
+deduplicate and execute once per item batch. A lookup that depends on the post
+must stay at or below the layer that introduces it.
+
+Push work used by only 1 branch back into that branch wherever its dependencies
+allow. Include uses by output plans and descendant layers when determining
+placement. Preserve side-effect ordering, type conditions and defer timing. In
+particular, work used only by a delayed branch must not start early just because
+its inputs are available.
 
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,
@@ -1287,10 +1295,12 @@ including a key previously selected only on the replaced producer. At execution
 time, check that aliases share an in-flight data read and attribute a shared
 error to their respective response paths.
 
-Check layer placement after hoisting and pushdown. The producer's `__MetaStep`,
-`__DataStep` and `__RowsStep` stay in their original layer. Eligible shared item
-work can deduplicate in `listItem`. Work used only by a delayed `streamBranch`
-must wait for that branch to start.
+First request a selection from inside a delayed `streamBranch` and check that
+`withMyLayerPlan()` creates it in the producer's layer. Exercise a producer that
+actually hoists. After optimisation, verify that each surviving selection
+receives the correct values and flags, including through polymorphic filtering
+and delayed branch replay. Check that shared item work executes once per batch
+and that work used only by the delayed branch waits for activation.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for
@@ -1314,9 +1324,6 @@ offending member. Cover these cases with focused tests:
 
 ## Out of scope tasks
 
-- Revisit hoisting and pushdown of `__MetaStep`, `__DataStep` and `__RowsStep`
-  individually after the spike. Before allowing a move, verify that values and
-  flags still reach the correct bucket positions under defer and polymorphism.
 - Investigate starting ordinary child buckets earlier when their inputs are
   ready. Ordinary children read from the live parent bucket. Gra*fast* uses
   `BucketInputs` for delayed handoffs. Compare scheduling at a phase boundary
