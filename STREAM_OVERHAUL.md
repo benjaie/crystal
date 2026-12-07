@@ -649,14 +649,23 @@ when `getFirstPage()` fulfils asynchronously. For `afterComplete`, wait until
 the traversal has ended and no further page can be requested. Neither milestone
 requires waiting for client delivery.
 
-When a deferred group is scheduled to wait for completion to read a key,
-schedule its other keyed-data reads from the same GMC with it. An independently
-deliverable group can still read a shared key earlier. Choose the floor before
-preparation, taking the earliest possible call across all consumers of the same
-key on this invocation. A sibling deferred `pageInfo` can receive an
-`afterComplete` floor when its only read of `lastItem` can wait for the stream
-to finish. An upfront alias of that key can require an `any` floor. If a cheap
-separate query is available, the producer can use it to answer the upfront read.
+First schedule each delivery group's use of the keys. A deferred group waiting
+for completion to read `endCursor` can wait until then for its `startCursor`
+too. Then take the earliest scheduled use of each key across all groups on the
+same GMC and advertise that floor in `onPrepare`.
+
+For example, alongside `nodes @stream`, the selections
+`pageInfo { startCursor } ... @defer { pageInfo { alias: startCursor } }` share
+the `firstItem` key. The upfront selection schedules it for `afterFirstPage`, so
+the first read requests a prefix of at least 1 per list. Both selections use the
+result of the same `getData("firstItem")` call. Adding `endCursor` to the
+deferred group can delay delivery of the alias while the upfront `startCursor`
+remains eligible after the first page.
+
+Similarly, an upfront alias of `endCursor` can require an `any` floor for
+`lastItem`. If a cheap separate query is available, the producer can use it to
+answer the upfront read.
+
 The scheduler must honour the advertised floor for the GMC's lifetime. For
 example, suppose edge projection fails halfway through the stream but a sibling
 deferred `endCursor` still needs `lastItem` with an `afterComplete` floor.
@@ -993,6 +1002,10 @@ manages the rows it retains; the producer owns its internal buffers.
   separately deferred `startCursor` alias eligible after the first page. Check
   for a prefix of 1 and an `afterFirstPage` floor for its shared key, while
   `endCursor` still waits for completion.
+- Select an upfront `startCursor` alongside streamed nodes and a deferred
+  `startCursor` alias. Gate the tail page and verify the initial payload
+  contains the cursor. Both selections must share a single `firstItem` read
+  scheduled for `afterFirstPage`.
 - End the only item stream early while a sibling still needs an `afterComplete`
   key. Check that Gra*fast* drains the same traversal without projecting
   discarded items and calls `getData` only after the final page. Repeat with the
