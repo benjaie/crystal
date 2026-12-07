@@ -420,7 +420,7 @@ applicable GraphQL `initialCount` in that group. A sibling that needs the whole
 list causes materialization while each active stream keeps its delivery count.
 For the **first source read of a streamed GMC**, take the maximum of those
 counts across all reachable streams on the same GMC, including streams in later
-delivery groups. Use the directive values for this request. Include one in the
+delivery groups. Use the directive values for this request. Include `1` in the
 maximum when a reachable selection, including a deferred one, uses the
 `"firstItem"` hint. While that requirement applies, both `maxPrefixLength` and
 the actual `requiredPrefixLength` are at least one, even when every stream has
