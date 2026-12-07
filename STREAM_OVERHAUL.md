@@ -977,13 +977,15 @@ gmc.meta.cursorDetails; // PostgreSQL descriptor requested by cursorForItem()
 
 The property name `m` is internal to `@dataplan/pg`.
 
-`PgUnionAllStep` can materialize the union inside its GMC. It executes the
-batched query once, applies each parent's pagination bounds and ordering, and
-shares the result between page and keyed-data reads. It returns a single
-terminal page with `next: false` and 1 entry per input. Cursor construction,
-page flags and per-parent errors retain their connection semantics. Streamed
-item execution can then proceed in bounded batches over those results. The union
-itself must fit in memory.
+For the spike, `PgUnionAllStep` supplies a GMC that materializes the requested
+union page for each parent. It executes the batched query once, applies each
+parent's pagination bounds and ordering, and shares the result between page and
+keyed-data reads. Its first GMC page is terminal (`next: false`) with 1 entry
+per input. Cursor construction, page flags and per-parent errors retain their
+connection semantics. Gra*fast* can execute and deliver streamed items in
+bounded batches once the query returns. The requested pages must fit in memory.
+The same GMC interface also permits a producer to fetch the union in successive
+SQL queries.
 
 `PgSelectStep` can also fetch incrementally from PostgreSQL. `@dataplan/pg` owns
 the SQL, pagination strategy and client lifetime. Each page fetch releases its
