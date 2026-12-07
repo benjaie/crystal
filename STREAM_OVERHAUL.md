@@ -1056,11 +1056,12 @@ manages the rows it retains; the producer owns its internal buffers.
   field's initial payload and final list item are available. Release the gate
   and assert that all incremental work for the first field completes before the
   second field starts.
-- Queue two events on the same subscription. Stream a list from the first event
-  and hold a nested defer open on its final item. With the second event
-  available and the client still pulling, verify that its first execution step
-  has not run. Release the defer and check that all incremental work for the
-  first event completes before execution begins for the second event.
+- For the subscription executor, queue 2 events on the same subscription. Stream
+  a list from the first event and hold a nested defer open on its final item.
+  With the second event available and the client still pulling, verify that its
+  first execution step has not run. Release the defer and check that all
+  incremental work for the first event completes before execution begins for the
+  second event.
 - Exercise GMC selections through at least two nested abstract types. Mix
   concrete types at both levels in the same result and give each parent
   distinguishable items and keyed data. Run the same operation with a producer
@@ -1070,24 +1071,38 @@ manages the rows it retains; the producer owns its internal buffers.
   and combine. Consumers of the same GMC invocation must share its traversal;
   separate invocations must keep their items and data isolated. Compare the
   composed result with ordinary execution in both configurations.
-- Compare wire results with GraphQL.js v17, including pending IDs, labels,
-  paths, inherited and overlapping selections, deferred contributions at
-  multiple paths, item errors, and final completions. Check patch semantics as
-  well as composed data and errors. Permit valid differences in batching and
-  publication order.
+- Compare valid operations with GraphQL.js v17 under matching output error
+  policies. Match pending work by path and label, then track its ID through
+  patches and completion. Cover overlapping unstreamed selections and a defer
+  contributing at several paths. Compare composed data and errors while
+  permitting valid differences in batching and publication order.
+- Under `onError: "NULL"`, return null at a non-null field inside a streamed
+  item. Check its error path and absolute item index, and verify that sibling
+  fields and later items execute and can publish. Separately, reject a page
+  continuation: each affected pending stream completes with errors and no items
+  for that failure. A keyed-data read can still return a known boundary.
 - Exercise the labelled `posts` and `countsByPost` example above. Check that the
   deferred fragment introduces the nested stream in the payload containing its
   prefix. Match pending IDs by label and path, then verify that each stream
   appends and completes under its own ID. For a batch after replay, hold the
   `commentCount` step open and verify that the IDs for that batch can publish
-  from the same source read. Delay the defer across several item buckets with
-  uneven contributions from different parents. Use a value computed in the
-  shared layer and an input supplied by the defer. Check that the delayed branch
-  pairs them by parent, preserves item order and flags, and runs each item once
-  without repeating the shared computation. Include an ordinary list of abstract
-  items in the upfront projection and verify its concrete fields are ready when
-  it publishes. Removing the field alias must cause a validation error before
-  execution.
+  from the same source read. In a multi-parent variant, delay activation of the
+  deferred `streamBranch` across several `listItem` buckets with uneven
+  contributions from different parents. Use a value computed in the shared layer
+  and an input supplied by the defer. Replay the `BucketInputs` in order.
+  Include a parent skipped at activation and check that the surviving values,
+  flags and polymorphic paths still map to the correct parent and absolute item
+  index. The branch must reuse the shared computation and execute its own steps
+  only once per retained item. Include an ordinary list of abstract items in the
+  upfront projection and verify its concrete fields are ready when it publishes.
+  With the v17 validation rules enabled, removing the field alias must cause a
+  validation error before execution.
+- Exercise an ordinary list step yielding an array with a pending item promise,
+  with and without `@stream`. Both executions must finish the array before the
+  initial payload, including with `initialCount: 0`. For a legacy async iterable
+  in a list position, verify upfront materialization and a warning on the first
+  occurrence per step instance. An async-iterable object in an object position
+  must retain its identity.
 - Exercise both an explicit `iterable($source)` and an emulated list resolver
   returning the same kind of gated async generator. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
@@ -1103,13 +1118,15 @@ manages the rows it retains; the producer owns its internal buffers.
 - For an emulated `[[Int]]` field without `@stream`, return a synchronous
   iterable whose entries are async iterables. Verify that both list levels use
   the adapter and the response contains the complete nested arrays in order.
-- Use a producer that fails on a second `getFirstPage()` call or repeat use of a
-  page's continuation. Use a regular function for the continuation that fails if
-  it receives the page as its receiver. Exercise all five modes, including zero
-  page reads for `noPages`. Cover skipped items, shared aliases, deferred
-  streams starting after exhaustion, repeated bucket uses, and runtime directive
-  conditions. Gate reads and projections to check initial latency, backpressure,
-  early publication and independent full-list fetching.
+- Use a producer that fails on a second `getFirstPage()` call, a concurrent page
+  read or repeat use of a page's continuation. Return the same function on
+  successive pages to check that each page can advance once. Use a regular
+  function for the continuation that fails if it receives the page as its
+  receiver. Exercise all five modes, including zero page reads for `noPages`.
+  Cover skipped items, shared aliases, deferred streams starting after
+  exhaustion, repeated bucket uses, and runtime directive conditions. Gate reads
+  and projections to check initial latency, backpressure, early publication and
+  independent full-list fetching.
 - Gate a stream read and an independent defer. With 1 client pull pending,
   release either gate and verify its result is delivered while the other stays
   blocked. Let the second finish between pulls and check that the next pull can
@@ -1126,9 +1143,15 @@ manages the rows it retains; the producer owns its internal buffers.
   edge patch can publish while a nested defer in that batch is gated, and no
   item from the next batch reaches the step until the gate opens. Compare with
   an unstreamed edges list whose edge fields are all deferred.
-- Schedule a sibling deferred `pageInfo` with a `complete` hint. Verify that the
-  GMC continues paging, the data read begins after source completion and the
-  deferred result is delivered through the same result iterator.
+- Defer `pageInfo { endCursor }` beside streamed items. Give `lastItem` the
+  `complete` hint and verify its advertised floor is `afterComplete`. Hold the
+  final item projection open after source completion. The deferred bucket can
+  read `lastItem` and publish while that projection is still pending.
+- For `streamAndMaterialize`, stream edges and defer unstreamed nodes. Check
+  that the initial payload needs only the prefix. Pause client pulls after that
+  payload and verify the deferred whole-list target drives the same traversal to
+  completion. Resume pulls and check both projections against ordinary
+  execution. Edge-only steps must still execute in bounded batches.
 - Stream nodes with a zero initial count and defer `startCursor` and `endCursor`
   together. Check that both keys have an `afterComplete` floor, both prefix
   lengths are 0 and neither read starts before source completion. Repeat with a
@@ -1142,26 +1165,32 @@ manages the rows it retains; the producer owns its internal buffers.
 - End the only item stream early while a sibling still needs an `afterComplete`
   key. Check that Gra*fast* drains the same traversal without projecting
   discarded items and calls `getData` only after the final page. Repeat with the
-  key skipped too and check that no further page is requested.
+  key skipped too and check that no further page is requested when no other
+  consumer needs items or keyed data.
 - Gate a slow field beside a deferred stream with an initial count of two. Give
-  the upfront alias an initial count of zero. Check that preparation and the
-  first read both request two per list and the initial payload has empty lists.
+  the upfront alias an initial count of zero. Check that preparation advertises
+  `maxPrefixLength: 2` and the first read requests `requiredPrefixLength: 2`
+  while both streams are reachable. The upfront lists are initially empty.
   Include a parent with 1 item and a parent with a long tail. The defer must
   have its prefix available before any tail read. Let the upfront stream finish
   while the slow field is pending. Check that the deferred payload includes its
-  prefix and the slow field and its stream delivers each remaining item once.
+  prefix and the slow field and its stream delivers each remaining item once. In
+  a separate run, skip the deferred target after preparation but before the
+  first read. A smaller required prefix is valid and the advertised mode stays
+  the same.
 - Check the mode received by `onPrepare` for lockstep aliases, an independently
   deferred stream, a deferred whole list and a data-only selection. Have a
   large-export producer accept only `streamOnly`. Verify it rejects replay or
   materialization before fetching and is destroyed once.
-- For the same `streamOnly` export, check the advertised floor and actual call
-  order for a deferred `endCursor`, an upfront `endCursor`, and both aliases
-  together. Verify that a producer requiring `afterComplete` for `lastItem` can
-  reject the early call before fetching. Include a data-only path. For a
-  deferred key with an `afterFirstPage` floor and a stream with
-  `initialCount: 0`, check that the first read requests 1 item per list, the key
-  waits while that read is pending, and no continuation is needed to make it
-  eligible.
+- For the same `streamOnly` export, check the advertised floor for a deferred
+  `endCursor`, an upfront `endCursor`, and both aliases together. An export
+  producer requiring `afterComplete` for `lastItem` can reject an earlier floor
+  in `onPrepare`, before any page or data read. Check a data-only operation
+  separately. Expect `noPages`, a zero prefix ceiling, an `any` floor for every
+  reachable key and no call to `getFirstPage()`. For a deferred key with an
+  `afterFirstPage` floor and a stream with `initialCount: 0`, check that the
+  first read requests 1 item per list, the key waits while that read is pending,
+  and no continuation is needed to make it eligible.
 - Exercise a spec that supplies only `getFirstPage()`. Check that items are
   delivered and that metadata and requested keyed data yield `undefined` for
   every parent.
@@ -1175,14 +1204,23 @@ manages the rows it retains; the producer owns its internal buffers.
   has completed.
 - Check uneven pages, prefixes larger than the item-bucket target, surplus
   items, null and empty lists, early closure, per-parent errors, rejected reads,
-  and the progress rule. Verify late consumers see the same sequence and
-  terminal outcome. Check urgent and deferred data reads, both field orders for
-  an upfront cursor, and zero and positive initial counts.
+  and the progress rule. Closing an open list counts as progress even when a
+  sibling stays open and contributes no items. Repeating the closure alone fails
+  the progress check. Allow a zero-prefix first read to report presence alone.
+  Verify late consumers see the same sequence and terminal outcome.
+- Exercise urgent and deferred PostgreSQL cursor reads with zero and positive
+  initial counts. For a producer-level check, prepare the same prefix demand and
+  permit `getData("firstItem")` at `any`. Call it before the first page read and
+  repeat in the opposite order. Either call can start the prefix fetch and both
+  can use its rows. At the GraphQL boundary, swap the order of the nodes and
+  page-info selections and check that `PgCursorStep` builds the same cursor from
+  the row and descriptor.
 - With the last keyed-data read pending, check that graceful close preserves its
   result and that destruction follows either fulfilment or rejection. Repeat
   with an abort during close: destruction happens once before the read settles,
-  and a late rejection is observed. Include a pending page returning an unused
-  continuation and a producer yielding its spec after abort.
+  and a late rejection is observed. After close, the only permitted callback is
+  destruction. Ignore a late page's continuation. A spec received after abort
+  goes straight to destruction without preparation or close.
 - Check callback order with `getFirstPage()` as the first read and again with
   `getData(key)` as the first read. In both cases, preparation must finish
   before the read begins.
@@ -1203,13 +1241,22 @@ manages the rows it retains; the producer owns its internal buffers.
   path.
 - Exercise a materialized union with multiple parents, including an empty list.
   Check ordinary and streamed items, concrete types, cursors and page flags.
-  Reading page info and projecting streamed items must reuse the same union
-  result.
+  Read page info and project streamed items from the same batched SQL result.
+  The GMC's first page has `next: false`. Use enough items to exercise several
+  streamed item buckets.
+- Set a PostgreSQL metadata key at plan time and override it on the query
+  builder for the first execution. Select that key with
+  `$pgSelect.getMeta(key)`. Use `"cursorDetails"` as the key and verify that
+  cursor construction still uses the PostgreSQL descriptor. Execute the plan
+  again without the override and check that the caller's original value is
+  available.
 - Exercise ordinary and incremental PostGraphile queries, including forward
   keysets with repeated leading values, null ordering, offsets and
-  materialization fallback. Check SQL read counts and result equality. Pause
-  delivery and run an unrelated query on a 1-client pool. Run the 100,001-row
-  export in CI with default execution settings. To run it locally:
+  materialization for non-unique orders and backward pagination. Check SQL read
+  counts and result equality. Pause delivery between forward page reads and run
+  an unrelated query on a 1-client pool. Run the trusted 100,001-row export in
+  CI with default execution settings. Include the local command in the test
+  name:
 
   ```sh
   POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001
@@ -1232,18 +1279,18 @@ change set must contain no added, modified or deleted JSON5 fixtures.
 
 ### Final consistency check
 
-Verify both plan-time identities. Select metadata and keyed data on two distinct
-producers that later deduplicate. Check immediate identity on repeated calls to
-each producer, then check that producer deduplication leaves 1 metadata step and
-1 data step per distinct key, including a key selected only on the replaced
-producer.
+Select metadata and keyed data on 2 distinct producers that later deduplicate.
+Repeated calls on each producer must immediately reuse its metadata step and its
+data step for each key, even across delivery groups. After producer
+deduplication, verify that subsequent calls reuse the surviving selections,
+including a key previously selected only on the replaced producer. At execution
+time, check that aliases share an in-flight data read and attribute a shared
+error to their respective response paths.
 
-Once the end-to-end cases pass with fixed selection placement, revisit hoisting
-and pushdown separately for each of the three selection steps. For a proposed
-move, verify that writes still reach the correct bucket and parent positions and
-that stream and defer timing is preserved. Use deferred and polymorphic
-consumers to exercise those conditions. Relax the restriction where movement is
-safe and useful.
+Check layer placement after hoisting and pushdown. The producer's `__MetaStep`,
+`__DataStep` and `__RowsStep` stay in their original layer. Eligible shared item
+work can deduplicate in `listItem`. Work used only by a delayed `streamBranch`
+must wait for that branch to start.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for
@@ -1267,6 +1314,9 @@ offending member. Cover these cases with focused tests:
 
 ## Out of scope tasks
 
+- Revisit hoisting and pushdown of `__MetaStep`, `__DataStep` and `__RowsStep`
+  individually after the spike. Before allowing a move, verify that values and
+  flags still reach the correct bucket positions under defer and polymorphism.
 - Investigate starting ordinary child buckets earlier when their inputs are
   ready. Ordinary children read from the live parent bucket. Gra*fast* uses
   `BucketInputs` for delayed handoffs. Compare scheduling at a phase boundary
