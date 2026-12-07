@@ -1292,9 +1292,11 @@ manages the rows it retains; the producer owns its internal buffers.
   pages, batch sizes and parent count, retention must stay bounded independently
   of total items. Pause after the initial payload and verify that a value used
   only to produce a sibling field can be collected while the stream is live.
-  Repeat with a sibling defer waiting on I/O in its own bucket. Resume and check
-  the parent inputs for aliases whose lists have tails at only some parent
-  positions.
+  Repeat with a sibling defer waiting on I/O in its own bucket. For replay, give
+  the delayed stream a nullable parent that yields null. A separate defer
+  reading the final item must keep access to the GMC while allowing the
+  delivered pages to be collected. Resume and check the parent inputs for
+  aliases whose lists have tails at only some parent positions.
 - Compare join and subquery inlining with inlining disabled on the same
   operations. Use multiple parents with different child results, including an
   empty child list. Exercise list items, cursor metadata and keyed page data.

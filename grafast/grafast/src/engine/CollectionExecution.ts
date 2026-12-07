@@ -110,6 +110,8 @@ export class CollectionExecution {
   private readonly preparation: CollectionPreparation<any>;
   private sharedRows: CollectionReader<any> | undefined;
   private holds = 0;
+  private pageHolds = 0;
+  private readonly readerLayers: ReadonlySet<number> | undefined;
   private firstPage:
     | ((
         options: CollectionFirstPageDemand,
@@ -131,7 +133,9 @@ export class CollectionExecution {
     scope: CollectionScope,
     replayReaders = 1,
     synchronousProducer?: Step,
+    readerLayers?: ReadonlySet<number>,
   ) {
+    this.readerLayers = readerLayers;
     this.scope = scope;
     this.synchronousProducer = synchronousProducer;
     this.count = count;
@@ -383,12 +387,16 @@ export class CollectionExecution {
     this.checkFinished();
   }
 
-  retain() {
+  retain(layerId?: number) {
     this.holds++;
+    if (layerId !== undefined && this.readerLayers?.has(layerId))
+      this.pageHolds++;
   }
 
-  release() {
+  release(layerId?: number) {
     this.holds--;
+    if (layerId !== undefined && this.readerLayers?.has(layerId))
+      this.pageHolds--;
     this.checkFinished();
   }
 
@@ -399,8 +407,23 @@ export class CollectionExecution {
   }
 
   private checkFinished() {
-    if (this.holds === 0 && this.pending.size === 0 && this.readers.size === 0)
+    if (
+      this.holds === 0 &&
+      this.pending.size === 0 &&
+      this.readers.size === 0
+    ) {
       this.close();
+    } else if (
+      this.firstPage !== undefined &&
+      this.readerLayers !== undefined &&
+      this.pageHolds === 0 &&
+      this.primary?.hasReadFirstPage &&
+      !this.scope.owned?.has(this)
+    ) {
+      // Deferred keyed data can still use the primary reader. Only a future
+      // item target needs the replay chain starting at the first page.
+      this.firstPage = undefined;
+    }
   }
 
   private notifyClose() {

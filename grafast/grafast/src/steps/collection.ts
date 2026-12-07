@@ -45,6 +45,7 @@ export abstract class MaterializableCollectionStep<
   private prefixLength = 0;
   private prefixVariables: Set<string> | undefined;
   private readers = 0;
+  private readerLayers: Set<number> | undefined;
   private collectionPositions!: readonly number[];
 
   items(): __RowsStep<TItem> {
@@ -250,6 +251,14 @@ export abstract class MaterializableCollectionStep<
     if (Array.from(dataKeys.values()).includes("afterFirstPage"))
       this.prefixLength = Math.max(this.prefixLength, 1);
     this.preparation = { mode, dataKeys, maxPrefixLength: this.prefixLength };
+    if (readers > 1) {
+      const layers = (this.readerLayers = new Set<number>());
+      for (const { step } of this.dependents) {
+        if (step instanceof __RowsStep) {
+          recordReaderLayers(layers, step.layerPlan, this.layerPlan);
+        }
+      }
+    }
     this.readers = readers;
     this.collectionPositions = positions;
     super.finalize();
@@ -281,8 +290,28 @@ export abstract class MaterializableCollectionStep<
       details.extra._bucket.sharedState.collectionScope,
       this.readers,
       this.isSyncAndSafe ? this : undefined,
+      this.readerLayers,
     );
     return details.indexMap((index) => ({ execution, index }));
+  }
+}
+
+/** Identify announcements that can still lead to another rows selection.
+ * A combined layer can be reached through any of its parents. */
+function recordReaderLayers(
+  layers: Set<number>,
+  layer: LayerPlan,
+  producer: LayerPlan,
+): void {
+  if (layer === producer || layers.has(layer.id)) return;
+  layers.add(layer.id);
+  const reason = layer.reason;
+  if (reason.type === "combined") {
+    for (const parent of reason.parentLayerPlans) {
+      recordReaderLayers(layers, parent, producer);
+    }
+  } else if (reason.type !== "root") {
+    recordReaderLayers(layers, reason.parentLayerPlan, producer);
   }
 }
 

@@ -70,6 +70,10 @@ export class CollectionReader<TItem> {
     this.open = count;
   }
 
+  get hasReadFirstPage() {
+    return this.started;
+  }
+
   keepContinuationForData() {
     this.keepForData = true;
   }
