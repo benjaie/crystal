@@ -1905,13 +1905,19 @@ export class OperationPlan {
         const allPossibleObjectTypes =
           firstDetailsRecord.allPossibleObjectTypes;
 
-        // The existence of this is common (i.e. either all have it set, or all
-        // have it null, but the actual contents may differ)
-        const polymorphicPaths = firstDetailsRecord.polymorphicPaths;
-
-        const combinedPolymorphicPaths = polymorphicPaths
-          ? new Set<string>(/* Populated below */)
-          : null;
+        // A shared specifier and its null guard execute on every contributing
+        // path, including paths through different concrete parent types.
+        let nestedPaths: Set<string> | undefined;
+        let atRoot = false;
+        for (const details of detailsRecordList) {
+          if (details.polymorphicPaths === null) {
+            atRoot = true;
+          } else {
+            nestedPaths ??= new Set();
+            for (const path of details.polymorphicPaths) nestedPaths.add(path);
+          }
+        }
+        const combinedPolymorphicPaths = atRoot ? null : nestedPaths!;
 
         let commonLayerPlan: LayerPlan;
         let $original: Step | null;
@@ -1931,11 +1937,6 @@ export class OperationPlan {
             const layerPlan = detailsRecord.layerPlan;
             if (!parentStep._isUnary) {
               isUnary = false;
-            }
-            if (polymorphicPaths) {
-              for (const path of polymorphicPaths) {
-                combinedPolymorphicPaths!.add(path);
-              }
             }
             const $data = graphqlType.extensions?.grafast?.toSpecifier
               ? withGlobalLayerPlan(
@@ -2004,7 +2005,7 @@ export class OperationPlan {
           commonStep = graphqlType.extensions?.grafast?.toSpecifier
             ? withGlobalLayerPlan(
                 commonLayerPlan,
-                polymorphicPaths,
+                combinedPolymorphicPaths,
                 planningPath,
                 null,
                 graphqlType.extensions.grafast.toSpecifier,
@@ -2014,7 +2015,7 @@ export class OperationPlan {
             : stepHasToSpecifier($original)
               ? withGlobalLayerPlan(
                   commonLayerPlan,
-                  polymorphicPaths,
+                  combinedPolymorphicPaths,
                   planningPath,
                   null,
                   $original.toSpecifier,
@@ -2023,7 +2024,7 @@ export class OperationPlan {
               : stepHasToRecord($original)
                 ? withGlobalLayerPlan(
                     commonLayerPlan,
-                    polymorphicPaths,
+                    combinedPolymorphicPaths,
                     planningPath,
                     null,
                     $original.toRecord,
@@ -2035,7 +2036,7 @@ export class OperationPlan {
           // we need to explicitly inhibit nulls
           commonStep = withGlobalLayerPlan(
             commonLayerPlan,
-            polymorphicPaths,
+            combinedPolymorphicPaths,
             planningPath,
             null,
             inhibitOnNull,
@@ -2045,12 +2046,6 @@ export class OperationPlan {
 
           for (const detailsRecord of detailsRecordList) {
             detailsRecord.layerPlan = commonLayerPlan;
-            const polymorphicPaths = detailsRecord.polymorphicPaths;
-            if (polymorphicPaths) {
-              for (const path of polymorphicPaths) {
-                combinedPolymorphicPaths!.add(path);
-              }
-            }
           }
         }
 
@@ -2089,7 +2084,8 @@ export class OperationPlan {
         }
         const stepForType = new Map<GraphQLObjectType, Step | Error>();
         const allTypeNames = allPossibleObjectTypes.map((t) => t.name);
-        const basePaths = [...(combinedPolymorphicPaths ?? [""])];
+        const basePaths = nestedPaths === undefined ? [] : [...nestedPaths];
+        if (atRoot) basePaths.push("");
         const polymorphicLayerPlan = new LayerPlan(this, {
           type: "polymorphic",
           parentLayerPlan: commonLayerPlan,
