@@ -304,7 +304,9 @@ including across aliases and delivery groups.
 
 Explore hoisting and pushdown of `__DataStep`, `__MetaStep` and `__RowsStep`
 during implementation. Keeping a selection alongside its producer gives the
-executor a straightforward place to write its values and flags. For any other
+executor a straightforward place to write its values and flags. If the producer
+hoists, check whether its selectors should follow it. Creating a selector with
+`withMyLayerPlan()` establishes only its initial placement. For any other
 placement, establish how each destination receives the value for the correct
 producer invocation and input position, including when a deferred bucket does
 not yet exist. For example, if a deferred `endCursor` is the only use of
