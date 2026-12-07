@@ -17,7 +17,11 @@ export class __ListDeliveryStep extends Step {
     super();
     this.streamed = streamed;
     this.addStrongDependency(list);
-    list._stepOptions.walkIterable = true;
+  }
+
+  finalize() {
+    this.dependencies[0]._stepOptions.walkIterable = true;
+    super.finalize();
   }
 
   deduplicate(peers: this[]) {

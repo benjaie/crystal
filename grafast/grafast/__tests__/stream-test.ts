@@ -299,6 +299,44 @@ it("materializes a legacy async iterable before delivering its empty prefix", as
   await closed.promise;
 });
 
+it("materializes the surviving list source after its wrapper optimizes away", async () => {
+  let finished = 0;
+  class Rows extends Step<number[]> {
+    constructor() {
+      super();
+      this.addDependency(
+        lambda(null, async function* () {
+          yield 1;
+          yield 2;
+          finished++;
+        }),
+      );
+    }
+    optimize() {
+      return this.getDep(0);
+    }
+    execute(): never {
+      throw new Error("Unexpected wrapper execution");
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { rows: [Int!]! }",
+    enableDeferStream: true,
+    objects: { Query: { plans: { rows: () => new Rows() } } },
+  });
+  const plain = await grafast({ schema, source: "{ rows }" });
+  expect(plain).to.deep.equal({ data: { rows: [1, 2] } });
+  const streamed = await grafast({ schema, source: "{ rows @stream }" });
+  if (!(Symbol.asyncIterator in streamed))
+    throw new Error("Expected streamed rows");
+  expect(finished).to.equal(2);
+  const result = new IncrementalResult();
+  for await (const packet of streamed) result.apply(packet);
+  result.assertComplete();
+  expect(result.errors).to.be.empty;
+  expect(result.data).to.deep.equal({ rows: [1, 2] });
+});
+
 it("replays an async loadMany result for repeated parent keys", async () => {
   const calls: number[][] = [];
   const load = (keys: readonly number[]) => {
