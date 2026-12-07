@@ -39,7 +39,6 @@ import {
   __RowsStep,
   MaterializableCollectionStep,
 } from "../steps/collection.ts";
-import { ConnectionItemsStep } from "../steps/connection.ts";
 import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
 import {
@@ -340,10 +339,7 @@ export function executeBucket(
         }
         if (list) {
           if (isAsyncIterable(rawValue)) {
-            if (
-              !(finishedStep instanceof GraphQLResolverStep) &&
-              !(finishedStep instanceof ConnectionItemsStep)
-            ) {
+            if (!(finishedStep instanceof GraphQLResolverStep)) {
               warnAsyncIterableList(finishedStep);
             }
             return readCachedList(rawValue, requestContext.abortSignal).then(
