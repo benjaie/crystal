@@ -59,7 +59,7 @@ import {
 import { isDev, noop } from "./dev.ts";
 import { defaultPlanResolver } from "./engine/lib/defaultPlanResolver.ts";
 import {
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   isUnaryStep,
 } from "./engine/lib/withGlobalLayerPlan.ts";
 import { OperationPlan } from "./engine/OperationPlan.ts";
@@ -93,7 +93,6 @@ import type {
   ExecuteEvent,
   ExecuteStepEvent,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEventEmitter,
   ExecutionEventMap,
   ExecutionExtra,
@@ -130,7 +129,6 @@ import type {
   ScalarInputPlanResolver,
   ScalarPlanResolver,
   StepOptimizeOptions,
-  StepStreamOptions,
   Thunk,
   TypedEventEmitter,
   UnaryExecutionValue,
@@ -338,7 +336,6 @@ export type {
   EventCallback,
   EventMapKey,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEventEmitter,
   ExecutionEventMap,
   ExecutionExtra,
@@ -407,7 +404,6 @@ export type {
   SetterCapable,
   StepOptimizeOptions,
   StepRepresentingList,
-  StepStreamOptions,
   Thunk,
   TypedEventEmitter,
   UnaryExecutionValue,
@@ -459,7 +455,7 @@ export {
   consume,
   context,
   createObjectAndApplyChildren,
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   debugPlans,
   DEFAULT_ACCEPT_FLAGS,
   defaultPlanResolver,
@@ -753,7 +749,7 @@ exportAsMany("grafast", {
   flagError,
   SafeError,
   isUnaryStep,
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   defaultPlanResolver,
   multistep,
 });

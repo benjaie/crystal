@@ -1,12 +1,11 @@
 import { isAsyncIterable } from "iterall";
 
 import * as assert from "../assert.ts";
-import { currentFieldStreamDetails } from "../engine/lib/withGlobalLayerPlan.ts";
+import { isCurrentFieldStreamed } from "../engine/lib/withGlobalLayerPlan.ts";
 import { flagError } from "../error.ts";
 import type {
   BaseGraphQLArguments,
   ExecutionDetails,
-  ExecutionDetailsStream,
   FieldArgs,
   GrafastResultsList,
   Maybe,
@@ -312,19 +311,8 @@ export interface ConnectionHandlingStep<
    */
   setNeedsHasMore(): void;
 
-  // TODO: would be better to expose this as
-  // `setInitialCount(Step<number | null>): void` and only call it once.
-  /**
-   * Passes the stream options that this collection is accessed with. This may
-   * happen more than once (e.g. if you have
-   * `nodes @stream(...) {...}, edges @stream(...) {...}`). If so, `null` wins,
-   * and failing that, the largest `initialCount` wins.
-   *
-   * WARNING: This may be called more than once!
-   */
-  addStreamDetails?(
-    $streamDetails: Step<ExecutionDetailsStream | null> | null,
-  ): void;
+  /** A streamed selection needs the handler to remain independently pageable. */
+  setMightStream?(): void;
 }
 
 const EMPTY_OBJECT = Object.freeze(Object.create(null));
@@ -734,15 +722,14 @@ export class ConnectionStep<
   };
 
   private captureStream() {
-    if (this.collectionPaginationSupport?.full) {
+    if (isCurrentFieldStreamed() && this.collectionPaginationSupport?.full) {
       const handler = this.getHandler(true) as ConnectionHandlingStep<
         TItem,
         TNodeStep,
         TEdgeStep,
         TCursorValue
       >;
-      const $details = currentFieldStreamDetails();
-      handler.addStreamDetails?.($details === true ? null : $details);
+      handler.setMightStream?.();
     }
   }
 
