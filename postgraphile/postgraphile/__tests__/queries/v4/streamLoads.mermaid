@@ -8,11 +8,11 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/v4/streamLoads"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 7, 10, 11, 23, 24, 37, 12<br />2: PgSelect[9]<br />3: __Meta[14]<br />4: Connection[13]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 7, 10, 11, 23, 24, 35, 12<br />2: PgSelect[9]<br />3: __Meta[14]<br />4: Connection[13]"):::bucket
     Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 9, 13, 12, 23, 24, 7<br /><br />ROOT Connectionᐸ14ᐳ[13]"):::bucket
     Bucket3("Bucket 3 (listItem)<br />Deps: 12, 23, 24, 7<br /><br />ROOT __Item{3}ᐸ16ᐳ[20]"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 23, 24, 7<br /><br />ROOT PgSelectSingle{3}ᐸpersonᐳ[21]<br />1: <br />ᐳ: PgClassExpression[22]<br />2: PgSelect[25]<br />3: PgSelectRows[31]<br />4: __ListDelivery[32]"):::bucket
-    Bucket5("Bucket 5 (listItem)<br /><br />ROOT __Item{5}ᐸ32ᐳ[33]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 23, 24, 7<br /><br />ROOT PgSelectSingle{3}ᐸpersonᐳ[21]<br />1: <br />ᐳ: PgClassExpression[22]<br />2: PgSelect[25]<br />3: PgSelectRows[29]<br />4: __ListDelivery[30]"):::bucket
+    Bucket5("Bucket 5 (listItem)<br /><br />ROOT __Item{5}ᐸ30ᐳ[31]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket3
@@ -20,12 +20,12 @@ graph TD
     Bucket4 --> Bucket5
 
     %% plan dependencies
-    PgSelect9[["PgSelect[9∈0] ➊<br />ᐸpersonᐳ<br />Dependents: 2<br />More deps:<br />- Object[12]<br />- Constantᐸ1ᐳ[37]"]]:::plan
+    PgSelect9[["PgSelect[9∈0] ➊<br />ᐸpersonᐳ<br />Dependents: 2<br />More deps:<br />- Object[12]<br />- Constantᐸ1ᐳ[35]"]]:::plan
     Object12{{"Object[12∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ<br />Dependents: 2"}}:::plan
     Access10{{"Access[10∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access11{{"Access[11∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
     Access10 & Access11 --> Object12
-    Connection13[["Connection[13∈0] ➊<br />ᐸ14ᐳ<br />More deps:<br />- Constantᐸ1ᐳ[37]"]]:::plan
+    Connection13[["Connection[13∈0] ➊<br />ᐸ14ᐳ<br />More deps:<br />- Constantᐸ1ᐳ[35]"]]:::plan
     __Meta14[["__Meta[14∈0] ➊<br />More deps:<br />- PgSelect[9]"]]:::plan
     __Meta14 --> Connection13
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ"]:::plan
@@ -36,22 +36,22 @@ graph TD
     __Rows16 ==> __Item20
     PgSelectSingle21{{"PgSelectSingle[21∈3]<br />ᐸpersonᐳ"}}:::plan
     __Item20 --> PgSelectSingle21
-    PgSelect25[["PgSelect[25∈4@s]<br />ᐸpostᐳ<br />More deps:<br />- Object[12]"]]:::plan
+    PgSelect25[["PgSelect[25∈4]<br />ᐸpostᐳ<br />More deps:<br />- Object[12]"]]:::plan
     PgClassExpression22{{"PgClassExpression[22∈4]<br />ᐸ__person__.”id”ᐳ"}}:::plan
     PgClassExpression22 --> PgSelect25
     PgSelectSingle21 --> PgClassExpression22
-    PgSelectRows31[["PgSelectRows[31∈4]"]]:::plan
-    PgSelect25 --> PgSelectRows31
-    __ListDelivery32[["__ListDelivery[32∈4]"]]:::plan
-    PgSelectRows31 --> __ListDelivery32
-    __Item33[/"__Item[33∈5]<br />ᐸ32ᐳ"\]:::itemplan
-    __ListDelivery32 ==> __Item33
-    PgSelectSingle34{{"PgSelectSingle[34∈5]<br />ᐸpostᐳ"}}:::plan
-    __Item33 --> PgSelectSingle34
-    PgClassExpression35{{"PgClassExpression[35∈5]<br />ᐸ__post__.”id”ᐳ"}}:::plan
-    PgSelectSingle34 --> PgClassExpression35
-    PgClassExpression36{{"PgClassExpression[36∈5]<br />ᐸ__post__.”headline”ᐳ"}}:::plan
-    PgClassExpression35 o--o PgClassExpression36
+    PgSelectRows29[["PgSelectRows[29∈4]"]]:::plan
+    PgSelect25 --> PgSelectRows29
+    __ListDelivery30[["__ListDelivery[30∈4]"]]:::plan
+    PgSelectRows29 --> __ListDelivery30
+    __Item31[/"__Item[31∈5]<br />ᐸ30ᐳ"\]:::itemplan
+    __ListDelivery30 ==> __Item31
+    PgSelectSingle32{{"PgSelectSingle[32∈5]<br />ᐸpostᐳ"}}:::plan
+    __Item31 --> PgSelectSingle32
+    PgClassExpression33{{"PgClassExpression[33∈5]<br />ᐸ__post__.”id”ᐳ"}}:::plan
+    PgSelectSingle32 --> PgClassExpression33
+    PgClassExpression34{{"PgClassExpression[34∈5]<br />ᐸ__post__.”headline”ᐳ"}}:::plan
+    PgClassExpression33 o--o PgClassExpression34
 
     %% define steps
     classDef bucket0 stroke:#696969
@@ -61,7 +61,7 @@ graph TD
     classDef bucket3 stroke:#ffa500
     class Bucket3,__Item20,PgSelectSingle21 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,PgClassExpression22,PgSelect25,PgSelectRows31,__ListDelivery32 bucket4
+    class Bucket4,PgClassExpression22,PgSelect25,PgSelectRows29,__ListDelivery30 bucket4
     classDef bucket5 stroke:#7fff00
-    class Bucket5,__Item33,PgSelectSingle34,PgClassExpression35,PgClassExpression36 bucket5
+    class Bucket5,__Item31,PgSelectSingle32,PgClassExpression33,PgClassExpression34 bucket5
 
