@@ -483,8 +483,10 @@ published, `foo` can deliver from index two, even if `edges` has already
 finished. This is `streamWithReplay`.
 
 `targetItemCount` is a **preference across the batch**. Null, the usual stream
-request, leaves page sizing to the producer. A finite value suggests an
-aggregate number of items. The per-list minimum still takes precedence. Infinity
+request, leaves page sizing to the producer. Gra*fast* can set a finite target
+to ask for roughly as many items as it can execute in the next batch. This helps
+limit the memory used to buffer items awaiting execution. A producer can return
+a larger or smaller page. The per-list minimum still takes precedence. Infinity
 means dependent steps need all remaining items before they can run. For a full
 read with no per-list item minimum, start with
 `{ requiredPrefixLength: 0, targetItemCount: Infinity }` then pass
