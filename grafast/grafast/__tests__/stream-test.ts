@@ -429,9 +429,23 @@ it("only pulls the skipped rows, page and requested lookahead from a connection"
       },
     },
   });
-  for (const query of [
-    "{ page(first: 1, offset: 2) { nodes } }",
-    "{ page(first: 1, offset: 2) { nodes @stream ... @defer { pageInfo { hasNextPage } } } }",
+  for (const { query, expectedPulls, expectedPage } of [
+    {
+      query: "{ page(first: 1, offset: 2) { nodes } }",
+      expectedPulls: 3,
+      expectedPage: { nodes: [3] },
+    },
+    {
+      query: "{ page(first: 1, offset: 2) { nodes @stream } }",
+      expectedPulls: 3,
+      expectedPage: { nodes: [3] },
+    },
+    {
+      query:
+        "{ page(first: 1, offset: 2) { nodes @stream ... @defer { pageInfo { hasNextPage } } } }",
+      expectedPulls: 4,
+      expectedPage: { nodes: [3], pageInfo: { hasNextPage: true } },
+    },
   ]) {
     pulls = closed = 0;
     const result = await grafast({
@@ -440,16 +454,20 @@ it("only pulls the skipped rows, page and requested lookahead from a connection"
       resolvedPreset,
     });
     if (Symbol.asyncIterator in result) {
-      const patches = [];
+      const iterator = result[Symbol.asyncIterator]();
+      const initial = await iterator.next();
+      expect(initial.value?.data).to.deep.equal({ page: { nodes: [] } });
+      expect(pulls).to.equal(expectedPulls);
+      expect(closed).to.equal(1);
+      const patches = [initial.value!];
       for await (const patch of result) patches.push(patch);
       expect(composeIncremental(patches)).to.deep.equal({
-        data: { page: { nodes: [3], pageInfo: { hasNextPage: true } } },
+        data: { page: expectedPage },
       });
-      expect(pulls).to.equal(4);
     } else {
-      expect(result).to.deep.equal({ data: { page: { nodes: [3] } } });
-      expect(pulls).to.equal(3);
+      expect(result).to.deep.equal({ data: { page: expectedPage } });
     }
+    expect(pulls).to.equal(expectedPulls);
     expect(closed).to.equal(1);
   }
 });

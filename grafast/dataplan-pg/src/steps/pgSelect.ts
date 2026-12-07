@@ -3227,9 +3227,11 @@ interface PgSelectQueryInfo<
   >;
   readonly meta: { readonly [key: string]: any };
 
-  readonly pageRequirements: ReturnType<
-    ConnectionStep<any>["forwardPageRequirements"]
-  >;
+  readonly pageRequirements: {
+    start: boolean;
+    end: boolean;
+    next: boolean;
+  } | null;
 }
 
 type CoreInfo<TResource extends PgResource<any, any, any, any, any, any, any>> =

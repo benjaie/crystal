@@ -351,20 +351,20 @@ Ordinary list steps yield arrays. A step backed by a synchronous iterable
 materializes it itself so Gra*fast* can index the array directly. Deprecate
 async iterables yielded by ordinary steps in list positions. Remove this option
 from the public TypeScript list result types immediately. For one release, warn
-the first time each step instance yields one and materialize it as before. In
-the next release, report an execution error on every occurrence. In the
+the first time each step instance yields an async iterable and materialize it.
+Ask users who encounter the warning to report their use case. In the next release, report an execution error on every occurrence. In the
 following release, remove the experimental async iterable handling from this
 path.
 
 An ordinary `execute()` completes the whole list up front, with or without
-`@stream`. Gra*fast* settles every promise in a list array (and for backwards
-compatibility, drains a legacy iterable/async iterable before the step
-completes, with a warning that this functionality will be removed: users who see
-the warning should open an issue indicating that it's in use). Each iterator
-result must supply the item itself. Preserve an iterable object's identity in an
-ordinary object position. A streamed list-item layer can project and deliver the
-materialized items in batches. Only a GMC can fetch further source items between
-batches.
+`@stream`. Gra*fast* settles every promise in a list array. During the
+deprecation period, a generic connection consumes a legacy async iterable up to
+the requested page boundary, including any requested lookahead, before yielding
+the page as an array. Its pagination parameters describe the page independently
+of stream delivery. Each iterator result must supply the item itself. Preserve
+an iterable object's identity in an ordinary object position. A streamed
+list-item layer can project and deliver the materialized items in batches. Only a
+GMC can fetch further source items between batches.
 
 `IterableStep` is a public `MaterializableCollectionStep`. The plan helper
 `iterable($source)` takes a step that yields an array, a synchronous or async

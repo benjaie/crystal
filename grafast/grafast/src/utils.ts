@@ -1539,9 +1539,12 @@ export function readCachedList(
   return rows;
 }
 
-async function collectList(
-  source: AsyncIterable<unknown>,
+export async function collectList<T>(
+  source: AsyncIterable<T>,
   signal: AbortSignal,
+  skip = 0,
+  limit = Infinity,
+  retain = Infinity,
 ) {
   if (signal.aborted) {
     terminateIterable(source);
@@ -1557,14 +1560,34 @@ async function collectList(
   };
   signal.addEventListener("abort", close, { once: true });
   try {
-    const rows = [];
-    for (;;) {
+    const items: T[] = [];
+    let remainingSkip = skip;
+    let count = 0;
+    let oldest = 0;
+    while (count < limit) {
       signal.throwIfAborted();
       const entry = await iterator.next();
       signal.throwIfAborted();
-      if (entry.done) return rows;
-      rows.push(entry.value);
+      if (entry.done) break;
+      if (remainingSkip > 0) {
+        remainingSkip--;
+      } else {
+        count++;
+        if (items.length < retain) {
+          items.push(entry.value);
+        } else {
+          items[oldest] = entry.value;
+          oldest = (oldest + 1) % retain;
+        }
+      }
     }
+    if (count === limit) {
+      closed = true;
+      await iterator.return?.();
+    }
+    return oldest === 0
+      ? items
+      : items.slice(oldest).concat(items.slice(0, oldest));
   } catch (error) {
     close();
     throw error;

@@ -17,13 +17,11 @@ import type {
   PromiseOrDirect,
   UnbatchedExecutionExtra,
 } from "../interfaces.ts";
-import { promiseWithResolve } from "../promiseWithResolve.ts";
 import { Step, UnbatchedStep } from "../step.ts";
 import {
-  asyncIteratorWithCleanup,
+  collectList,
   isPromiseLike,
-  maybeArraysMatch,
-  terminateIterable,
+  readCachedList,
   warnAsyncIterableList,
 } from "../utils.ts";
 import { __FlagStep } from "./__flag.ts";
@@ -134,14 +132,6 @@ export interface PaginationParams<TCursorValue = string> {
    * collection). Always `false` unless `paginationSupport.cursor` is `true`.
    */
   reverse: boolean;
-
-  /**
-   * This will be non-null if it's desirable for the underlying step to stream.
-   * Underlying step should detect whether to stream or not from
-   * `(executionDetails.stream ?? params?.stream)` - works exactly as
-   * `executionDetails.stream`.
-   */
-  stream: ExecutionDetailsStream | null;
 
   /* ---------------------------------------- */
 
@@ -359,9 +349,7 @@ type MaybeIndexed<TItem> = TItem | Indexed<TItem>;
 interface ConnectionResult<TItem> {
   hasNextPage: PromiseOrDirect<boolean>;
   hasPreviousPage: PromiseOrDirect<boolean>;
-  items:
-    | ReadonlyArray<MaybeIndexed<TItem>>
-    | AsyncIterable<MaybeIndexed<TItem>>;
+  items: ReadonlyArray<MaybeIndexed<TItem>>;
 }
 
 interface EdgeCapableStep<
@@ -417,10 +405,6 @@ export class ConnectionStep<
   private neededCollection = false;
   private collectionDepId: number;
   private collectionRef: number | null = null;
-  /**
-   * null = unknown
-   */
-  private _mightStream: boolean | null = null;
 
   // Pagination stuff
   private _firstDepId: number | null = null;
@@ -434,10 +418,6 @@ export class ConnectionStep<
 
   /** If the user asks for details of `hasNextPage`/`hasPreviousPage`, then fetch one extra */
   private needsHasMore = false;
-  private needsCursor = false;
-  private needsStart = false;
-  private needsEnd = false;
-  private needsAllItems = false;
   private upfrontNextPage = false;
   private upfrontPreviousPage = false;
 
@@ -485,10 +465,6 @@ export class ConnectionStep<
     } else {
       this.collectionDepId = this.addDependency(subplan);
     }
-  }
-
-  public mightStream() {
-    return this._mightStream === true;
   }
 
   public getSubplan(): TCollectionStep {
@@ -561,25 +537,8 @@ export class ConnectionStep<
   }
 
   /** @internal */
-  public requireItems(boundary?: "startCursor" | "endCursor") {
-    if (boundary === "startCursor") {
-      this.needsStart = true;
-    } else if (boundary === "endCursor") {
-      this.needsEnd = true;
-    } else {
-      this.needsAllItems = true;
-    }
+  public requireItems() {
     this.setupSubplanWithPagination(true);
-  }
-
-  /** @internal Rows required when serving just the metadata of a forward page. */
-  public forwardPageRequirements() {
-    if (this.needsAllItems || this.listGroups.size > 0) return null;
-    return {
-      start: this.needsStart,
-      end: this.needsEnd,
-      next: this.nextPageGroups.size > 0,
-    };
   }
 
   public setNeedsHasMore(field?: "hasNextPage" | "hasPreviousPage") {
@@ -793,26 +752,18 @@ export class ConnectionStep<
     );
   }
 
-  /** @internal Whether an unclaimed list belongs to this delivery group. */
-  public itemsInSamePayload(layer: LayerPlan) {
-    return this.listGroups.has(layer.ancestry[layer.deferBoundaryDepth]);
-  }
-
   private captureStream() {
     const layer = currentLayerPlan();
     this.listGroups.add(layer.ancestry[layer.deferBoundaryDepth]);
-    const $streamDetails = currentFieldStreamDetails();
-    if ($streamDetails === null || $streamDetails === true) {
-      this.getHandler(true).addStreamDetails?.(null);
-
-      this._mightStream = false;
-    } else {
-      this.getHandler(true).addStreamDetails?.($streamDetails);
-
-      if (this._mightStream === null) {
-        // Only override if it was unknown
-        this._mightStream = true;
-      }
+    if (this.collectionPaginationSupport?.full) {
+      const handler = this.getHandler(true) as ConnectionHandlingStep<
+        TItem,
+        TNodeStep,
+        TEdgeStep,
+        TCursorValue
+      >;
+      const $details = currentFieldStreamDetails();
+      handler.addStreamDetails?.($details === true ? null : $details);
     }
   }
 
@@ -847,7 +798,6 @@ export class ConnectionStep<
   }
 
   public cursorPlan($rawItem: Step<MaybeIndexed<TItem>>) {
-    this.needsCursor = true;
     const subplan = this._getSubplan();
     if (
       this.collectionPaginationSupport?.cursor ||
@@ -905,9 +855,6 @@ export class ConnectionStep<
     return this;
   }
   deduplicatedWith(replacement: ConnectionStep<any, any, any, any, any>) {
-    replacement.needsStart ||= this.needsStart;
-    replacement.needsEnd ||= this.needsEnd;
-    replacement.needsAllItems ||= this.needsAllItems;
     for (const group of this.listGroups) {
       replacement.listGroups.add(group);
     }
@@ -920,15 +867,13 @@ export class ConnectionStep<
     if (this.neededCollection) {
       replacement.neededCollection = true;
     }
-    if (this.needsCursor) {
-      replacement.needsCursor = true;
-    }
     if (this.needsHasMore) {
       replacement.needsHasMore = true;
     }
   }
 
   public execute({
+    abortSignal,
     values,
     indexMap,
   }: ExecutionDetails): GrafastResultsList<ConnectionResult<TItem> | null> {
@@ -959,36 +904,34 @@ export class ConnectionStep<
         if (result == null) {
           return null;
         }
-        if (result.items != null && !Array.isArray(result.items)) {
-          if (!isAsyncIterable(result.items)) {
+        let items: PromiseOrDirect<ReadonlyArray<any>> = result.items;
+        if (items != null && !Array.isArray(items)) {
+          if (!isAsyncIterable(items)) {
             return flagError(
               new Error("Expected an array for connection items."),
             );
           }
           warnAsyncIterableList(this.dependencies[this.collectionDepId]);
+          items = readCachedList(items, abortSignal);
         }
         const awaitFlags =
           (isPromiseLike(result.hasNextPage) &&
             (this.upfrontNextPage || !this.canStreamItems())) ||
           (isPromiseLike(result.hasPreviousPage) &&
             (this.upfrontPreviousPage || !this.canStreamItems()));
-        if (
-          awaitFlags ||
-          (!this._mightStream &&
-            result.items != null &&
-            !Array.isArray(result.items))
-        ) {
-          return (async () => {
-            const items = Array.isArray(result.items)
-              ? result.items
-              : await iterableToArray(result.items);
-            return {
-              ...result,
-              items,
-              hasNextPage: await result.hasNextPage,
-              hasPreviousPage: await result.hasPreviousPage,
-            };
-          })();
+        if (awaitFlags) {
+          return Promise.all([
+            items,
+            result.hasNextPage,
+            result.hasPreviousPage,
+          ]).then(([items, hasNextPage, hasPreviousPage]) => ({
+            ...result,
+            items,
+            hasNextPage,
+            hasPreviousPage,
+          }));
+        } else if (isPromiseLike(items)) {
+          return items.then((items) => ({ ...result, items }));
         } else {
           return result;
         }
@@ -1013,155 +956,72 @@ export class ConnectionStep<
         }
         warnAsyncIterableList(this.dependencies[this.collectionDepId]);
       }
-      const result = makeProcessedCollection<TItem>(
-        collection,
-        params,
-        !this.collectionPaginationSupport?.cursor,
-      );
-      if (
-        !Array.isArray(result.items) &&
-        (params.stream == null ||
-          (this.needsHasMore && typeof params.__hasMore !== "boolean"))
-      ) {
-        // Consume the paginated iterator, so skipped rows and lookahead are
-        // never retained and a forward page can close an unbounded source.
-        return iterableToArray(result.items).then(async (items) => ({
-          items,
-          hasNextPage: await result.hasNextPage,
-          hasPreviousPage: await result.hasPreviousPage,
-        }));
+      const wrapIndices = !this.collectionPaginationSupport?.cursor;
+      if (Array.isArray(collection)) {
+        return connectionPage(
+          collection,
+          params,
+          wrapIndices,
+          params.__skipOver,
+          params.__limit,
+        );
       }
-      return result;
+      const trim = params.__hasMore;
+      const retainLast = typeof trim !== "boolean" && trim[0] === "l";
+      // A backward page needs only its tail and 1 lookahead item. Forwards we
+      // can stop the source as soon as the requested window is available.
+      const limit = Math.min(
+        params.__limit ?? Infinity,
+        typeof trim !== "boolean" && (!retainLast || trim[1] === 0)
+          ? trim[1] + 1
+          : Infinity,
+      );
+      return collectList<TItem>(
+        collection,
+        abortSignal,
+        params.__skipOver,
+        limit,
+        retainLast ? trim[1] + 1 : Infinity,
+      ).then((items) => connectionPage(items, params, wrapIndices, 0, null));
     });
   }
 }
 
-function makeProcessedCollection<TItem>(
-  collection: TItem[] | AsyncIterable<TItem>,
-  params: PaginationParams<any>,
-  wrapIndicies: boolean,
+function connectionPage<TItem>(
+  items: TItem[],
+  params: PaginationParams<unknown>,
+  wrapIndices: boolean,
+  skip: number,
+  limit: number | null,
 ): ConnectionResult<TItem> {
-  const { __isForwardPagination, __hasMore, __skipOver, __limit } = params;
-
-  // If we don't need to do anything, return the underlying collection directly
-  if (
-    __skipOver === 0 &&
-    __limit === null &&
-    typeof __hasMore === "boolean" &&
-    (!wrapIndicies || Array.isArray(collection))
-  ) {
-    const hasNextPage = __isForwardPagination ? __hasMore : false;
-    const hasPreviousPage = __isForwardPagination ? false : __hasMore;
-    const items = wrapIndicies
-      ? (collection as ReadonlyArray<TItem>).map(indexedItem)
-      : collection;
-    return { items, hasNextPage, hasPreviousPage };
-  }
-
-  let hasNext: boolean | PromiseLike<boolean>;
-  let items: Array<MaybeIndexed<TItem>> | AsyncIterable<MaybeIndexed<TItem>>;
-  if (Array.isArray(collection)) {
-    const array = collection;
-    let start = Math.min(Math.max(__skipOver, 0), array.length);
-    let end =
-      __limit === null
-        ? array.length
-        : __limit < 0
-          ? Math.max(start, array.length + __limit)
-          : Math.min(start + __limit, array.length);
-    if (typeof __hasMore === "boolean") {
-      hasNext = __hasMore;
-    } else {
-      const [side, limit] = __hasMore;
-      hasNext = end - start > limit;
-      if (hasNext) {
-        if (side === "l") {
-          start = end - limit;
-        } else {
-          end = start + limit;
-        }
+  const { __isForwardPagination, __hasMore } = params;
+  let start = Math.min(Math.max(skip, 0), items.length);
+  let end =
+    limit === null
+      ? items.length
+      : limit < 0
+        ? Math.max(start, items.length + limit)
+        : Math.min(start + limit, items.length);
+  let hasMore: boolean;
+  if (typeof __hasMore === "boolean") {
+    hasMore = __hasMore;
+  } else {
+    const [side, length] = __hasMore;
+    hasMore = end - start > length;
+    if (hasMore) {
+      if (side === "l") {
+        start = end - length;
+      } else {
+        end = start + length;
       }
     }
-    const page =
-      start === 0 && end === array.length ? array : array.slice(start, end);
-    items = wrapIndicies ? page.map(indexedItem) : page;
-  } else {
-    let resolveHasNext: ((hasNext: boolean) => void) | undefined;
-    if (typeof __hasMore === "boolean") {
-      hasNext = __hasMore;
-    } else {
-      ({ promise: hasNext, resolve: resolveHasNext } =
-        promiseWithResolve<boolean>());
-    }
-    let didHaveNext = false;
-    let started = false;
-    items = asyncIteratorWithCleanup(
-      (async function* () {
-        let skip = __skipOver;
-        let index = 0;
-        let oldest = 0;
-        const accumulator: TItem[] | null =
-          typeof __hasMore !== "boolean" && __hasMore[0] === "l" ? [] : null;
-        if (__limit === 0) return;
-        started = true;
-        for await (const item of collection) {
-          if (skip > 0) {
-            --skip;
-          } else if (__limit === null || index < __limit) {
-            if (typeof __hasMore === "boolean") {
-              yield wrapIndicies ? { index, item } : item;
-            } else {
-              const limit = __hasMore[1];
-              if (accumulator /* same as __hasMore[0] === "l" */) {
-                if (limit === 0) {
-                  didHaveNext = true;
-                  break;
-                } else if (accumulator.length < limit) {
-                  accumulator.push(item);
-                } else {
-                  accumulator[oldest] = item;
-                  oldest = (oldest + 1) % limit;
-                  didHaveNext = true;
-                }
-              } else {
-                if (index < limit) {
-                  yield wrapIndicies ? { index, item } : item;
-                } else {
-                  didHaveNext = true;
-                  break;
-                }
-              }
-            }
-            index++;
-            if (index === __limit) break;
-          } else {
-            break;
-          }
-        }
-        if (accumulator) {
-          for (let i = 0; i < accumulator.length; i++) {
-            const item = accumulator[(oldest + i) % accumulator.length];
-            yield wrapIndicies ? { index: i, item } : item;
-          }
-        }
-      })(),
-      () => {
-        if (resolveHasNext !== undefined) {
-          resolveHasNext(didHaveNext);
-        }
-        if (!started) {
-          terminateIterable(collection);
-        }
-      },
-    );
   }
-  const hasNextPage = __isForwardPagination ? hasNext : false;
-  const hasPreviousPage = __isForwardPagination ? false : hasNext;
-
+  const page =
+    start === 0 && end === items.length ? items : items.slice(start, end);
   return {
-    hasNextPage,
-    hasPreviousPage,
-    items,
+    items: wrapIndices ? page.map(indexedItem) : page,
+    hasNextPage: __isForwardPagination && hasMore,
+    hasPreviousPage: !__isForwardPagination && hasMore,
   };
 }
 
@@ -1397,7 +1257,6 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
   private offsetDepId: number | null = null;
   private beforeDepId: number | null = null;
   private afterDepId: number | null = null;
-  private streamDetailsDepIds: number[] | null = [];
   private paginationSupport: PaginationFeatures | null;
   constructor(paginationSupport: PaginationFeatures | null) {
     super();
@@ -1426,25 +1285,6 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
   setNeedsHasMore() {
     this.needsHasMore = true;
   }
-  addStreamDetails($details: Step<ExecutionDetailsStream | null> | null) {
-    if ($details) {
-      this.streamDetailsDepIds?.push(this.addUnaryDependency($details));
-    } else {
-      // Explicitly disable streaming
-      this.streamDetailsDepIds = null;
-    }
-  }
-
-  /**
-   * True if it's possible this'll stream, false if we've not
-   * been told anything about streaming.
-   */
-  public mightStream() {
-    return (
-      this.streamDetailsDepIds != null && this.streamDetailsDepIds.length > 0
-    );
-  }
-
   deduplicate(
     peers: ConnectionParamsStep<any>[],
   ): ConnectionParamsStep<TCursorValue>[] {
@@ -1455,8 +1295,7 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
         p.lastDepId === this.lastDepId &&
         p.offsetDepId === this.offsetDepId &&
         p.beforeDepId === this.beforeDepId &&
-        p.afterDepId === this.afterDepId &&
-        maybeArraysMatch(p.streamDetailsDepIds, this.streamDetailsDepIds),
+        p.afterDepId === this.afterDepId,
     ) as ConnectionParamsStep<TCursorValue>[];
   }
   public deduplicatedWith(replacement: ConnectionParamsStep<any>): void {
@@ -1468,25 +1307,6 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
     extra: UnbatchedExecutionExtra,
     ...values: any[]
   ): PaginationParams<TCursorValue> {
-    /** If we should stream, set this (to 0 or more), otherwise leave it null */
-    let initialCount: number | null = null;
-    if (this.streamDetailsDepIds != null) {
-      for (const depId of this.streamDetailsDepIds) {
-        const v = values[depId] as ExecutionDetailsStream | null;
-        if (v == null) {
-          initialCount = null;
-          break;
-        } else {
-          const c = v.initialCount ?? 0;
-          if (initialCount === null || c > initialCount) {
-            initialCount = c;
-          }
-        }
-      }
-    }
-    const stream: ExecutionDetailsStream | null =
-      initialCount != null ? { initialCount } : null;
-
     const first: Maybe<number> =
       this.firstDepId != null ? values[this.firstDepId] : null;
     const last: Maybe<number> =
@@ -1514,7 +1334,6 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
       offset: null,
       after: null,
       reverse: false,
-      stream,
     };
 
     const isForwardPagination =
@@ -1702,7 +1521,7 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
         $connection.setNeedsHasMore(key);
         return native.get(key);
       } else if (key === "startCursor" || key === "endCursor") {
-        $connection.requireItems(key);
+        $connection.requireItems();
         return $connection.cursorPlan(
           native.get(key === "startCursor" ? "firstItem" : "lastItem"),
         );
@@ -1726,20 +1545,14 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
       }
       case "startCursor": {
         // Get first node, get cursor for it
-        $connection.requireItems(key);
-        const $first = first(
-          $connection._items(),
-          !deferred && !$connection.mightStream(),
-        );
+        $connection.requireItems();
+        const $first = first($connection._items());
         return $connection.cursorPlan($first);
       }
       case "endCursor": {
         // Get last node, get cursor for it
-        $connection.requireItems(key);
-        const $last = last(
-          $connection._items(),
-          !deferred && !$connection.mightStream(),
-        );
+        $connection.requireItems();
+        const $last = last($connection._items());
         return $connection.cursorPlan($last);
       }
       default: {
@@ -1791,15 +1604,6 @@ export class ConnectionItemsStep extends Step {
   }
 }
 
-async function iterableToArray<T>(
-  input: readonly T[] | AsyncIterable<T>,
-): Promise<ReadonlyArray<T>> {
-  const items: T[] = [];
-  for await (const item of input) {
-    items.push(item);
-  }
-  return items;
-}
 function defaultEdgeDataPlan<T extends Step>(i: Step): T {
   return i as T;
 }
