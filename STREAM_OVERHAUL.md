@@ -782,6 +782,11 @@ it. This bounds independent page reads and sibling I/O while preserving batching
 across positions of the same layer. Work already admitted can publish several
 branch results before its slot becomes available again.
 
+Starting a deferred whole-list read reserves execution capacity but needs no
+room in the payload queue. It fetches into the shared reader. The deferred
+bucket reserves room for its result when it starts projection. A full queue can
+delay that projection while the collection continues fetching.
+
 Data dependencies determine when a bucket **can** run. Gra*fast* can also
 schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can
 have all its inputs, yet calling `getData("lastItem")` now could force the

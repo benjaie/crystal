@@ -359,6 +359,8 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   public copyStepIds: number[] = [];
   public collectionCopyIds: number[] = [];
   public waitForCollectionIds: number[] | undefined;
+  /** Shared full-list reads that become runnable when this defer is scheduled. */
+  public materializeCollectionIds: number[] | undefined;
   public collectionDataSteps: __DataStep<unknown>[] | undefined;
 
   /** @internal */

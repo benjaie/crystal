@@ -809,6 +809,7 @@ class IncrementalPublisher {
   >();
   private activeBatches = 0;
   private waitingBatches: Set<(run: boolean) => void> | undefined;
+  private waitingDrains: Set<(run: boolean) => void> | undefined;
   private nextId = 0;
   private pendingCount = 0;
   private readonly holdings = new WeakMap<
@@ -827,14 +828,18 @@ class IncrementalPublisher {
     this.iterator = newIterator(noop, () => this.admitWaitingBatches());
   }
 
-  acquireBatch(): PromiseOrDirect<boolean> {
+  acquireBatch(drain = false): PromiseOrDirect<boolean> {
     if (this.iterator.closed) return false;
-    if (this.activeBatches + this.iterator.queued < INCREMENTAL_CAPACITY) {
+    const queued = drain ? 0 : this.iterator.queued;
+    if (this.activeBatches + queued < INCREMENTAL_CAPACITY) {
       this.activeBatches++;
       return true;
     }
     return new Promise((resolve) => {
-      (this.waitingBatches ??= new Set()).add(resolve);
+      const waiting = drain
+        ? (this.waitingDrains ??= new Set())
+        : (this.waitingBatches ??= new Set());
+      waiting.add(resolve);
     });
   }
 
@@ -844,19 +849,26 @@ class IncrementalPublisher {
   }
 
   private admitWaitingBatches() {
-    const waiting = this.waitingBatches;
-    if (waiting === undefined) return;
+    if (this.waitingDrains !== undefined && this.admit(this.waitingDrains, 0))
+      this.waitingDrains = undefined;
+    if (
+      this.waitingBatches !== undefined &&
+      this.admit(this.waitingBatches, this.iterator.queued)
+    )
+      this.waitingBatches = undefined;
+  }
+
+  private admit(waiting: Set<(run: boolean) => void>, queued: number) {
     const run = !this.iterator.closed;
     for (const resolve of waiting) {
       if (run) {
-        if (this.activeBatches + this.iterator.queued >= INCREMENTAL_CAPACITY)
-          return;
+        if (this.activeBatches + queued >= INCREMENTAL_CAPACITY) return false;
         this.activeBatches++;
       }
       waiting.delete(resolve);
       resolve(run);
     }
-    this.waitingBatches = undefined;
+    return true;
   }
 
   private retain(
@@ -1568,6 +1580,35 @@ function waitForDeferredCollections(bucket: Bucket) {
   if (waits !== undefined) return Promise.all(waits);
 }
 
+/** The full-list consumer can start fetching before it has room to project
+ * and publish its deferred payload. The stream uses the same reader. */
+function drainDeferredCollections(bucket: Bucket, publisher: ResultIterator) {
+  const ids = bucket.layerPlan.materializeCollectionIds;
+  if (ids === undefined) return;
+  const executions = new Set<CollectionExecution>();
+  for (const id of ids) {
+    const value = bucket.store.get(id);
+    if (value === undefined) continue;
+    const count = value.isBatch ? bucket.size : 1;
+    for (let i = 0; i < count; i++) {
+      if (value._flagsAt(i) === NO_FLAGS) executions.add(value.at(i).execution);
+    }
+  }
+  return Promise.all(
+    Array.from(executions, async (execution) => {
+      const slot = publisher.acquireBatch(true);
+      if (!(isPromiseLike(slot) ? await slot : slot)) return;
+      try {
+        if (!publisher.iterator.closed) {
+          await execution.fullRows(bucket.sharedState.collectionScope);
+        }
+      } finally {
+        publisher.releaseBatch();
+      }
+    }),
+  );
+}
+
 function newDeferredBucket(
   outputPlan: OutputPlan,
   parent: Bucket,
@@ -1668,7 +1709,13 @@ function processSingleDeferred(
       publisher.releaseBatch();
     }
   };
+  const drain = drainDeferredCollections(rootBucket, publisher);
   const wait = waitForDeferredCollections(rootBucket);
+  if (drain !== undefined) {
+    return wait === undefined
+      ? drain.then(run)
+      : Promise.all([drain, wait]).then(run);
+  }
   return wait === undefined ? run() : wait.then(run);
 }
 
