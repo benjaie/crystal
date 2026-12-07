@@ -822,10 +822,35 @@ Collect selections per concrete object type before assigning them to defer
 layers. Merge compatible stream demands before planning list-item layers. If 2
 independently scheduled defer groups select fields on the same abstract type,
 keep their polymorphic work in separate buckets so each group can run when its
-own inputs are ready. When subfields inherited from an outer defer differ
-between the initial prefix and later streamed items, use the appropriate item
-projection for each. Defers declared inside a list item have a distinct pending
-ID per parent.
+own inputs are ready.
+
+Adding `@stream` to both occurrences of `posts` above would fail the draft's
+`HasNoOverlappingStreams` validation rule, even with distinct labels. To stream
+both selections, give the deferred field its own response key:
+
+```graphql
+{
+  posts @stream(label: "ids", initialCount: 1) {
+    id
+  }
+  ... @defer(label: "counts") {
+    countsByPost: posts @stream(label: "countItems", initialCount: 1) {
+      commentCount
+    }
+  }
+}
+```
+
+With 2 posts, the initial payload supplies `posts[0].id`. Its `pending` entries
+announce `ids` at `["posts"]` and `counts` at the root (`[]`). The payload
+delivering `counts` supplies `countsByPost[0].commentCount`, announces
+`countItems` at `["countsByPost"]` with a fresh pending ID, and completes
+`counts`. Each stream appends subsequent items to its own list and completes
+under its own ID. The 2 streams can share a GMC traversal while delivering their
+projections independently.
+
+A defer declared inside an item selection has a distinct pending ID per parent,
+including later streamed items.
 
 Sibling deferred fragments can share a list or object. The first successful
 fragment that needs its shape publishes it once. Gather each fragment's
@@ -966,6 +991,11 @@ manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
+- Exercise the labelled `posts` and `countsByPost` example above. Check that the
+  deferred fragment introduces the nested stream in the payload containing its
+  prefix. Match pending IDs by label and path, then verify that each stream
+  appends and completes under its own ID. Removing the field alias must cause a
+  validation error before execution.
 - Exercise both an explicit `iterable($source)` and an emulated list resolver
   returning the same kind of gated async generator. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
