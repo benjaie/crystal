@@ -465,8 +465,8 @@ export interface StepOptions {
   /** This step yields the event source for the subscription operation. */
   subscriptionSource: boolean;
   /**
-   * This value is used as a list or subscription source. Ordinary list steps
-   * yield arrays. Resolver emulation can also complete synchronous iterables.
+   * A consumer expects a list here. Allow the executor to complete a legacy
+   * async iterable before any dependent executes.
    */
   walkIterable: boolean;
 }

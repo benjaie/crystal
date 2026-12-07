@@ -594,7 +594,6 @@ export class StepTracker {
 
     if ($original._stepOptions.subscriptionSource) {
       $replacement._stepOptions.subscriptionSource = true;
-      $replacement._stepOptions.walkIterable = true;
     }
 
     // Replace all references to $original with $replacement
