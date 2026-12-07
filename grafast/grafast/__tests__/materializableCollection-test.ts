@@ -17,6 +17,7 @@ import type {
   MaterializableCollectionSpec,
 } from "../dist/index.js";
 import {
+  access,
   constant,
   execute,
   flagError,
@@ -1990,5 +1991,174 @@ for (const nested of [false, true]) {
       gate.resolve();
       await iterator.return?.();
     }
+  });
+}
+
+for (const separateTypes of [false, true]) {
+  it(`routes streamed items and deferred keys through 2 abstract types (separate producers: ${separateTypes})`, async () => {
+    const groups = [
+      {
+        kind: "Team",
+        members: [
+          { kind: "Admin", id: 1 },
+          { kind: "Guest", id: 2 },
+        ],
+      },
+      {
+        kind: "Club",
+        members: [
+          { kind: "Guest", id: 3 },
+          { kind: "Admin", id: 4 },
+        ],
+      },
+    ];
+    type Member = (typeof groups)[number]["members"][number];
+    const invocations: {
+      ids: readonly number[];
+      pages: number;
+      data: number;
+    }[] = [];
+    class Values extends MaterializableCollectionStep<
+      number,
+      { last: number }
+    > {
+      constructor(input: Step<Member>) {
+        super();
+        this.addDependency(input);
+      }
+      execute({
+        indexMap,
+        values: [input],
+      }: ExecutionDetails<[Member]>): MaterializableCollectionSpec<
+        number,
+        { last: number }
+      > {
+        const ids = indexMap((i) => input.at(i).id);
+        const record = { ids, pages: 0, data: 0 };
+        invocations.push(record);
+        return {
+          getFirstPage({ requiredPrefixLength, targetItemCount }) {
+            assert.equal(++record.pages, 1);
+            if (targetItemCount === Infinity)
+              return { results: ids.map((id) => [id, id * 10]), next: false };
+            assert.equal(requiredPrefixLength, 1);
+            return {
+              results: ids.map((id) => [id]),
+              next: () => ({
+                results: ids.map((id) => [id * 10]),
+                next: false,
+              }),
+            };
+          },
+          getData() {
+            assert.equal(++record.data, 1);
+            return ids.map((id) => id * 10);
+          },
+        };
+      }
+    }
+    class MemberStep extends Step<Member> {
+      isSyncAndSafe = true;
+      constructor(input: Step<Member>) {
+        super();
+        this.addDependency(input);
+      }
+      collection() {
+        return this.withMyLayerPlan(() =>
+          this.cacheStep("values", "", () => new Values(this)),
+        );
+      }
+      execute({ values: [members], indexMap }: ExecutionDetails<[Member]>) {
+        return indexMap((i) => members.at(i));
+      }
+    }
+    const fields = {
+      values: (member: MemberStep) => member.collection().items(),
+      last: (member: MemberStep) => member.collection().get("last"),
+    };
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs: `
+        interface Group { members: [Member!]! }
+        type Team implements Group { members: [Member!]! }
+        type Club implements Group { members: [Member!]! }
+        interface Member { values: [Int!]!, last: Int! }
+        type Admin implements Member { values: [Int!]!, last: Int! }
+        type Guest implements Member { values: [Int!]!, last: Int! }
+        type Query { groups: [Group!]! }
+      `,
+      interfaces: {
+        Group: {
+          planType($input: Step<(typeof groups)[number]>) {
+            return {
+              $__typename: access($input, "kind"),
+              planForType: () => $input,
+            };
+          },
+        },
+        Member: {
+          planType($input: Step<Member>) {
+            const shared = separateTypes ? null : new MemberStep($input);
+            return {
+              $__typename: access($input, "kind"),
+              planForType: () => shared ?? new MemberStep($input),
+            };
+          },
+        },
+      },
+      objects: {
+        Query: { plans: { groups: () => constant(groups) } },
+        Team: {
+          plans: {
+            members: (group: Step<(typeof groups)[number]>) =>
+              access(group, "members"),
+          },
+        },
+        Club: {
+          plans: {
+            members: (group: Step<(typeof groups)[number]>) =>
+              access(group, "members"),
+          },
+        },
+        Admin: { plans: fields },
+        Guest: { plans: fields },
+      },
+    });
+    const doc = (incremental: boolean) =>
+      `{ groups { __typename members { __typename values ${incremental ? "@stream(initialCount: 1) ... @defer { last }" : "last"} } } }`;
+    const ordinary = await grafast({ schema, source: doc(false) });
+    assert.ok(!(Symbol.asyncIterator in ordinary));
+    assert.equal(ordinary.errors, undefined);
+    invocations.length = 0;
+    const stream = await grafast({ schema, source: doc(true) });
+    assert.ok(Symbol.asyncIterator in stream);
+    const composed = new IncrementalResult();
+    for await (const packet of stream) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.errors, []);
+    assert.deepEqual(composed.data, JSON.parse(JSON.stringify(ordinary.data)));
+    assert.deepEqual(
+      composed.data.groups,
+      groups.map((group) => ({
+        __typename: group.kind,
+        members: group.members.map(({ kind, id }) => ({
+          __typename: kind,
+          values: [id, id * 10],
+          last: id * 10,
+        })),
+      })),
+    );
+    assert.ok(
+      invocations.every(({ pages, data }) => pages === 1 && data === 1),
+    );
+    assert.deepEqual(
+      invocations.map(({ ids }) => ids).sort((a, z) => a[0] - z[0]),
+      separateTypes
+        ? [
+            [1, 4],
+            [2, 3],
+          ]
+        : [[1, 2, 3, 4]],
+    );
   });
 }
