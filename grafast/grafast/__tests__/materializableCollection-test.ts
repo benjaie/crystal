@@ -9,7 +9,11 @@ import {
   CollectionScope,
 } from "../dist/engine/CollectionExecution.js";
 import { CollectionReader } from "../dist/engine/CollectionReader.js";
-import type { CollectionPage, ExecutionDetails } from "../dist/index.js";
+import type {
+  CollectionPage,
+  ExecutionDetails,
+  MaterializableCollectionSpec,
+} from "../dist/index.js";
 import {
   CollectionStep,
   constant,
@@ -19,7 +23,6 @@ import {
   grafastSync,
   lambda,
   makeGrafastSchema,
-  MaterializableCollection,
   Step,
 } from "../dist/index.js";
 
@@ -137,7 +140,7 @@ it("waits for every parent's first item before scheduling deferred collection da
   let dataReads = 0;
   const scope = new CollectionScope();
   const execution = new CollectionExecution(
-    new MaterializableCollection<number, { first: number }>({
+    {
       meta: undefined,
       pages: () => ({
         getNextPage() {
@@ -153,7 +156,7 @@ it("waits for every parent's first item before scheduling deferred collection da
         dataReads++;
         return [1, 2];
       },
-    }),
+    } satisfies MaterializableCollectionSpec<number, { first: number }>,
     2,
     new AbortController().signal,
     { pageReaders: "one", dataKeys: new Set(["first"]) },
@@ -246,14 +249,14 @@ it("shares a failure to open the stream with the deferred full list", () => {
   const error = new Error("cannot open collection");
   const scope = new CollectionScope();
   const execution = new CollectionExecution(
-    new MaterializableCollection({
+    {
       meta: undefined,
       pages() {
         opened++;
         throw error;
       },
       getData: () => [],
-    }),
+    } satisfies MaterializableCollectionSpec<unknown>,
     1,
     new AbortController().signal,
     { pageReaders: "one", dataKeys: new Set() },
@@ -274,7 +277,7 @@ it("cancels a shared traversal while the deferred rows step waits", async () => 
   const tail = Promise.withResolvers<CollectionPage<number>>();
   const events: string[] = [];
   const execution = new CollectionExecution(
-    new MaterializableCollection({
+    {
       meta: undefined,
       pages: () => ({
         getNextPage() {
@@ -287,7 +290,7 @@ it("cancels a shared traversal while the deferred rows step waits", async () => 
       }),
       getData: () => [],
       onDestroy: () => events.push("destroy"),
-    }),
+    } satisfies MaterializableCollectionSpec<unknown>,
     1,
     controller.signal,
     { pageReaders: "one", dataKeys: new Set() },
@@ -369,7 +372,7 @@ it("executes one synchronous collection for a batch of parents", () => {
                 calls++;
                 assert.equal(count, 3);
                 assert.equal(abortSignal.aborted, false);
-                return new MaterializableCollection<number>({
+                return {
                   meta: undefined,
                   onPrepare({ pageReaders, dataKeys }) {
                     assert.equal(pageReaders, "one");
@@ -389,7 +392,7 @@ it("executes one synchronous collection for a batch of parents", () => {
                   onDestroy() {
                     closes++;
                   },
-                });
+                } satisfies MaterializableCollectionSpec<number>;
               }
             }
             return new Rows().items();
@@ -425,7 +428,7 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
                 this.addDependency($parent);
               }
               execute({ indexMap, values }: ExecutionDetails<[number]>) {
-                return new MaterializableCollection<number>({
+                return {
                   meta: undefined,
                   pages() {
                     let n = 0;
@@ -450,7 +453,7 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
                   onDestroy() {
                     destroyed++;
                   },
-                });
+                } satisfies MaterializableCollectionSpec<number>;
               }
             }
             return new Rows().items();
@@ -494,7 +497,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
   const events: string[] = [];
   class Rows extends CollectionStep<number, { last: number }> {
     execute() {
-      return new MaterializableCollection<number, { last: number }>({
+      return {
         meta: undefined,
         onPrepare({ pageReaders, dataKeys }) {
           events.push(`prepare ${pageReaders} ${[...dataKeys]}`);
@@ -515,7 +518,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
         onDestroy() {
           events.push("destroy");
         },
-      });
+      } satisfies MaterializableCollectionSpec<number, { last: number }>;
     }
   }
   // The object owns the plan-time reference, while its scalar and list
@@ -589,12 +592,86 @@ it("keeps only the announced collection consumers alive across defer and stream"
   }
 });
 
+it("closes after the last request and lets outstanding data finish before destruction", async () => {
+  const events: string[] = [];
+  const data = Promise.withResolvers<number[]>();
+  const scope = new CollectionScope();
+  const execution = new CollectionExecution(
+    {
+      pages() {
+        throw new Error("Unexpected page request");
+      },
+      onPrepare() {
+        events.push("prepare");
+      },
+      getData() {
+        return data.promise as never;
+      },
+      onClose() {
+        events.push("close");
+      },
+      onDestroy() {
+        events.push("destroy");
+      },
+    },
+    1,
+    new AbortController().signal,
+    { pageReaders: "none", dataKeys: new Set(["count"]) },
+    [1],
+    scope,
+  );
+  const pending = execution.readData("count", "immediate");
+  scope.finish();
+  assert.deepEqual(events, ["prepare", "close"]);
+  data.resolve([42]);
+  assert.deepEqual(await pending, [42]);
+  scope.finish();
+  assert.deepEqual(events, ["prepare", "close", "destroy"]);
+});
+
+it("closes after entering a failing prepare and skips close if prepare was absent", () => {
+  const create = (source: MaterializableCollectionSpec<never>) =>
+    new CollectionExecution(
+      source,
+      1,
+      new AbortController().signal,
+      { pageReaders: "none", dataKeys: new Set() },
+      [],
+      new CollectionScope(),
+    );
+  const events: string[] = [];
+  const spec = {
+    pages() {
+      throw new Error("Unexpected page request");
+    },
+    onClose() {
+      events.push("close");
+    },
+    onDestroy() {
+      events.push("destroy");
+    },
+  };
+  create(spec);
+  const error = new Error("prepare failed");
+  assert.throws(
+    () =>
+      create({
+        ...spec,
+        onPrepare() {
+          throw error;
+        },
+      }),
+    error,
+  );
+  assert.deepEqual(events, ["destroy", "close", "destroy"]);
+});
+
 it("destroys once on abort and observes late page and keyed data failures", async () => {
   const controller = new AbortController();
   const pages = Promise.withResolvers<CollectionPage<number>>();
   const data = Promise.withResolvers<number[]>();
   const events: string[] = [];
-  const source = new MaterializableCollection<number, { total: number }>({
+  const source = {
     meta: undefined,
     onPrepare() {
       events.push("prepare");
@@ -610,7 +687,7 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
       events.push("total");
       return data.promise;
     },
-  });
+  } satisfies MaterializableCollectionSpec<number, { total: number }>;
   const scope = new CollectionScope();
   const preparation = {
     pageReaders: "one" as const,
@@ -657,7 +734,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   let destroyed = 0;
   class Rows extends CollectionStep<number> {
     execute() {
-      return new MaterializableCollection<number>({
+      return {
         meta: undefined,
         onPrepare(options) {
           readers = options.pageReaders;
@@ -685,7 +762,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
         onDestroy() {
           destroyed++;
         },
-      });
+      } satisfies MaterializableCollectionSpec<number>;
     }
   }
   class Box extends Step<boolean> {
@@ -1191,7 +1268,7 @@ it("reports an invalid stream count at its own alias", async () => {
 it("destroys a collection returned after its GraphQL request was aborted", async () => {
   const controller = new AbortController();
   const started = Promise.withResolvers<void>();
-  const created = Promise.withResolvers<MaterializableCollection<number>>();
+  const created = Promise.withResolvers<MaterializableCollectionSpec<number>>();
   const destroyed = Promise.withResolvers<void>();
   const calls: string[] = [];
   class Rows extends CollectionStep<number> {
@@ -1217,22 +1294,20 @@ it("destroys a collection returned after its GraphQL request was aborted", async
   const error = new Error("client disconnected");
   controller.abort(error);
   await assert.rejects(response, error);
-  created.resolve(
-    new MaterializableCollection<number>({
-      meta: undefined,
-      onPrepare: () => calls.push("prepare"),
-      pages() {
-        throw new Error("Unexpected reader");
-      },
-      getData() {
-        throw new Error("Unexpected keyed data");
-      },
-      onDestroy() {
-        calls.push("destroy");
-        destroyed.resolve();
-      },
-    }),
-  );
+  created.resolve({
+    meta: undefined,
+    onPrepare: () => calls.push("prepare"),
+    pages() {
+      throw new Error("Unexpected reader");
+    },
+    getData() {
+      throw new Error("Unexpected keyed data");
+    },
+    onDestroy() {
+      calls.push("destroy");
+      destroyed.resolve();
+    },
+  } satisfies MaterializableCollectionSpec<number>);
   await destroyed.promise;
   assert.deepEqual(calls, ["abort", "destroy"]);
 });
