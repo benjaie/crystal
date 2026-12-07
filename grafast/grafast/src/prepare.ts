@@ -239,8 +239,8 @@ const finalize = (
 ): ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void> => {
   if (ctx.root.streams.length > 0 || ctx.root.queue.length > 0) {
     // Return an async iterator
-    const iterator = newIterator<AsyncExecutionResult>(noop);
-    const publisher = new IncrementalPublisher(iterator);
+    const publisher = new IncrementalPublisher();
+    const iterator = publisher.iterator;
     const payload = Object.create(null);
     if (data !== undefined) payload.data = data;
     if (ctx.root.errors.length > 0) payload.errors = ctx.root.errors;
@@ -737,6 +737,8 @@ export function grafastPrepare(
 }
 
 interface PushableAsyncGenerator<T> extends AsyncGenerator<T, void, undefined> {
+  readonly queued: number;
+  readonly closed: boolean;
   push(v: T): void;
   ready(): PromiseOrDirect<boolean>;
   finish(): void;
@@ -790,7 +792,17 @@ function deferPath(path: readonly (string | number)[], depth: number) {
   return path;
 }
 
+// Each admitted defer bucket can publish a payload. Its descendants compete for
+// capacity separately, after their own collection milestones have been reached.
+const DEFER_CAPACITY = 4;
+
 class IncrementalPublisher {
+  readonly deferredBatches = new WeakMap<
+    Bucket,
+    Map<OutputPlan, DeferredBatch>
+  >();
+  private activeDefers = 0;
+  private waitingDefers: Set<(run: boolean) => void> | undefined;
   private nextId = 0;
   private pendingCount = 0;
   private readonly holdings = new WeakMap<
@@ -805,8 +817,39 @@ class IncrementalPublisher {
   private readonly ids = new WeakMap<SubsequentStreamSpec, string>();
   readonly iterator: PushableAsyncGenerator<AsyncExecutionResult>;
 
-  constructor(iterator: PushableAsyncGenerator<AsyncExecutionResult>) {
-    this.iterator = iterator;
+  constructor() {
+    this.iterator = newIterator(noop, () => this.admitWaitingDefers());
+  }
+
+  acquireDefer(): PromiseOrDirect<boolean> {
+    if (this.iterator.closed) return false;
+    if (this.activeDefers + this.iterator.queued < DEFER_CAPACITY) {
+      this.activeDefers++;
+      return true;
+    }
+    return new Promise((resolve) => {
+      (this.waitingDefers ??= new Set()).add(resolve);
+    });
+  }
+
+  releaseDefer() {
+    this.activeDefers--;
+    this.admitWaitingDefers();
+  }
+
+  private admitWaitingDefers() {
+    const waiting = this.waitingDefers;
+    if (waiting === undefined) return;
+    const run = !this.iterator.closed;
+    for (const resolve of waiting) {
+      if (run) {
+        if (this.activeDefers + this.iterator.queued >= DEFER_CAPACITY) return;
+        this.activeDefers++;
+      }
+      waiting.delete(resolve);
+      resolve(run);
+    }
+    this.waitingDefers = undefined;
   }
 
   private retain(
@@ -1095,6 +1138,7 @@ class IncrementalPublisher {
 
 function newIterator<T = any>(
   abort: (e?: any) => void,
+  onCapacityChange?: () => void,
 ): PushableAsyncGenerator<T> {
   const valueQueue: any[] = [];
   const pullQueue: Array<
@@ -1109,6 +1153,12 @@ function newIterator<T = any>(
   let drained: PromiseWithResolvers<boolean> | null = null;
   let failure: { error: unknown } | null = null;
   return {
+    get queued() {
+      return valueQueue.length;
+    },
+    get closed() {
+      return done;
+    },
     ready() {
       if (done) {
         return false;
@@ -1155,6 +1205,7 @@ function newIterator<T = any>(
     next() {
       if (valueQueue.length > 0) {
         const next = valueQueue.shift();
+        onCapacityChange?.();
         if (valueQueue.length === 0) {
           drained?.resolve(true);
           drained = null;
@@ -1179,6 +1230,7 @@ function newIterator<T = any>(
     finish() {
       if (!done) {
         done = true;
+        onCapacityChange?.();
         drained?.resolve(false);
         abort();
         for (const entry of pullQueue) {
@@ -1200,6 +1252,7 @@ function newIterator<T = any>(
     throw(e) {
       if (!done) {
         done = true;
+        onCapacityChange?.();
         drained?.resolve(false);
         valueQueue.length = 0;
         failure = { error: e };
@@ -1478,10 +1531,10 @@ function waitForDeferredCollections(bucket: Bucket) {
 function newDeferredBucket(
   outputPlan: OutputPlan,
   parent: Bucket,
-  specs: Array<[ResultIterator, SubsequentPayloadSpec]>,
+  specs: SubsequentPayloadSpec[],
 ): Bucket {
   const size = specs.length;
-  const indexes = specs.map(([, spec]) => spec.bucketIndex);
+  const indexes = specs.map((spec) => spec.bucketIndex);
   const store = copyBucketInputs(
     parent.store,
     outputPlan.layerPlan.copyStepIds,
@@ -1506,13 +1559,19 @@ function newDeferredBucket(
 
 function processSingleDeferred(
   requestContext: RequestTools,
+  publisher: ResultIterator,
   rootBucket: Bucket,
-  specs: Array<[ResultIterator, SubsequentPayloadSpec]>,
+  specs: SubsequentPayloadSpec[],
   asString: boolean,
 ) {
   const size = specs.length;
-  const output = (): void | Promise<void> => {
-    const groups = new Map<ResultIterator, DeferredDelivery>();
+  const output = (): PromiseOrDirect<void> => {
+    const group: DeferredDelivery = {
+      pending: [],
+      incremental: [],
+      completed: [],
+      work: { streams: [], queue: [] },
+    };
     const scope = rootBucket.sharedState.collectionScope;
     let holds = 1;
     const retainScope = () => {
@@ -1522,7 +1581,7 @@ function processSingleDeferred(
       if (--holds === 0) scope.finish();
     };
     for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-      const [iterator, spec] = specs[bucketIndex];
+      const spec = specs[bucketIndex];
       // NOTE: this is a deferred output plan, so it'll be a `defer` bucket and
       // an `object` outputPlan
       const [ctx, result] = outputBucket(
@@ -1533,17 +1592,7 @@ function processSingleDeferred(
         spec.path,
         asString,
       );
-      let group = groups.get(iterator);
-      if (group === undefined) {
-        group = {
-          pending: [],
-          incremental: [],
-          completed: [],
-          work: { streams: [], queue: [] },
-        };
-        groups.set(iterator, group);
-      }
-      iterator.finishDefer(
+      publisher.finishDefer(
         spec,
         result,
         ctx.root,
@@ -1552,41 +1601,39 @@ function processSingleDeferred(
         releaseScope,
       );
     }
-    const promises: PromiseLike<void>[] = [];
-    for (const [
-      iterator,
-      { pending, incremental, completed, work },
-    ] of groups) {
-      iterator.publish(pending, incremental, completed);
-      const promise = processRoot(
-        { requestContext, root: work },
-        iterator,
-        asString,
-      );
-      if (isPromiseLike(promise)) promises.push(promise);
-    }
+    const { pending, incremental, completed, work } = group;
+    publisher.publish(pending, incremental, completed);
+    const descendants = processRoot(
+      { requestContext, root: work },
+      publisher,
+      asString,
+    );
     releaseScope();
-    if (promises.length !== 0) {
-      return Promise.all(promises).then(noop);
-    }
+    return descendants;
   };
 
-  const run = () => {
+  const run = async () => {
     if (requestContext.abortSignal.aborted) return;
-    const execution = executeBucket(rootBucket, requestContext);
-    return isPromiseLike(execution) ? execution.then(output) : output();
+    const slot = publisher.acquireDefer();
+    if (!(isPromiseLike(slot) ? await slot : slot)) return;
+    try {
+      if (requestContext.abortSignal.aborted) return;
+      const execution = executeBucket(rootBucket, requestContext);
+      if (isPromiseLike(execution)) await execution;
+      // Release admission after publishing. The caller still awaits descendants.
+      return output();
+    } finally {
+      publisher.releaseDefer();
+    }
   };
   const wait = waitForDeferredCollections(rootBucket);
   return wait === undefined ? run() : wait.then(run);
 }
 
 interface DeferredBatch {
-  entries: Array<[ResultIterator, SubsequentPayloadSpec]>;
+  entries: SubsequentPayloadSpec[];
   done: PromiseWithResolvers<void>;
 }
-
-// Unary values and shared execution state belong to the originating bucket.
-const deferredBatches = new WeakMap<Bucket, Map<OutputPlan, DeferredBatch>>();
 
 function processDeferred(
   requestContext: RequestTools,
@@ -1596,6 +1643,7 @@ function processDeferred(
 ): PromiseLike<void> {
   const parent = spec.parentBucket!;
   spec.parentBucket = null;
+  const { deferredBatches } = iterator;
   let batches = deferredBatches.get(parent);
   if (batches === undefined) {
     batches = new Map();
@@ -1603,11 +1651,11 @@ function processDeferred(
   }
   const existing = batches.get(spec.outputPlan);
   if (existing !== undefined) {
-    existing.entries.push([iterator, spec]);
+    existing.entries.push(spec);
     return existing.done.promise;
   }
   const batch: DeferredBatch = {
-    entries: [[iterator, spec]],
+    entries: [spec],
     done: Promise.withResolvers<void>(),
   };
   batches.set(spec.outputPlan, batch);
@@ -1621,6 +1669,7 @@ function processDeferred(
       batch.done.resolve(
         processSingleDeferred(
           requestContext,
+          iterator,
           newDeferredBucket(spec.outputPlan, parent, batch.entries),
           batch.entries,
           outputDataAsString,
