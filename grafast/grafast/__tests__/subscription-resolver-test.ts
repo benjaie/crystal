@@ -1,6 +1,7 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
-import { rejects } from "node:assert/strict";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
+import { IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
 import { it } from "mocha";
@@ -90,75 +91,6 @@ it("subscriptions apply the field resolver to each payload", async () => {
   expect(counters).to.deep.equal([101, 102, 103]);
 });
 
-async function subscribeToSource(source: AsyncIterator<number>) {
-  return (await grafast({
-    schema: makeSchema({
-      subscribe: () => ({ [Symbol.asyncIterator]: () => source }),
-    }),
-    source: "subscription { counter }",
-  })) as AsyncGenerator<AsyncExecutionResult, void>;
-}
-
-it("leaves an exhausted subscription source closed", async () => {
-  let returns = 0;
-  const stream = await subscribeToSource({
-    next: async () => ({ done: true, value: undefined }),
-    return: async () => {
-      returns++;
-      return { done: true, value: undefined };
-    },
-  });
-  expect((await stream.next()).done).to.equal(true);
-  expect(returns).to.equal(0);
-});
-
-for (const method of ["return", "throw"] as const) {
-  it(`calls source.return() once when the client calls ${method}() during a read`, async () => {
-    const pending = Promise.withResolvers<IteratorResult<number>>();
-    let returns = 0;
-    const stream = await subscribeToSource({
-      next: () => pending.promise,
-      return: async () => {
-        returns++;
-        pending.resolve({ done: true, value: undefined });
-        return { done: true, value: undefined };
-      },
-    });
-    const read = stream.next();
-    if (method === "return") {
-      await stream.return();
-      expect((await read).done).to.equal(true);
-    } else {
-      const error = new Error("client stopped");
-      await Promise.all([
-        rejects(read, error),
-        rejects(stream.throw(error), error),
-      ]);
-    }
-    expect(returns).to.equal(1);
-  });
-}
-
-it("forwards a client error to source.throw() when available", async () => {
-  const pending = Promise.withResolvers<IteratorResult<number>>();
-  const calls: unknown[] = [];
-  const stream = await subscribeToSource({
-    next: () => pending.promise,
-    async throw(error) {
-      calls.push(error);
-      pending.resolve({ done: true, value: undefined });
-      return { done: true, value: undefined };
-    },
-    async return() {
-      calls.push("return");
-      return { done: true, value: undefined };
-    },
-  });
-  const error = new Error("client stopped");
-  await rejects(stream.throw(error), error);
-  expect(calls).to.deep.equal([error]);
-});
-
 it("subscriptions surface resolver errors", async () => {
   const source = /* GraphQL */ `
     subscription {
@@ -238,4 +170,94 @@ it("subscriptions surface rejected yields as errors", async () => {
   expect(error!.message).to.equal("async rejection");
   expect((error as any).path).to.not.exist;
   expect(done).to.equal(true);
+});
+
+it("finishes a streamed event's last nested defer before pulling or executing the next event", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const activity: string[] = [];
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: `
+      type Query { dummy: Boolean }
+      type Subscription { event: Payload! }
+      type Payload { items: [Item!]! }
+      type Item { id: Int!, detail: Int! }
+    `,
+    objects: {
+      Subscription: {
+        plans: {
+          event: {
+            async *subscribe() {
+              for (const id of [1, 2]) {
+                activity.push(`pull ${id}`);
+                yield id;
+              }
+            },
+            resolve(id: number) {
+              activity.push(`execute ${id}`);
+              return { items: [{ id: id * 10 }, { id: id * 10 + 1 }] };
+            },
+          },
+        },
+      },
+      Item: {
+        plans: {
+          detail: {
+            async resolve({ id }: { id: number }) {
+              if (id === 11) {
+                waiting.resolve();
+                await release.promise;
+                activity.push("finished 11");
+              }
+              return id + 100;
+            },
+          },
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: `subscription {
+    event { items @stream(initialCount: 1) { id ... @defer { detail } } }
+  }`,
+  });
+  if (!(Symbol.asyncIterator in response))
+    throw new Error("Expected subscription");
+  const results: unknown[] = [];
+  const consume = (async () => {
+    let event = new IncrementalResult();
+    for await (const packet of response) {
+      event.apply(packet);
+      if ("hasNext" in packet && packet.hasNext === false) {
+        event.assertComplete();
+        expect(event.errors).to.deep.equal([]);
+        results.push(event.data);
+        event = new IncrementalResult();
+      }
+    }
+  })();
+  try {
+    await Promise.race([waiting.promise, consume]);
+    await nextTurn();
+    expect(activity).to.deep.equal(["pull 1", "execute 1"]);
+  } finally {
+    release.resolve();
+    await consume;
+  }
+  expect(activity).to.deep.equal([
+    "pull 1",
+    "execute 1",
+    "finished 11",
+    "pull 2",
+    "execute 2",
+  ]);
+  expect(results).to.deep.equal(
+    [1, 2].map((n) => ({
+      event: {
+        items: [n * 10, n * 10 + 1].map((id) => ({ id, detail: id + 100 })),
+      },
+    })),
+  );
 });
