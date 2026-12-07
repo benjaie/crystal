@@ -892,6 +892,13 @@ still participate. When the nested streams finish, the ancestor catches up from
 replay. Each source continuation runs at most once, even if the nested stream
 reaches the end before its ancestor resumes.
 
+The same rule applies across GMCs if the active waits form a cycle. For example,
+each streamed team lists the directory's people and each streamed person lists
+the directory's teams. If the plan shares both directory GMCs, a team can be
+waiting for people while a person waits for teams. Suspend the target whose wait
+would close that cycle. Both GMCs continue their original traversals. An
+unrelated slow branch still participates in its usual barrier.
+
 The scope of this rule is the active item subtree. An unrelated stream can
 advance while an item's deferred field waits on I/O. A sibling `pageInfo`
 scheduled for source completion, or a delayed replay target awaiting its

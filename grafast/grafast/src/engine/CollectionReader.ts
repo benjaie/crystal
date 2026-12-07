@@ -7,7 +7,7 @@ import type {
   MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
-import type { ReplayTarget } from "./ListDelivery.ts";
+import type { ReplayTarget } from "./CollectionExecution.ts";
 import { EMPTY_ROWS, STREAM_BATCH_TARGET } from "./ListDelivery.ts";
 
 /** A replayed source page made progress at a position this target skips. */

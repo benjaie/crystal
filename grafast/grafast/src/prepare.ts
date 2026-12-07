@@ -16,6 +16,7 @@ import type {
   CollectionExecution,
   CollectionPosition,
   CollectionScope,
+  ReplayTarget,
 } from "./engine/CollectionExecution.ts";
 import {
   batchExecutionValue,
@@ -31,11 +32,7 @@ import type {
   SubsequentStreamSpec,
 } from "./engine/executeOutputPlan.ts";
 import { executeOutputPlan } from "./engine/executeOutputPlan.ts";
-import type {
-  ListDelivery,
-  ReplayAncestors,
-  ReplayTarget,
-} from "./engine/ListDelivery.ts";
+import type { ListDelivery, ReplayAncestors } from "./engine/ListDelivery.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import { POLYMORPHIC_ROOT_PATH } from "./engine/OperationPlan.ts";
 import type { OutputPlan } from "./engine/OutputPlan.ts";
@@ -1299,19 +1296,23 @@ async function processStream(
 ): Promise<void> {
   const delivery = specs[0].continuation.delivery;
   const target = delivery.replayTarget;
-  let suspended: Set<ReplayTarget> | undefined;
+  let ancestors: Map<ReplayTarget, boolean> | undefined;
   if (target !== undefined) {
+    let branch: ReplayAncestors | undefined;
     for (const spec of specs) {
       const parent = spec.replayAncestors;
-      for (let link = parent; link !== undefined; link = link.parent) {
-        if (link.target.group === target.group && link.target !== target) {
-          (suspended ??= new Set()).add(link.target);
+      if (branch === undefined || branch.parent !== parent) {
+        for (let link = parent; link !== undefined; link = link.parent) {
+          if (link.target !== target && !ancestors?.has(link.target)) {
+            (ancestors ??= new Map()).set(
+              link.target,
+              link.target.waitFor(target),
+            );
+          }
         }
+        branch = { target, parent };
       }
-      spec.replayAncestors = { target, parent };
-    }
-    if (suspended !== undefined) {
-      for (const ancestor of suspended) ancestor.suspend();
+      spec.replayAncestors = branch;
     }
   }
   let active = specs;
@@ -1553,8 +1554,9 @@ async function processStream(
     }
   } finally {
     if (admitted) publisher.releaseBatch();
-    if (suspended !== undefined) {
-      for (const ancestor of suspended) ancestor.resume();
+    if (ancestors !== undefined) {
+      for (const [ancestor, suspended] of ancestors)
+        ancestor.finishWait(target!, suspended);
     }
     delivery.close();
   }
