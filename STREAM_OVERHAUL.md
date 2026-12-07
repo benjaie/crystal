@@ -417,8 +417,11 @@ GraphQL type, with or without `@stream`. For `[[Post]]`, this adapts both the
 outer list and each inner list. An unstreamed list consumes the whole collection
 when its delivery group runs. A streamed list can consume a prefix and resume on
 later pages. Output plans handle item completion, null propagation and error
-paths. The subscription event source has its own lifecycle. Lists within each
-event use the same completion rules as query fields.
+paths. A subscription consumes its event source until it reports completion.
+On early termination, forward the client error to the iterator's `throw()` if
+available, otherwise call its optional `return()`. Close the source at most
+once, including when an event read is pending. Lists within each event use the
+same completion rules as query fields.
 
 ## Page contract
 
