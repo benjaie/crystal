@@ -774,12 +774,13 @@ Bound work in flight and completed results awaiting delivery across the request.
 Leave room for work already admitted to enqueue its results. Resume admitting
 work as the client frees capacity, even with other results queued.
 
-For deferred buckets, start with a capacity of 4 per result iterator. Count each
-executing defer bucket and each queued payload towards that capacity. A bucket
-takes a slot once its collection milestones are met and releases it after
-publishing its own contribution. Its descendants can then use that slot. This
-bounds sibling I/O and gives a paused client a bounded backlog from defers,
-while preserving batching across positions of the same defer layer.
+Start with a capacity of 4 per result iterator. Count each executing defer
+bucket, each streamed batch and each queued payload towards that capacity. Wait
+for collection milestones or active replay peers before taking a slot. Release
+the slot after publishing the batch's own contributions so descendants can use
+it. This bounds independent page reads and sibling I/O while preserving batching
+across positions of the same layer. Work already admitted can publish several
+branch results before its slot becomes available again.
 
 Data dependencies determine when a bucket **can** run. Gra*fast* can also
 schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can

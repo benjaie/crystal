@@ -21,6 +21,8 @@ export interface ReplayAncestors {
 export interface ListDelivery {
   readonly replayTarget?: ReplayTarget;
   claim?(): void;
+  /** A replay target waits for its peers before reserving execution capacity. */
+  waitForBatch?(): Promise<void> | undefined;
   nextBatch(): PromiseOrDirect<readonly CollectionPageEntry<any>[]>;
   hasMore(index: number): boolean;
   close(): void;

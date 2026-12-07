@@ -8,6 +8,7 @@ import {
   CollectionExecution,
   CollectionScope,
 } from "../dist/engine/CollectionExecution.js";
+import type { CollectionReader } from "../dist/engine/CollectionReader.js";
 import type { MaterializableCollectionSpec } from "../dist/index.js";
 import {
   grafast,
@@ -15,6 +16,13 @@ import {
   MaterializableCollectionStep,
   Step,
 } from "../dist/index.js";
+
+function readBatch<T>(reader: CollectionReader<T>) {
+  const ready = reader.waitForBatch();
+  return ready === undefined
+    ? reader.nextBatch()
+    : ready.then(() => reader.nextBatch());
+}
 
 it("finishes nested work in every active replay branch before reading another source page", async () => {
   const announced = Promise.withResolvers<void>();
@@ -234,13 +242,13 @@ for (const abort of [false, true]) {
     const a = execution.openReader(scope);
     assert.deepEqual(a.take(0), [[]]);
     a.claim!();
-    assert.deepEqual(a.nextBatch(), [[1]]);
+    assert.deepEqual(readBatch(a), [[1]]);
     const b = execution.openReader(scope);
     assert.deepEqual(b.take(0), [[]]);
     b.claim!();
-    const pending = a.nextBatch();
+    const pending = readBatch(a);
     assert.ok(pending instanceof Promise);
-    assert.deepEqual(b.nextBatch(), [[1]]);
+    assert.deepEqual(readBatch(b), [[1]]);
     assert.deepEqual(calls, ["prefix", "first"]);
     if (abort) {
       controller.abort();
@@ -280,22 +288,22 @@ it("waits for both active replay targets between item batches within a source pa
       assert.deepEqual(reader.take(0), [[]]);
       reader.claim!();
     }
-    const initial = await Promise.all([first.nextBatch(), delayed.nextBatch()]);
+    const initial = await Promise.all([readBatch(first), readBatch(delayed)]);
     assert.deepEqual(initial, [
       [values.slice(0, 1000)],
       [values.slice(0, 1000)],
     ]);
-    const ready = first.nextBatch();
+    const ready = readBatch(first);
     assert.ok(
       ready instanceof Promise,
       "the sibling is still projecting its first 1000 items",
     );
-    const second = await Promise.all([ready, delayed.nextBatch()]);
+    const second = await Promise.all([ready, readBatch(delayed)]);
     assert.deepEqual(second, [
       [values.slice(1000, 2000)],
       [values.slice(1000, 2000)],
     ]);
-    const last = await Promise.all([first.nextBatch(), delayed.nextBatch()]);
+    const last = await Promise.all([readBatch(first), readBatch(delayed)]);
     assert.deepEqual(last, [[[2000]], [[2000]]]);
   } finally {
     controller.abort();
@@ -332,12 +340,12 @@ it("lets a short prefix catch up while its sibling waits for the continuation", 
     assert.deepEqual(b.take(0), [[]]);
     a.claim!();
     b.claim!();
-    const tail = a.nextBatch();
+    const tail = readBatch(a);
     assert.ok(tail instanceof Promise);
-    assert.deepEqual(await b.nextBatch(), [prefix.slice(0, 1000)]);
-    assert.deepEqual(await b.nextBatch(), [[1000]]);
+    assert.deepEqual(await readBatch(b), [prefix.slice(0, 1000)]);
+    assert.deepEqual(await readBatch(b), [[1000]]);
     assert.equal(calls, 0);
-    assert.deepEqual(await Promise.all([tail, b.nextBatch()]), [
+    assert.deepEqual(await Promise.all([tail, readBatch(b)]), [
       [[1001]],
       [[1001]],
     ]);

@@ -1168,65 +1168,106 @@ it("keeps only the announced collection consumers alive across defer and stream"
   }
 });
 
-it("bounds sibling defer execution and resumes it as each queued payload is consumed", async () => {
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const resumed = Promise.withResolvers<void>();
-  let count = 0;
-  let pausedAt = Infinity;
-  const schema = makeGrafastSchema({
-    enableDeferStream: true,
-    typeDefs: "type Query { detail(id: Int!): Int! }",
-    objects: {
-      Query: {
-        plans: {
-          detail: {
-            async resolve(_parent, { id }: { id: number }) {
-              count++;
-              started.resolve();
-              if (count > pausedAt) resumed.resolve();
-              await release.promise;
-              return id;
+for (const kind of ["defer", "stream"] as const) {
+  it(`bounds sibling ${kind} execution and resumes it as each queued payload is consumed`, async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    let count = 0;
+    let pausedAt = Infinity;
+    async function detail(id: number) {
+      count++;
+      started.resolve();
+      if (count > pausedAt) resumed.resolve();
+      await release.promise;
+      return id;
+    }
+    class Rows extends MaterializableCollectionStep<number> {
+      constructor($id: Step<number>) {
+        super();
+        this.addDependency($id);
+      }
+      execute({
+        values: [ids],
+        indexMap,
+      }: ExecutionDetails<[number]>): MaterializableCollectionSpec<number> {
+        return {
+          getFirstPage: () => ({
+            results: indexMap(() => []),
+            async next() {
+              const results = await Promise.all(
+                indexMap(async (i) => [await detail(ids.at(i))]),
+              );
+              return { results, next: false };
+            },
+          }),
+        };
+      }
+    }
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs:
+        "type Query { detail(id: Int!): Int!, rows(id: Int!): [Int!]! }",
+      objects: {
+        Query: {
+          plans: {
+            rows: (_$parent, { $id }) => new Rows($id).items(),
+            detail: {
+              resolve(_parent, { id }: { id: number }) {
+                return detail(id);
+              },
             },
           },
         },
       },
-    },
-  });
-  const ids = Array.from({ length: 64 }, (_, i) => i);
-  const source = ids.map((id) => `... @defer { d${id}: detail(id: ${id}) }`);
-  const response = await grafast({ schema, source: `{ ${source.join(" ")} }` });
-  assert.ok(Symbol.asyncIterator in response);
-  const composed = new IncrementalResult();
-  const read = async () => {
-    const packet = await response.next();
-    assert.ok(!packet.done);
-    composed.apply(packet.value);
-  };
-  try {
-    await read();
-    await started.promise;
-    // Let every sibling's batching timer run while the resolvers wait.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.ok(count >= 2 && count < ids.length, `${count} active defers`);
-    release.resolve();
-    await new Promise((resolve) => setImmediate(resolve));
-    pausedAt = count;
-    assert.ok(pausedAt < ids.length, "a paused client bounds queued results");
-    await read();
-    await resumed.promise;
-    for await (const packet of response) composed.apply(packet);
-    composed.assertComplete();
-    assert.deepEqual(composed.errors, []);
-    assert.deepEqual(
-      composed.data,
-      Object.fromEntries(ids.map((id) => [`d${id}`, id])),
+    });
+    const ids = Array.from({ length: 64 }, (_, i) => i);
+    const source = ids.map((id) =>
+      kind === "defer"
+        ? `... @defer { d${id}: detail(id: ${id}) }`
+        : `d${id}: rows(id: ${id}) @stream`,
     );
-  } finally {
-    release.resolve();
-    await response.return(undefined);
-  }
-});
+    const response = await grafast({
+      schema,
+      source: `{ ${source.join(" ")} }`,
+    });
+    assert.ok(Symbol.asyncIterator in response);
+    const composed = new IncrementalResult();
+    const read = async () => {
+      const packet = await response.next();
+      assert.ok(!packet.done);
+      composed.apply(packet.value);
+    };
+    try {
+      await read();
+      await started.promise;
+      // Let every sibling's batching timer run while the resolvers wait.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.ok(
+        count >= 2 && count < ids.length,
+        `${count} active ${kind} buckets`,
+      );
+      release.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      pausedAt = count;
+      assert.ok(pausedAt < ids.length, "a paused client bounds queued results");
+      await read();
+      await resumed.promise;
+      for await (const packet of response) composed.apply(packet);
+      composed.assertComplete();
+      assert.deepEqual(composed.errors, []);
+      assert.deepEqual(
+        composed.data,
+        Object.fromEntries(
+          ids.map((id) => [`d${id}`, kind === "defer" ? id : [id]]),
+        ),
+      );
+    } finally {
+      release.resolve();
+      await response.return(undefined);
+    }
+  });
+}
 
 it("waits for the source before executing a deferred group that needs its final item", async () => {
   const releasePage = Promise.withResolvers<void>();

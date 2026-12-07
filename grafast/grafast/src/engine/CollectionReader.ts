@@ -243,7 +243,11 @@ export class CollectionReader<TItem> {
     this.closeSource();
   }
 
-  private readPage(prefix: number | null, target: number | null) {
+  private readPage(
+    prefix: number | null,
+    target: number | null,
+    waitForPeers = false,
+  ) {
     if (this.pagePending !== null) return this.pagePending.promise;
     try {
       const source = this.source;
@@ -259,7 +263,7 @@ export class CollectionReader<TItem> {
           targetItemCount: target,
         });
       } else if (next !== false) {
-        const wait = this.beforeAdvance?.(true);
+        const wait = waitForPeers ? this.beforeAdvance?.(true) : undefined;
         page =
           wait === undefined
             ? next({ targetItemCount: target })
@@ -294,7 +298,7 @@ export class CollectionReader<TItem> {
   /** Read synchronous pages inline; stop at the first outstanding I/O. */
   private drainAvailablePages(target: number | null = Infinity) {
     while (!this.closed) {
-      const pending = this.readPage(null, target);
+      const pending = this.readPage(null, target, true);
       if (pending !== undefined) return pending;
     }
   }
@@ -329,6 +333,17 @@ export class CollectionReader<TItem> {
         page === undefined ? this.completedLists() : this.finishDrain(page);
     }
     return this.full;
+  }
+
+  waitForBatch() {
+    if (this.beforeAdvance === undefined) return;
+    if (this.buffered) return this.beforeAdvance(false);
+    if (
+      !this.closed &&
+      this.pagePending === null &&
+      this.continuation !== false
+    )
+      return this.beforeAdvance(true);
   }
 
   nextBatch() {
@@ -394,10 +409,7 @@ export class CollectionReader<TItem> {
       return result;
     };
 
-    if (this.buffered && limit === null && this.beforeAdvance !== undefined) {
-      const pending = this.beforeAdvance(false);
-      if (pending !== undefined) return pending.then(deliver);
-    } else if (!this.buffered && !this.closed) {
+    if (!this.buffered && !this.closed) {
       const prefix = this.started ? null : limit;
       const pending = this.readPage(prefix, null);
       if (pending !== undefined) return pending.then(deliver);
