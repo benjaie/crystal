@@ -29,6 +29,7 @@ import type {
   SubsequentStreamSpec,
 } from "./engine/executeOutputPlan.ts";
 import { executeOutputPlan } from "./engine/executeOutputPlan.ts";
+import type { ListDelivery } from "./engine/ListDelivery.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import { POLYMORPHIC_ROOT_PATH } from "./engine/OperationPlan.ts";
 import type { OutputPlan } from "./engine/OutputPlan.ts";
@@ -127,22 +128,56 @@ function processRoot(
 
   if (streams.length === 0 && queue.length === 0) return;
   const promises = new Set<PromiseLike<void>>();
-  if (streams.length > 0) {
-    for (const group of Map.groupBy(streams, streamForSpec).values()) {
-      promises.add(
-        processStream(ctx.requestContext, iterator, group, outputDataAsString),
-      );
-    }
+  const groups =
+    streams.length > 0 ? Map.groupBy(streams, streamForSpec) : undefined;
+  let prefixWork: Map<ListDelivery, Set<PromiseLike<void>>> | undefined;
+  let nestedStreams: Map<ListDelivery, PromiseWithResolvers<void>> | undefined;
+  function waitFor(owner: ListDelivery, work: PromiseLike<void>) {
+    const waits = (prefixWork ??= new Map());
+    const pending = waits.get(owner);
+    if (pending === undefined) waits.set(owner, new Set([work]));
+    else pending.add(work);
   }
   for (const deferred of queue) {
-    promises.add(
-      processDeferred(
+    const work = processDeferred(
+      ctx.requestContext,
+      iterator,
+      deferred,
+      outputDataAsString,
+    );
+    promises.add(work);
+    const owner = deferred.prefixOwner;
+    deferred.prefixOwner = undefined;
+    if (owner !== undefined && groups?.has(owner)) waitFor(owner, work);
+  }
+  if (groups !== undefined) {
+    // A shared reader can occur under several response paths. Establish its
+    // completion promise before starting any group that needs to wait for it.
+    for (const spec of streams) {
+      const owner = spec.prefixOwner;
+      if (owner === undefined) continue;
+      spec.prefixOwner = undefined;
+      if (!groups.has(owner)) continue;
+      const reader = streamForSpec(spec);
+      const completions = (nestedStreams ??= new Map());
+      let done = completions.get(reader);
+      if (done === undefined) {
+        done = Promise.withResolvers<void>();
+        completions.set(reader, done);
+      }
+      waitFor(owner, done.promise);
+    }
+    for (const [reader, group] of groups) {
+      const work = processStream(
         ctx.requestContext,
         iterator,
-        deferred,
+        group,
         outputDataAsString,
-      ),
-    );
+        prefixWork?.get(reader),
+      );
+      nestedStreams?.get(reader)?.resolve(work);
+      promises.add(work);
+    }
   }
 
   if (promises.size === 1) return promises.values().next().value;
@@ -1136,10 +1171,19 @@ async function processStream(
   publisher: ResultIterator,
   specs: SubsequentStreamSpec[],
   asString: boolean,
+  prefixWork: Set<PromiseLike<void>> | undefined,
 ): Promise<void> {
   const delivery = specs[0].continuation.delivery;
   let active = specs;
   try {
+    if (prefixWork !== undefined) {
+      await abortable(
+        requestContext.abortSignal,
+        undefined,
+        Promise.all(prefixWork),
+      );
+      if (requestContext.abortSignal.aborted) return;
+    }
     while (active.length > 0 && (await publisher.iterator.ready())) {
       const entries = await abortable(
         requestContext.abortSignal,

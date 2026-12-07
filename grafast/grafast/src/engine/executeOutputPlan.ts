@@ -6,7 +6,7 @@ import type { Bucket, RequestTools } from "../bucket.ts";
 import { isDev } from "../dev.ts";
 import type { DeferUsage } from "../graphqlCollectFields.ts";
 import type { ErrorBehavior, JSONValue } from "../interfaces.ts";
-import type { ListContinuation } from "./ListDelivery.ts";
+import type { ListContinuation, ListDelivery } from "./ListDelivery.ts";
 import type { OutputPlan } from "./OutputPlan.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
@@ -70,6 +70,8 @@ export interface SubsequentPayloadSpec {
   // TODO: abort this stream if an error occurred in this path
   // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
 
+  /** Stream whose initial items scheduled this work. */
+  prefixOwner: ListDelivery | undefined;
   root: PayloadRoot;
   path: ReadonlyArray<string | number>;
   bucket: Bucket;
@@ -82,6 +84,8 @@ export interface SubsequentStreamSpec {
   // TODO: abort this stream if an error occurred in this path
   // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
 
+  /** Stream whose initial items scheduled this work. */
+  prefixOwner: ListDelivery | undefined;
   root: PayloadRoot;
   path: ReadonlyArray<string | number>;
   bucket: Bucket;
