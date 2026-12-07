@@ -391,11 +391,18 @@ interface CollectionPage<TItem> {
   readonly results: readonly CollectionPageEntry<TItem>[];
   readonly next:
     | false
-    | ((options: {
-        readonly targetItemCount: number | null;
-      }) => PromiseOrDirect<CollectionPage<TItem>>);
+    | ((
+        this: void,
+        options: { readonly targetItemCount: number | null },
+      ) => PromiseOrDirect<CollectionPage<TItem>>);
 }
 ```
+
+Gra*fast* stores the continuation separately from the page and calls it as
+`next(options)`. The continuation must work without a receiver. Once Gra*fast*
+has distributed the results, it can release the page and any results that
+consumers no longer need. Producers should capture only the state needed to
+fetch the next page.
 
 Gra*fast* calls each returned page's `next` **at most once**. The producer can
 reuse the same function on successive pages. A skipped or cancelled traversal
@@ -972,11 +979,12 @@ manages the rows it retains; the producer owns its internal buffers.
   iterable whose entries are async iterables. Verify that both list levels use
   the adapter and the response contains the complete nested arrays in order.
 - Use a producer that fails on a second `getFirstPage()` call or repeat use of a
-  page's continuation. Exercise all five modes, including zero page reads for
-  `noPages`. Cover skipped items, shared aliases, deferred streams starting
-  after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
-  reads and projections to check initial latency, backpressure, early
-  publication and independent full-list fetching.
+  page's continuation. Use a regular function for the continuation that fails if
+  it receives the page as its receiver. Exercise all five modes, including zero
+  page reads for `noPages`. Cover skipped items, shared aliases, deferred
+  streams starting after exhaustion, repeated bucket uses, and runtime directive
+  conditions. Gate reads and projections to check initial latency, backpressure,
+  early publication and independent full-list fetching.
 - Gate a stream read and an independent defer. With 1 client pull pending,
   release either gate and verify its result is delivered while the other stays
   blocked. Let the second finish between pulls and check that the next pull can
