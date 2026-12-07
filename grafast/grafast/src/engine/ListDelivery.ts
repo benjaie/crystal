@@ -1,6 +1,6 @@
-import type { ReplayTarget } from "./CollectionExecution.ts";
 import type { PromiseOrDirect } from "../interfaces.ts";
 import type { CollectionPageEntry } from "../materializableCollection.ts";
+import type { ReplayTarget } from "./CollectionExecution.ts";
 
 export const STREAM_BATCH_TARGET = 1000;
 export const EMPTY_ROWS: readonly never[] = Object.freeze([]);
