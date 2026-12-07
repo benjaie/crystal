@@ -4,9 +4,19 @@ import type { ExecutionResultValue, PromiseOrDirect } from "./interfaces.ts";
 export type CollectionDataKey<TData> = keyof TData & string;
 export type CollectionDataHint = "immediate" | "firstItem" | "complete";
 
+export type CollectionDataPhase = "any" | "afterFirstPage" | "afterComplete";
+export type CollectionMode =
+  | "noPages"
+  | "materializeOnly"
+  | "streamOnly"
+  | "streamWithReplay"
+  | "streamAndMaterialize";
+
 export interface CollectionPreparation<TData> {
-  readonly pageReaders: "none" | "one" | "many";
-  readonly dataKeys: ReadonlySet<CollectionDataKey<TData>>;
+  readonly mode: CollectionMode;
+  readonly dataKeys: ReadonlyMap<CollectionDataKey<TData>, CollectionDataPhase>;
+  /** Upper bound on the first page's requiredPrefixLength for this invocation. */
+  readonly maxPrefixLength: number;
 }
 
 /** The page can arrive asynchronously. Its item arrays must contain resolved values. */

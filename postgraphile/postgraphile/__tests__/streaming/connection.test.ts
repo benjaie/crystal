@@ -285,14 +285,70 @@ it.each([
   },
 );
 
+it.each(["data first", "page first"])(
+  "shares the PostgreSQL prefix query with an urgent first-item read (%s)",
+  async (order) => {
+    const original = PgSelectStep.prototype.execute;
+    let checked = 0;
+    const spy = jest
+      .spyOn(PgSelectStep.prototype, "execute")
+      .mockImplementation(function (this: PgSelectStep<any>, details) {
+        const spec = original.call(this, details);
+        if (!("getFirstPage" in spec) || !spec.getData || !spec.onPrepare)
+          return spec;
+        const prepare = spec.onPrepare.bind(spec);
+        const read = spec.getFirstPage.bind(spec);
+        const data = spec.getData.bind(spec);
+        // Exercise both call orders permitted by an "any" floor on the PG spec.
+        jest.spyOn(spec, "onPrepare").mockImplementation((options) => {
+          expect(options.maxPrefixLength).toBe(2);
+          prepare({
+            ...options,
+            dataKeys: new Map(options.dataKeys).set("firstItem", "any"),
+          });
+        });
+        jest.spyOn(spec, "getFirstPage").mockImplementation(async (options) => {
+          const first = order === "data first" ? data("firstItem") : undefined;
+          const page = read(options);
+          const [rows, result] = await Promise.all([
+            first ?? data("firstItem"),
+            page,
+          ]);
+          expect(rows).toHaveLength(1);
+          expect(rows[0]).toBe((result.results[0] as readonly unknown[])[0]);
+          checked++;
+          return result;
+        });
+        return spec;
+      });
+    try {
+      const { data, sql } = await run(
+        parse(`{ allPeople(first: 3) {
+        pageInfo { startCursor }
+        nodes @stream(initialCount: 2) { id }
+      } }`),
+        {},
+      );
+      expect(data.allPeople.nodes).toHaveLength(3);
+      expect(data.allPeople.pageInfo.startCursor).toEqual(expect.any(String));
+      expect(checked).toBe(1);
+      expect(sql.filter((q) => q.includes("as page limit"))).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
 it("shares a PostgreSQL traversal across an initial stream and a deferred stream", async () => {
   const original = PgSelectStep.prototype.execute;
   const prefixes: number[] = [];
+  const preparations: jest.SpyInstance[] = [];
   const spy = jest
     .spyOn(PgSelectStep.prototype, "execute")
     .mockImplementation(function (this: PgSelectStep<any>, details) {
       const result = original.call(this, details);
       if ("getFirstPage" in result) {
+        preparations.push(jest.spyOn(result, "onPrepare"));
         const read = result.getFirstPage.bind(result);
         jest.spyOn(result, "getFirstPage").mockImplementation((options) => {
           prefixes.push(options.requiredPrefixLength);
@@ -337,6 +393,17 @@ it("shares a PostgreSQL traversal across an initial stream and a deferred stream
       expect(pageInfo.startCursor).toEqual(expect.any(String));
       expect(pageInfo.endCursor).toEqual(expect.any(String));
       expect(prefixes).toEqual([2]);
+      expect(preparations).toHaveLength(1);
+      expect(preparations[0]).toHaveBeenCalledTimes(1);
+      expect(preparations[0]).toHaveBeenCalledWith({
+        mode: "streamWithReplay",
+        maxPrefixLength: 2,
+        dataKeys: new Map([
+          ["firstItem", "afterComplete"],
+          ["lastItem", "afterComplete"],
+          ["hasNextPage", "afterComplete"],
+        ]),
+      });
     } finally {
       await iterator.return?.();
       await pool.query("delete from c.person where id = -1");

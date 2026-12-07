@@ -12,6 +12,7 @@ import { CollectionReader } from "../dist/engine/CollectionReader.js";
 import type {
   CollectionPage,
   CollectionPageDemand,
+  CollectionPreparation,
   ExecutionDetails,
   MaterializableCollectionSpec,
 } from "../dist/index.js";
@@ -136,8 +137,11 @@ it("keeps the delivery count independent of the required prefix and closes short
       },
     },
     2,
+    undefined,
+    undefined,
+    1,
   );
-  assert.deepEqual(reader.take(0, true), [[], []]);
+  assert.deepEqual(reader.take(0), [[], []]);
   assert.equal(reader.hasMore(0), false);
   assert.deepEqual(reader.nextBatch(), [[], [10, 11]]);
   assert.equal(reads, 1);
@@ -200,10 +204,9 @@ it("shares an in-flight first page and a rejecting continuation across delivery 
     },
     1,
     new AbortController().signal,
-    { pageReaders: "many", dataKeys: new Set() },
+    { mode: "streamWithReplay", dataKeys: new Map(), maxPrefixLength: 2 },
     [1, 2],
     scope,
-    2,
     2,
   );
   const a = execution.openReader(scope);
@@ -232,51 +235,258 @@ it("shares an in-flight first page and a rejecting continuation across delivery 
   scope.finish();
 });
 
-it("waits for every parent's first item before scheduling deferred collection data", async () => {
-  let n = 0;
+it("starts the required prefix for keyed data and gives it to the rows selection", async () => {
+  const prefix = Promise.withResolvers<CollectionPage<number>>();
+  let reads = 0;
   let dataReads = 0;
   const scope = new CollectionScope();
   const execution = new CollectionExecution(
     {
-      meta: undefined,
-      getFirstPage() {
-        const results = [
-          [[], []],
-          [[1], []],
-          [[], [2]],
-          [[], []],
-        ];
-        function read(): CollectionPage<number> {
-          return {
-            results: results[n++],
-            next: n < results.length ? read : false,
-          };
-        }
-        return read();
+      getFirstPage({ requiredPrefixLength }) {
+        assert.equal(++reads, 1);
+        assert.equal(requiredPrefixLength, 1);
+        return prefix.promise;
       },
-      getData: () => {
+      getData() {
         dataReads++;
-        return [1, 2];
+        return [3, null];
       },
-    } satisfies MaterializableCollectionSpec<number, { first: number }>,
+    },
     2,
     new AbortController().signal,
-    { pageReaders: "one", dataKeys: new Set(["first"]) },
+    {
+      mode: "streamOnly",
+      dataKeys: new Map([["first", "afterFirstPage"]]),
+      maxPrefixLength: 1,
+    },
     [1, 2],
     scope,
   );
+  const data = execution.readData("first");
   const reader = execution.openReader(scope);
-  reader.take(0);
-  reader.claim!();
-  const data = execution.readData("first", "firstItem", true);
-  assert.deepEqual(reader.nextBatch(), [[1], []]);
-  await Promise.resolve();
+  const initial = reader.take(0);
   assert.equal(dataReads, 0);
-  assert.deepEqual(reader.nextBatch(), [[], [2]]);
-  assert.deepEqual(await data, [1, 2]);
-  assert.equal(n, 3);
-  reader.close();
+  prefix.resolve({
+    results: [[3], []],
+    next: () => ({ results: [[4], []], next: false }),
+  });
+  assert.deepEqual(await data, [3, null]);
+  assert.deepEqual(await initial, [[], []]);
+  assert.deepEqual(reader.nextBatch(), [[3], []]);
+  assert.deepEqual(reader.nextBatch(), [[4], []]);
+  assert.equal(dataReads, 1);
   scope.finish();
+});
+
+it("finishes the source for a deferred key after its item consumer stops", async () => {
+  for (const outcome of ["complete", "reject", "abort"] as const) {
+    const controller = new AbortController();
+    const scope = new CollectionScope();
+    const events: string[] = [];
+    const tail = Promise.withResolvers<CollectionPage<number>>();
+    const execution = new CollectionExecution(
+      {
+        getFirstPage: () => ({
+          results: [[1]],
+          next({ targetItemCount }) {
+            assert.equal(targetItemCount, null);
+            events.push("tail");
+            return tail.promise;
+          },
+        }),
+        getData() {
+          events.push("data");
+          return [123];
+        },
+        onDestroy() {
+          events.push("destroy");
+        },
+      },
+      1,
+      controller.signal,
+      {
+        mode: "streamOnly",
+        dataKeys: new Map([["last", "afterComplete"]]),
+        maxPrefixLength: 1,
+      },
+      [1],
+      scope,
+    );
+    const reader = execution.openReader(scope);
+    assert.deepEqual(reader.take(1), [[1]]);
+    reader.claim!();
+    const data = execution.readData("last");
+    assert.deepEqual(events, []);
+    reader.close();
+    await Promise.resolve();
+    assert.deepEqual(events, ["tail"]);
+    if (outcome === "abort") controller.abort();
+    if (outcome === "complete") tail.resolve({ results: [[2]], next: false });
+    else tail.reject(new Error("page unavailable"));
+    const result = await data;
+    if (outcome !== "abort") assert.deepEqual(result, [123]);
+    scope.finish();
+    assert.deepEqual(
+      events,
+      outcome === "abort" ? ["tail", "destroy"] : ["tail", "data", "destroy"],
+    );
+  }
+});
+
+it("opens a skipped stream only when a surviving keyed read requires completion", async () => {
+  for (const read of [false, true]) {
+    const scope = new CollectionScope();
+    const events: string[] = [];
+    const execution = new CollectionExecution(
+      {
+        getFirstPage() {
+          events.push("page");
+          return { results: [[2]], next: false };
+        },
+        getData() {
+          events.push("data");
+          return [2];
+        },
+        onDestroy() {
+          events.push("destroy");
+        },
+      },
+      1,
+      new AbortController().signal,
+      {
+        mode: "streamOnly",
+        maxPrefixLength: 0,
+        dataKeys: new Map([["end", "afterComplete"]]),
+      },
+      [1, 2],
+      scope,
+    );
+    // Only the deferred selection survives the initial projection.
+    execution.retain();
+    scope.finish();
+    if (read) assert.deepEqual(await execution.readData("end"), [2]);
+    execution.release();
+    assert.deepEqual(events, read ? ["page", "data", "destroy"] : ["destroy"]);
+  }
+});
+
+it("advertises the mode, prefix ceiling and earliest keyed-data use across delivery groups", async () => {
+  type Data = { first: number; last: number };
+  let prepared: CollectionPreparation<Data> | undefined;
+  let firstPage: number | undefined;
+  let completed = false;
+  const calls: string[] = [];
+  class Rows extends MaterializableCollectionStep<number, Data> {
+    dataHint(key: keyof Data) {
+      return key === "first" ? "firstItem" : "complete";
+    }
+    execute(): MaterializableCollectionSpec<number, Data> {
+      return {
+        onPrepare(options) {
+          prepared = options;
+        },
+        getFirstPage({ requiredPrefixLength }) {
+          assert.equal(firstPage, undefined);
+          firstPage = requiredPrefixLength;
+          return {
+            results: [[1, 2, 3].slice(0, requiredPrefixLength)],
+            next() {
+              completed = true;
+              return {
+                results: [[1, 2, 3].slice(requiredPrefixLength)],
+                next: false,
+              };
+            },
+          };
+        },
+        getData(key) {
+          assert.ok(prepared);
+          const phase = prepared.dataKeys.get(key);
+          if (phase === "afterComplete") assert.equal(completed, true);
+          if (phase === "afterFirstPage") assert.notEqual(firstPage, undefined);
+          calls.push(key);
+          return [key === "first" ? 1 : 3] as Data[typeof key][];
+        },
+      };
+    }
+  }
+  class Box extends Step<boolean> {
+    isSyncAndSafe = true;
+    private readonly rowsRef = this.addRef(new Rows(), "Owns the collection");
+    get rows() {
+      return this.getRef(this.rowsRef) as Rows;
+    }
+    execute({ indexMap }: ExecutionDetails) {
+      return indexMap(() => true);
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { box: Box! } type Box { rows: [Int!]!, first: Int!, last: Int! }",
+    objects: {
+      Query: { plans: { box: () => new Box() } },
+      Box: {
+        plans: {
+          rows: ($box: Box) => $box.rows.items(),
+          first: ($box: Box) => $box.rows.get("first"),
+          last: ($box: Box) => $box.rows.get("last"),
+        },
+      },
+    },
+  });
+  for (const [selection, mode, prefix, phases] of [
+    ["first last", "noPages", 0, { first: "any", last: "any" }],
+    ["rows", "materializeOnly", 0, {}],
+    ["rows @stream alias: rows @stream(initialCount: 2)", "streamOnly", 2, {}],
+    [
+      "rows @stream ... @defer { alias: rows @stream(initialCount: 2) }",
+      "streamWithReplay",
+      2,
+      {},
+    ],
+    ["rows @stream ... @defer { alias: rows }", "streamAndMaterialize", 0, {}],
+    [
+      "rows @stream ... @defer { first last }",
+      "streamOnly",
+      0,
+      { first: "afterComplete", last: "afterComplete" },
+    ],
+    [
+      "first rows @stream ... @defer { head: first last }",
+      "streamOnly",
+      1,
+      { first: "afterFirstPage", last: "afterComplete" },
+    ],
+    [
+      "last rows @stream ... @defer { end: last }",
+      "streamOnly",
+      0,
+      { last: "any" },
+    ],
+  ] as const) {
+    prepared = undefined;
+    firstPage = undefined;
+    completed = false;
+    calls.length = 0;
+    const response = await grafast({
+      schema,
+      source: `{ box { ${selection} } }`,
+    });
+    if (Symbol.asyncIterator in response) {
+      const composed = new IncrementalResult();
+      for await (const packet of response) composed.apply(packet);
+      composed.assertComplete();
+      assert.deepEqual(composed.errors, [], selection);
+    } else assert.deepEqual(response.errors, undefined, selection);
+    const options = prepared as CollectionPreparation<Data> | undefined;
+    assert.ok(options, selection);
+    assert.equal(options.mode, mode, selection);
+    assert.equal(options.maxPrefixLength, prefix, selection);
+    assert.equal(firstPage, mode === "noPages" ? undefined : prefix, selection);
+    assert.deepEqual(Object.fromEntries(options.dataKeys), phases, selection);
+    assert.deepEqual(calls.sort(), Object.keys(phases).sort(), selection);
+  }
 });
 
 it("finishes the sibling's lists on the same reader after stream projection stops", async () => {
@@ -362,11 +572,11 @@ it("shares a failure to open the stream with the deferred full list", () => {
     } satisfies MaterializableCollectionSpec<unknown>,
     1,
     new AbortController().signal,
-    { pageReaders: "one", dataKeys: new Set() },
+    { mode: "streamAndMaterialize", dataKeys: new Map(), maxPrefixLength: 0 },
     [1, 2],
     scope,
   );
-  assert.deepEqual(execution.openReader(scope, true, true).take(0), [
+  assert.deepEqual(execution.openReader(scope, true).take(0), [
     flagError(error),
   ]);
   assert.deepEqual(execution.fullRows(scope), [flagError(error)]);
@@ -399,11 +609,11 @@ it("cancels a shared traversal while the deferred rows step waits", async () => 
     } satisfies MaterializableCollectionSpec<unknown>,
     1,
     controller.signal,
-    { pageReaders: "one", dataKeys: new Set() },
+    { mode: "streamAndMaterialize", dataKeys: new Map(), maxPrefixLength: 0 },
     [1, 2],
     scope,
   );
-  const reader = execution.openReader(scope, true, true);
+  const reader = execution.openReader(scope, true);
   reader.take(1);
   reader.claim!();
   const full = execution.fullRows(scope);
@@ -480,8 +690,8 @@ it("executes one synchronous collection for a batch of parents", () => {
                 assert.equal(abortSignal.aborted, false);
                 return {
                   meta: undefined,
-                  onPrepare({ pageReaders, dataKeys }) {
-                    assert.equal(pageReaders, "one");
+                  onPrepare({ mode, dataKeys }) {
+                    assert.equal(mode, "materializeOnly");
                     assert.equal(dataKeys.size, 0);
                   },
                   getFirstPage: () => ({
@@ -633,8 +843,8 @@ it("keeps only the announced collection consumers alive across defer and stream"
     execute() {
       return {
         meta: "posts",
-        onPrepare({ pageReaders, dataKeys }) {
-          events.push(`prepare ${pageReaders} ${[...dataKeys]}`);
+        onPrepare({ mode, dataKeys }) {
+          events.push(`prepare ${mode} ${[...dataKeys]}`);
         },
         getFirstPage({ requiredPrefixLength }) {
           assert.equal(requiredPrefixLength, 0);
@@ -714,7 +924,11 @@ it("keeps only the announced collection consumers alive across defer and stream"
       assert.equal(entry.done, false);
       composed.apply(entry.value);
     }
-    assert.deepEqual(events, ["prepare one last", "last", "destroy"]);
+    assert.deepEqual(events, [
+      "prepare streamOnly last,afterComplete",
+      "last",
+      "destroy",
+    ]);
     assert.equal(composed.data.slow, undefined);
     release.resolve(42);
     for (;;) {
@@ -758,11 +972,15 @@ it("closes after the last request and lets outstanding data finish before destru
     },
     1,
     new AbortController().signal,
-    { pageReaders: "none", dataKeys: new Set(["count"]) },
+    {
+      mode: "noPages",
+      dataKeys: new Map([["count", "any"]]),
+      maxPrefixLength: 0,
+    },
     [1],
     scope,
   );
-  const pending = execution.readData("count", "immediate");
+  const pending = execution.readData("count");
   scope.finish();
   assert.deepEqual(events, ["prepare", "close"]);
   data.resolve([42]);
@@ -777,7 +995,7 @@ it("closes after entering a failing prepare and skips close if prepare was absen
       source,
       1,
       new AbortController().signal,
-      { pageReaders: "none", dataKeys: new Set() },
+      { mode: "noPages", dataKeys: new Map(), maxPrefixLength: 0 },
       [],
       new CollectionScope(),
     );
@@ -830,8 +1048,9 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
   } satisfies MaterializableCollectionSpec<number, { total: number }>;
   const scope = new CollectionScope();
   const preparation = {
-    pageReaders: "one" as const,
-    dataKeys: new Set(["total"]),
+    mode: "streamOnly" as const,
+    dataKeys: new Map([["total", "any"]] as const),
+    maxPrefixLength: 1,
   };
   const execution = new CollectionExecution(
     source,
@@ -842,8 +1061,8 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
     scope,
   );
   const pendingRows = execution.openReader(scope).take(1);
-  const pendingData = execution.readData("total", "immediate");
-  assert.equal(execution.readData("total", "immediate"), pendingData);
+  const pendingData = execution.readData("total");
+  assert.equal(execution.readData("total"), pendingData);
   controller.abort();
   const failure = new Error("cancelled");
   pages.reject(failure);
@@ -877,7 +1096,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
       return {
         meta: undefined,
         onPrepare(options) {
-          readers = options.pageReaders;
+          readers = options.mode;
         },
         getFirstPage({ requiredPrefixLength }) {
           const hints: (number | null)[] = [requiredPrefixLength];
@@ -967,7 +1186,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   composed.assertComplete();
   const rows = [10, 20, 30, 40];
   assert.deepEqual(composed.data, { box: { a: rows, b: rows, c: rows } });
-  assert.equal(readers, "one");
+  assert.equal(readers, "streamAndMaterialize");
   assert.deepEqual(opened, [[2, Infinity]]);
   assert.equal(destroyed, 1);
 
@@ -981,7 +1200,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   for await (const packet of ordinary) full.apply(packet);
   full.assertComplete();
   assert.deepEqual(full.data, { box: { a: rows, c: rows } });
-  assert.equal(readers, "one");
+  assert.equal(readers, "materializeOnly");
   assert.deepEqual(opened, [[0, Infinity]]);
   assert.equal(destroyed, 2);
 });

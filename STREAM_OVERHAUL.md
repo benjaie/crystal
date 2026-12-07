@@ -315,10 +315,9 @@ preserve that floor. Calling `getData("lastItem")` in the initial phase could
 force the producer to fetch the entire collection before delivering the prefix.
 A producer and its keyed selection can hoist together when sibling
 `streamBranch` layers both need that key at the same time. For example, an
-author ID used directly by 1 branch and as input to a score in the other can
-use a single batched data read. The score can still run in its own branch.
-Record the movement rules chosen for each selector and the cases that justify
-them.
+author ID used directly by 1 branch and as input to a score in the other can use
+a single batched data read. The score can still run in its own branch. Record
+the movement rules chosen for each selector and the cases that justify them.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
@@ -697,9 +696,11 @@ deferred `endCursor` still needs `lastItem` with an `afterComplete` floor.
 Gra*fast* must finish paginating before calling `getData("lastItem")`. The
 keyed-data read now drives the traversal. Start it if necessary, or continue
 from the outstanding page or continuation. Discard items as they arrive if no
-item target needs them. This requires neither projecting more edges nor
-retaining the complete list. A source failure during the drain follows the usual
-collection error rules.
+item target needs them. In that case pass `targetItemCount: null` on
+continuations so the producer can keep using its usual page size. An infinity
+hint could make a producer fetch the entire remaining collection at once for a
+key that needs only the final item. A source failure during the drain follows
+the usual collection error rules.
 
 Listing a key in `onPrepare` does not itself require a drain. If its selection
 is skipped too, or the request is aborted, the executor can abandon the
@@ -796,8 +797,8 @@ scheduled stream's item selection in its own `streamBranch`, using that shared
 item step. For example, if both aliases select the same author lookup for a
 post, hoist eligible lookups through the branches into `listItem` so they can
 deduplicate and execute once per item batch. A lookup that depends on the post
-must stay at or below the layer that introduces it. The branches keep their
-own output plans and pending IDs when their lookup steps deduplicate.
+must stay at or below the layer that introduces it. The branches keep their own
+output plans and pending IDs when their lookup steps deduplicate.
 
 Push work used by only 1 branch back into that branch wherever its dependencies
 allow. Include uses by output plans and descendant layers when determining
