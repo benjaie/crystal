@@ -1279,7 +1279,10 @@ manages the rows it retains; the producer owns its internal buffers.
   single-stream export with deferred page info, discard patches as they arrive
   and measure peak retained items across increasing export sizes. With bounded
   pages, batch sizes and parent count, retention must stay bounded independently
-  of total items.
+  of total items. Pause after the initial payload and verify that a value used
+  only to produce a sibling field can be collected while the stream is live.
+  Resume and check the parent inputs for aliases whose lists have tails at only
+  some parent positions.
 - Compare join and subquery inlining with inlining disabled on the same
   operations. Use multiple parents with different child results, including an
   empty child list. Exercise list items, cursor metadata and keyed page data.

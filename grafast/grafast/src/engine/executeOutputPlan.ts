@@ -2,10 +2,11 @@ import debugFactory from "debug";
 import type { GraphQLError } from "graphql";
 
 import * as assert from "../assert.ts";
-import type { Bucket, RequestTools } from "../bucket.ts";
+import type { Bucket, BucketInputs, RequestTools } from "../bucket.ts";
 import { isDev } from "../dev.ts";
 import type { DeferUsage } from "../graphqlCollectFields.ts";
 import type { ErrorBehavior, JSONValue } from "../interfaces.ts";
+import type { LayerPlan } from "./LayerPlan.ts";
 import type { ListContinuation, ListDelivery } from "./ListDelivery.ts";
 import type { OutputPlan } from "./OutputPlan.ts";
 
@@ -72,7 +73,6 @@ export interface SubsequentPayloadSpec {
 
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
-  root: PayloadRoot;
   path: ReadonlyArray<string | number>;
   bucket: Bucket;
   bucketIndex: number;
@@ -86,9 +86,9 @@ export interface SubsequentStreamSpec {
 
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
-  root: PayloadRoot;
   path: ReadonlyArray<string | number>;
-  bucket: Bucket;
+  inputs: BucketInputs;
+  itemLayer: LayerPlan;
   bucketIndex: number;
   outputPlan: OutputPlan;
   label: string | undefined;

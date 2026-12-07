@@ -1298,13 +1298,17 @@ function makeArrayExecutor<TAsString extends boolean>(
           root.queue[i].prefixOwner ??= continuation.delivery;
         }
         const labelStepId = stream?.labelStepId;
+        const outputPlan = this.streamTail?.child ?? childOutputPlan;
         root.streams.push({
           prefixOwner: undefined,
-          root,
           path: mutablePath.slice(1),
-          bucket,
+          inputs: bucket,
+          itemLayer: getDirectLayerPlanChild(
+            bucket.layerPlan,
+            outputPlan.layerPlan,
+          ),
           bucketIndex,
-          outputPlan: this.streamTail?.child ?? childOutputPlan,
+          outputPlan,
           label:
             labelStepId != null
               ? bucket.store.get(labelStepId)?.unaryValue()
@@ -1626,7 +1630,6 @@ function makeObjectExecutor<TAsString extends boolean>(
         for (const defer of this.deferredOutputPlans) {
           root.queue.push({
             prefixOwner: undefined,
-            root,
             path: mutablePath.slice(1),
             bucket,
             bucketIndex,
