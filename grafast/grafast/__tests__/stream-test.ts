@@ -809,6 +809,38 @@ it("locates a streamed scalar serialization error at the absolute item index", a
   }
 });
 
+it("delivers sibling stream items after a non-null violation with onError NULL", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { rows: [Int!]! }",
+    enableDeferStream: true,
+    objects: {
+      Query: { plans: { rows: () => constant([1, null, 3, "bad", 5]) } },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: "{ rows @stream(initialCount: 1) }",
+    onError: "NULL",
+  });
+  if (!(Symbol.asyncIterator in response))
+    throw new Error("Expected streamed rows");
+  const composed = new IncrementalResult();
+  for await (const packet of response) {
+    composed.apply(packet);
+    if ("completed" in packet) {
+      expect(
+        packet.completed?.some((entry) => entry.errors !== undefined),
+      ).not.to.equal(true);
+    }
+  }
+  composed.assertComplete();
+  expect(composed.data.rows).to.deep.equal([1, null, 3, null, 5]);
+  expect(composed.errors.map((error) => error.path)).to.deep.equal([
+    ["rows", 1],
+    ["rows", 3],
+  ]);
+});
+
 it("retains every introspection subfield when deferred selections overlap", async () => {
   const schema = makeGrafastSchema({
     typeDefs: "type Query { id: Int }",
