@@ -338,17 +338,27 @@ ordinary object position. A streamed list-item layer can project and deliver the
 materialized items in batches. Only a GMC can fetch further source items between
 batches.
 
-GraphQL.js resolver emulation accepts arrays, synchronous iterables and async
-iterables at list positions, with or without `@stream`. `GraphQLResolverStep`
-remains an ordinary step. At a list position that can stream, the planner adds a
-`GraphQLListStep`. It extends `MaterializableCollectionStep` and consumes the
-raw list values before eager iterable materialization. Its `execute()` yields
-one spec for the batch. For example, the same resolver can yield an array for
-Alice, an async iterable for Bob and `null` for Carol. The adapter can supply
-Alice's existing array and Carol's null on the first page and resume Bob's
-iterator on later pages. Ordinary list completion suffices where streaming is
-never needed. The subscription event source has its own lifecycle. Lists within
-each event use the same completion rules as query fields.
+`IterableStep` is a public `MaterializableCollectionStep`. The plan helper
+`iterable($source)` takes a step that yields an array, a synchronous or async
+iterable object, or a null list for each parent. The adapter depends on those
+raw values so it can take ownership of the iterators before list completion. Its
+`execute()` yields one GMC spec for the batch. For example, it can supply
+Alice's array and Carol's null on the first page, then resume Bob's async
+iterator on later pages. A plan resolver can select the adapted list directly:
+
+```ts
+const $posts = iterable($postSource);
+return $posts.items();
+```
+
+In GraphQL.js resolver emulation, `GraphQLResolverStep` calls the resolver and
+the planner applies `iterable($source)` at every list position in the declared
+GraphQL type, with or without `@stream`. For `[[Post]]`, this adapts both the
+outer list and each inner list. An unstreamed list consumes the whole collection
+when its delivery group runs. A streamed list can consume a prefix and resume on
+later pages. Output plans handle item completion, null propagation and error
+paths. The subscription event source has its own lifecycle. Lists within each
+event use the same completion rules as query fields.
 
 ## Page contract
 
@@ -883,12 +893,16 @@ manages the rows it retains; the producer owns its internal buffers.
   multiple paths, item errors, and final completions. Check patch semantics as
   well as composed data and errors. Permit valid differences in batching and
   publication order.
-- Return a gated async generator from an emulated list resolver. With
+- Exercise both an explicit `iterable($source)` and an emulated list resolver
+  returning the same kind of gated async generator. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
   second is gated. Without streaming, verify that completion waits for both. Mix
   arrays, synchronous iterables, async iterables and null lists across parents
   in one batch. Exercise cancellation with an open iterator and a later iterator
   failure for one parent while another parent's list succeeds.
+- For an emulated `[[Int]]` field without `@stream`, return a synchronous
+  iterable whose entries are async iterables. Verify that both list levels use
+  the adapter and the response contains the complete nested arrays in order.
 - Use a producer that fails on a second `getFirstPage()` call or repeat use of a
   page's continuation. Exercise all five modes, including zero page reads for
   `noPages`. Cover skipped items, shared aliases, deferred streams starting
