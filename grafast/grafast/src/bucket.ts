@@ -17,6 +17,8 @@ import type {
 export interface RequestTools {
   /** @internal */
   args: GrafastInternalExecutionArgs;
+  /** Coerced operation variables, including defaults. */
+  variableValues: Record<string, unknown>;
   /** @internal */
   onError: ErrorBehavior;
   /** The `timeSource.now()` at which the request started executing */

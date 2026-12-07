@@ -4,7 +4,7 @@ import type { ExecutionResultValue, PromiseOrDirect } from "../interfaces.ts";
 import type {
   CollectionPage,
   CollectionPageEntry,
-  CollectionPages,
+  MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
 import { EMPTY_ROWS, STREAM_BATCH_TARGET } from "./ListDelivery.ts";
@@ -24,7 +24,16 @@ type Rows<T> = readonly ExecutionResultValue<T>[];
 /** One source traversal with a delivery offset per parent. Stream-only reads
  * keep one page. A full-list selection retains rows across pages. */
 export class CollectionReader<TItem> {
-  private source: CollectionPages<TItem> | null;
+  private source: Pick<
+    MaterializableCollectionSpec<TItem>,
+    "getFirstPage"
+  > | null;
+  private closed = false;
+  private continuation: CollectionPage<TItem>["next"] = false;
+  private readonly minimumPrefix: number;
+  private readonly observe:
+    | (<T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>)
+    | undefined;
   private readonly states: ListState[];
   private rows: Rows<TItem>[];
   // A negative offset means the stream has consumed the terminal null or error.
@@ -47,11 +56,15 @@ export class CollectionReader<TItem> {
   claim: (() => void) | undefined;
 
   constructor(
-    source: CollectionPages<TItem>,
+    source: Pick<MaterializableCollectionSpec<TItem>, "getFirstPage">,
     count: number,
     onClose?: () => void,
     claim?: () => void,
+    minimumPrefix = 0,
+    observe?: <T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>,
   ) {
+    this.minimumPrefix = minimumPrefix;
+    this.observe = observe;
     this.onClose = onClose;
     this.claim = claim;
     this.source = source;
@@ -62,7 +75,7 @@ export class CollectionReader<TItem> {
   }
 
   get pending() {
-    if (this.source === null) return null;
+    if (this.closed) return null;
     return isPromiseLike(this.full)
       ? this.full
       : (this.pagePending?.promise ?? null);
@@ -73,7 +86,7 @@ export class CollectionReader<TItem> {
   }
 
   whenCheap(hint: "firstItem" | "complete") {
-    if (this.source === null) return null;
+    if (this.closed) return null;
     if (hint === "firstItem") {
       return this.missingFirst === 0
         ? null
@@ -92,16 +105,12 @@ export class CollectionReader<TItem> {
   }
 
   private closeSource() {
-    const source = this.source;
-    if (source === null) return;
+    if (this.closed) return;
+    this.closed = true;
+    this.continuation = false;
     this.source = null;
     this.firstReady?.resolve();
     this.complete?.resolve();
-    try {
-      source.close?.();
-    } catch (error) {
-      console.error("Error closing collection reader", error);
-    }
   }
 
   /** The list item layer finished consuming. A shared full read can continue. */
@@ -134,10 +143,11 @@ export class CollectionReader<TItem> {
   }
 
   private accept(page: CollectionPage<TItem>, prefix: number | null) {
-    if (this.source === null) return;
-    const { done, results } = page;
+    if (this.closed) return;
+    const { next, results } = page;
+    const done = next === false;
     if (
-      typeof done !== "boolean" ||
+      (!done && typeof next !== "function") ||
       !Array.isArray(results) ||
       results.length !== this.states.length
     )
@@ -152,6 +162,7 @@ export class CollectionReader<TItem> {
         this.offsets[i] = 0;
       }
       if (Array.isArray(entry)) {
+        if (entry.length === 0 && !this.started && done) this.rows[i] = entry;
         if (entry.length > 0) {
           progressed = true;
           const rows = this.rows[i];
@@ -185,11 +196,13 @@ export class CollectionReader<TItem> {
     }
     if (!progressed && this.open > 0 && prefix !== 0)
       throw new Error("Collection page made no progress");
+    this.continuation = next;
     this.buffered = this.started = true;
     if (this.open === 0) this.closeSource();
   }
 
   private fail(error: Error) {
+    if (this.closed) return;
     const failure = flagError(error);
     for (let i = 0; i < this.states.length; i++) {
       if (this.states[i] === AWAITING_FIRST || this.states[i] === HAS_FIRST)
@@ -203,15 +216,30 @@ export class CollectionReader<TItem> {
   private readPage(prefix: number | null, target: number | null) {
     if (this.pagePending !== null) return this.pagePending.promise;
     try {
-      const page = this.source!.getNextPage({
-        requiredPrefixLength: prefix,
-        targetItemCount: target,
-      });
+      const source = this.source;
+      const requiredPrefix =
+        source === null ? null : Math.max(prefix ?? 0, this.minimumPrefix);
+      const next = this.continuation;
+      this.source = null;
+      this.continuation = false;
+      let page: PromiseOrDirect<CollectionPage<TItem>>;
+      if (source !== null) {
+        page = source.getFirstPage({
+          requiredPrefixLength: requiredPrefix!,
+          targetItemCount: target,
+        });
+      } else if (next !== false) {
+        page = next({ targetItemCount: target });
+      } else {
+        throw new Error("Collection continuation already consumed");
+      }
+      if (this.observe !== undefined) page = this.observe(page);
       if (isPromiseLike(page)) {
-        this.pageLimit = prefix ?? target;
+        this.pageLimit =
+          target === Infinity ? Infinity : (requiredPrefix ?? target);
         const pending = (this.pagePending = Promise.withResolvers<void>());
         void Promise.resolve(page)
-          .then((result) => this.accept(result, prefix))
+          .then((result) => this.accept(result, requiredPrefix))
           .catch((error) => this.fail(error))
           .then(() => {
             this.pagePending = null;
@@ -219,7 +247,7 @@ export class CollectionReader<TItem> {
           }, pending.reject);
         return pending.promise;
       }
-      this.accept(page, prefix);
+      this.accept(page, requiredPrefix);
     } catch (error) {
       this.fail(error as Error);
     }
@@ -227,7 +255,7 @@ export class CollectionReader<TItem> {
 
   /** Read synchronous pages inline; stop at the first outstanding I/O. */
   private drainAvailablePages() {
-    while (this.source !== null) {
+    while (!this.closed) {
       const pending = this.readPage(null, Infinity);
       if (pending !== undefined) return pending;
     }
@@ -326,7 +354,7 @@ export class CollectionReader<TItem> {
       return result;
     };
 
-    if (!this.buffered && this.source !== null) {
+    if (!this.buffered && !this.closed) {
       const prefix =
         this.started || limit === null
           ? null

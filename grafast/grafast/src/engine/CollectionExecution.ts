@@ -2,7 +2,8 @@ import { flagError } from "../error.ts";
 import type { PromiseOrDirect } from "../interfaces.ts";
 import type {
   CollectionDataHint,
-  CollectionPages,
+  CollectionFirstPageDemand,
+  CollectionPage,
   CollectionPreparation,
   MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
@@ -46,6 +47,12 @@ export class CollectionExecution {
   private primaryClaimed = false;
   private sharedRows: CollectionReader<any> | undefined;
   private holds = 0;
+  private firstPage:
+    | ((
+        options: CollectionFirstPageDemand,
+      ) => PromiseOrDirect<CollectionPage<any>>)
+    | undefined;
+  private readonly minimumPrefix: number;
   private prepared = false;
   private closed = false;
   private pendingCalls = 0;
@@ -59,10 +66,28 @@ export class CollectionExecution {
     preparation: CollectionPreparation<any>,
     positions: readonly number[],
     scope: CollectionScope,
+    minimumPrefix = 0,
+    replayReaders = preparation.pageReaders === "many" ? Infinity : 1,
   ) {
     this.scope = scope;
     this.count = count;
     this.source = source;
+    this.minimumPrefix = minimumPrefix;
+    const readFirst = (options: CollectionFirstPageDemand) =>
+      source.getFirstPage(options);
+    if (replayReaders > 1) {
+      const replay = this.sharePage(readFirst);
+      let remaining = replayReaders;
+      this.firstPage = (options) => {
+        if (--remaining === 0) this.firstPage = undefined;
+        return replay(options);
+      };
+    } else if (preparation.pageReaders !== "none") {
+      this.firstPage = (options) => {
+        this.firstPage = undefined;
+        return readFirst(options);
+      };
+    }
     this.pending = new Set(positions);
     let live = executionsBySignal.get(signal);
     if (live === undefined) {
@@ -103,6 +128,35 @@ export class CollectionExecution {
       this.pendingCalls--;
       if (this.closed && this.pendingCalls === 0) this.destroy();
     });
+  }
+
+  /** Each reader advances over the same pages. A continuation caches its own
+   * result, so consuming it never retains the page that supplied it. */
+  private sharePage<TOptions>(
+    read: (options: TOptions) => PromiseOrDirect<CollectionPage<any>>,
+  ): (options: TOptions) => PromiseOrDirect<CollectionPage<any>> {
+    let cached: PromiseOrDirect<CollectionPage<any>> | undefined;
+    const share = ({
+      results,
+      next,
+    }: CollectionPage<any>): CollectionPage<any> => ({
+      results,
+      next: next === false ? false : this.sharePage(next),
+    });
+    return (options) => {
+      if (cached !== undefined) return cached;
+      try {
+        const result = read(options);
+        return (cached = isPromiseLike(result)
+          ? result.then(share)
+          : share(result));
+      } catch (error) {
+        return (cached = {
+          results: arrayOfLength(this.count, flagError(error as Error)),
+          next: false,
+        });
+      }
+    };
   }
 
   get meta() {
@@ -173,22 +227,13 @@ export class CollectionExecution {
     inProducerGroup = true,
     retainRows = false,
   ): CollectionReader<any> {
-    let pages: CollectionPages<any>;
-    try {
-      pages = this.source!.pages();
-    } catch (error) {
-      if (!retainRows) throw error;
-      // Both selections must observe the same failure to open their traversal.
-      const results = arrayOfLength(this.count, flagError(error as Error));
-      pages = { getNextPage: () => ({ done: true, results }) };
-    }
     const reader = new CollectionReader(
       {
-        getNextPage: (options) => {
-          if (this.closed) throw new Error("Collection is closed");
-          return this.observe(pages.getNextPage(options));
+        getFirstPage: (options) => {
+          if (this.firstPage === undefined)
+            throw new Error("Collection first page unavailable");
+          return this.firstPage(options);
         },
-        close: () => pages.close?.(),
       },
       this.count,
       () => {
@@ -202,6 +247,8 @@ export class CollectionExecution {
         if (inProducerGroup && this.primary === reader)
           this.primaryClaimed = true;
       },
+      this.minimumPrefix,
+      (result) => this.observe(result),
     );
     if (retainRows) {
       reader.retainRows();
@@ -266,12 +313,13 @@ export class CollectionExecution {
     const source = this.source;
     if (source === null) return;
     this.source = null;
+    this.firstPage = undefined;
     this.scope.owned?.delete(this);
     this.live.delete(this);
     this.data.clear();
     this.sharedRows?.releaseRows();
     this.sharedRows = undefined;
-    for (const reader of this.readers) reader.close();
+    for (const reader of this.readers) reader.releaseRows();
     try {
       source.onDestroy?.();
     } catch (error) {
