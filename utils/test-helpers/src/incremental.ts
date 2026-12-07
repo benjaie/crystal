@@ -15,7 +15,11 @@ export class IncrementalResult {
       errors?: readonly any[];
       path?: readonly (string | number)[];
       hasNext?: boolean;
-      pending?: readonly { id: string; path: readonly (string | number)[] }[];
+      pending?: readonly {
+        id: string;
+        path: readonly (string | number)[];
+        label?: string;
+      }[];
       incremental?: readonly {
         id: string;
         subPath?: readonly (string | number)[];
