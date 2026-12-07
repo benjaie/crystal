@@ -45,6 +45,10 @@ does not need to know GraphQL paths or bucket lifetimes.
 - **Item bucket** — the runtime bucket in which Gra*fast* executes a batch of
   list items. It can contain items from several parents. A single source page
   can supply several item buckets.
+- **`BucketInputs`** — the inputs a delayed child needs from a single execution
+  of its parent layer. It holds the selected execution values with their flags,
+  polymorphic paths and position mapping. The child gets its own ordinary
+  `Bucket` with execution state and child buckets when it runs.
 
 For example, suppose a step fetches pet names for Alice and Bob. A page with
 `results: [["Milo", "Otis"], []]` has **two entries** because the step ran for
@@ -759,11 +763,24 @@ edges list is unstreamed. All 10,000 edge positions belong in the initial
 payload. Their deferred fields can execute together in a child bucket across the
 ready positions, subject to the request's scheduling and backpressure.
 
-Run each output plan when all steps it reads in the relevant buckets have
-completed and written their values and flags. This includes copied inputs,
-child-bucket results and dependencies for announcing nested work. Aliases
-selecting IDs and slow comment counts can share an item bucket while publishing
-their ready results independently.
+An output plan runs synchronously and recursively. Its execution phase must
+provide everything it will visit, including ordinary list-item buckets, the
+applicable polymorphic branches, and the inputs for announcing nested work. The
+phase can publish its output while a nested defer or stream tail is still
+pending. When streams share item positions but need independent publication, use
+a shared `listItem` layer with a `streamBranch` child for each independently
+scheduled stream. A `streamBranch` (`LayerPlanReasonStreamBranch`) preserves its
+parent's item positions and contains the steps for its stream. Run its output
+plan when that branch's same-phase subtree completes. This requires no per-step
+checks of output readiness. A single projection can run directly on the item
+layer.
+
+During planning, hoist eligible steps into the shared item layer so equivalent
+steps can deduplicate. Then push work used by only 1 branch back into that
+branch wherever its dependencies allow. Include uses by output plans and
+descendant layers when determining placement. Preserve side-effect ordering,
+type conditions and defer timing. In particular, work used only by a delayed
+branch must not start early just because its inputs are available.
 
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,
@@ -846,8 +863,44 @@ announce `ids` at `["posts"]` and `counts` at the root (`[]`). The payload
 delivering `counts` supplies `countsByPost[0].commentCount`, announces
 `countItems` at `["countsByPost"]` with a fresh pending ID, and completes
 `counts`. Each stream appends subsequent items to its own list and completes
-under its own ID. The 2 streams can share a GMC traversal while delivering their
-projections independently.
+under its own ID.
+
+For this example, the GMC feeds a single list-item layer. Its `__ItemStep`
+supplies both `streamBranch` children. Work common to the projections can run
+there once per batch when its inputs and execution timing permit. Keep work
+needed only for `countsByPost`, including `commentCount`, in its child so it
+cannot delay `posts`. Each active child can publish when its own phase
+completes, even while its sibling is running.
+
+The item layer supplies the parent positions for the `countsByPost` branch. The
+defer controls when that branch can start for each parent. Record this
+scheduling dependency in the plan. The branch can begin as soon as its defer
+runs and supplies the inputs it needs. Its prefix is itself part of the deferred
+payload. Waiting for that payload to be published would deadlock.
+
+Before the defer starts, run the shared layer and the `posts` child. Each
+execution of `listItem` produces a separate bucket. While that bucket is live,
+append a `BucketInputs` entry to the delayed `streamBranch`'s queue. Use the
+branch's planned copy list and map each saved position to its parent list and
+absolute item index. If the branch takes the entire batch in order, it can
+retain the required execution values by reference. The source bucket and its
+other children can be released when their own work finishes.
+
+For example, if 3 item buckets finish before the defer starts, the delayed
+branch has 3 `BucketInputs` entries. At activation, process them in order. For
+each entry, add the defer's inputs by parent position and populate an ordinary
+branch bucket for execution. Its output plan assembles the requested prefix for
+each list, even if that prefix spans batches. Transfer the backlog at activation
+and bound its execution as for live items. Release each batch as its uses
+finish, or drop the inputs for a skipped target. This preserves shared work
+across replay without constructing a parent bucket spanning all 3 batches. Once
+caught up, both children consume each new shared batch. Advancing the GMC still
+waits for both active streams' nested work.
+
+If `countsByPost` instead selects the unstreamed list, the mode is
+`streamAndMaterialize`. Use a streamed list-item layer for `posts` and an
+ordinary list-item layer inside the defer for `countsByPost`. The latter takes
+its positions from the completed arrays. The GMC traversal still runs once.
 
 A defer declared inside an item selection has a distinct pending ID per parent,
 including later streamed items.
@@ -994,8 +1047,16 @@ manages the rows it retains; the producer owns its internal buffers.
 - Exercise the labelled `posts` and `countsByPost` example above. Check that the
   deferred fragment introduces the nested stream in the payload containing its
   prefix. Match pending IDs by label and path, then verify that each stream
-  appends and completes under its own ID. Removing the field alias must cause a
-  validation error before execution.
+  appends and completes under its own ID. For a batch after replay, hold the
+  `commentCount` step open and verify that the IDs for that batch can publish
+  from the same source read. Delay the defer across several item buckets with
+  uneven contributions from different parents. Use a value computed in the
+  shared layer and an input supplied by the defer. Check that the delayed branch
+  pairs them by parent, preserves item order and flags, and runs each item once
+  without repeating the shared computation. Include an ordinary list of abstract
+  items in the upfront projection and verify its concrete fields are ready when
+  it publishes. Removing the field alias must cause a validation error before
+  execution.
 - Exercise both an explicit `iterable($source)` and an emulated list resolver
   returning the same kind of gated async generator. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
@@ -1175,6 +1236,13 @@ offending member. Cover these cases with focused tests:
 
 ## Out of scope tasks
 
+- Consider merging sibling `streamBranch` layers after pushdown when all their
+  steps and descendant steps are `isSyncAndSafe`. If all branches coalesce,
+  consider folding them into `listItem`. Synchronous work can still be
+  expensive. Verify that the branches run for the same positions at the same
+  time, including replay and skips, and preserve nested scheduling and each
+  output's pending ID, publication order constraints and completion. Measure
+  both bucket overhead and time to the first ready output before adopting it.
 - A general memory or item budget applicable to ordinary and incremental
   materialization, and telemetry-based tuning of the streamed item-bucket
   target.
