@@ -125,6 +125,81 @@ it("finishes nested work in every active replay branch before reading another so
   });
 });
 
+for (const deferred of [false, true]) {
+  it(`drives a single traversal from nested streams in the ${deferred ? "deferred prefix" : "stream tail"}`, async () => {
+    const reads: number[] = [];
+    let destroyed = 0;
+    class Members extends MaterializableCollectionStep<number> {
+      execute(): MaterializableCollectionSpec<number> {
+        let index = 0;
+        const next = () => {
+          reads.push(++index);
+          return {
+            results: [[index]],
+            next: index === 3 ? (false as const) : next,
+          };
+        };
+        return {
+          onPrepare({ mode }) {
+            assert.equal(mode, "streamWithReplay");
+          },
+          getFirstPage({ requiredPrefixLength }) {
+            reads.push(0);
+            index = requiredPrefixLength;
+            return { results: [index === 0 ? [] : [1]], next };
+          },
+          onDestroy() {
+            destroyed++;
+          },
+        };
+      }
+    }
+    let $members: Members;
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs:
+        "type Query { members: [Member!]! } type Member { id: Int!, teammates: [Member!]! }",
+      objects: {
+        Query: {
+          plans: {
+            members() {
+              $members = new Members();
+              return $members.items();
+            },
+          },
+        },
+        Member: {
+          plans: {
+            id: ($member) => $member,
+            teammates: () => $members.items(),
+          },
+        },
+      },
+    });
+    const nested = "teammates @stream { id teammates @stream { id } }";
+    const result = await grafast({
+      schema,
+      source: `{ members @stream(initialCount: ${deferred ? 1 : 0}) { id ${deferred ? `... @defer { ${nested} }` : nested} } }`,
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const composed = new IncrementalResult();
+    try {
+      for await (const packet of result) composed.apply(packet);
+      composed.assertComplete();
+      assert.deepEqual(composed.errors, []);
+      const members = [1, 2, 3].map((id) => ({ id }));
+      const teammates = members.map(({ id }) => ({ id, teammates: members }));
+      assert.deepEqual(composed.data, {
+        members: members.map(({ id }) => ({ id, teammates })),
+      });
+      assert.deepEqual(reads, deferred ? [0, 2, 3] : [0, 1, 2, 3]);
+      assert.equal(destroyed, 1);
+    } finally {
+      await result.return(undefined);
+    }
+  });
+}
+
 for (const abort of [false, true]) {
   it(`replays a cached page and wakes a waiting reader on ${abort ? "request abort" : "branch completion"}`, async () => {
     const calls: string[] = [];
