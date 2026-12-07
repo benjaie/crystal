@@ -591,10 +591,7 @@ export type {
   CollectionPageEntry,
   CollectionPages,
   CollectionPreparation,
-} from "./materializableCollection.ts";
-export {
-  $$materializableCollection,
-  MaterializableCollection,
+  MaterializableCollectionSpec,
 } from "./materializableCollection.ts";
 export type { PromiseWithResolve } from "./promiseWithResolve.ts";
 export {

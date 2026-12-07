@@ -40,7 +40,7 @@ import type { Constraint } from "./constraints.ts";
 import type { LayerPlanReasonListItemStream } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import type { FlaggedValue, SafeError } from "./error.ts";
-import type { MaterializableCollection } from "./materializableCollection.ts";
+import type { MaterializableCollectionSpec } from "./materializableCollection.ts";
 import type { GrafastOperationOptions } from "./prepare.ts";
 import type { Step } from "./step.ts";
 import type { __InputDefaultStep } from "./steps/__inputDefault.ts";
@@ -158,7 +158,7 @@ export type AwaitedExecutionResults<TData> = ReadonlyArray<
 export type ExecutionResults<TData> =
   | PromiseOrDirect<
       | AwaitedExecutionResults<TData>
-      | Extract<TData, MaterializableCollection<any, any, any>>
+      | Extract<TData, MaterializableCollectionSpec<any, any, any>>
     >
   | PromiseLike<never>;
 

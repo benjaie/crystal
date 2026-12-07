@@ -9,6 +9,7 @@ import type {
   ExecutionDetails,
   ExecutionDetailsStream,
   ExecutionResultValue,
+  MaterializableCollectionSpec,
   Maybe,
   StepOptimizeOptions,
   UnbatchedExecutionExtra,
@@ -36,7 +37,6 @@ import {
   isDev,
   isPromiseLike,
   lambda,
-  MaterializableCollection,
   maybeArraysMatch,
   reverseArray,
   SafeError,
@@ -396,7 +396,7 @@ interface PgCollectionData {
   firstItem: readonly unknown[] | null;
   lastItem: readonly unknown[] | null;
 }
-type PgCollection = MaterializableCollection<
+type PgCollection = MaterializableCollectionSpec<
   unknown[],
   PgCollectionData,
   PgCollectionMeta
@@ -1471,11 +1471,7 @@ export class PgSelectStep<
         }
       | undefined;
     let finishPrimary: (() => Promise<void>) | undefined;
-    const collection = new MaterializableCollection<
-      unknown[],
-      PgCollectionData,
-      PgCollectionMeta
-    >({
+    const collection = {
       meta: metadata,
       onPrepare({ pageReaders, dataKeys }) {
         mayReadPages = pageReaders !== "none";
@@ -1658,7 +1654,11 @@ export class PgSelectStep<
       getData(key) {
         return readData(key) as never;
       },
-    });
+    } satisfies MaterializableCollectionSpec<
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >;
     // Mutations execute as part of their step, even if no rows are selected.
     return isMutation ? materialize().then(() => collection) : collection;
 
@@ -4515,11 +4515,7 @@ class PgInlineCollectionStep extends CollectionStep<
     values: [values],
   }: ExecutionDetails<[PgSelectStepResult]>) {
     const { m, cursorDetails, groupDetails } = values.at(0);
-    return new MaterializableCollection<
-      unknown[],
-      PgCollectionData,
-      PgCollectionMeta
-    >({
+    return {
       meta: { m, cursorDetails, groupDetails },
       pages: () => ({
         getNextPage: () => ({
@@ -4529,7 +4525,11 @@ class PgInlineCollectionStep extends CollectionStep<
       }),
       getData: (key) =>
         indexMap((i) => pgDataValue(values.at(i), key)) as never,
-    });
+    } satisfies MaterializableCollectionSpec<
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >;
   }
 }
 

@@ -5,12 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PgSelectStep } from "@dataplan/pg";
 import { makePgService } from "@dataplan/pg/adaptors/pg";
 import { IncrementalResult } from "@localrepo/test-helpers";
-import {
-  execute,
-  hookArgs,
-  isAsyncIterable,
-  MaterializableCollection,
-} from "grafast";
+import { execute, hookArgs, isAsyncIterable } from "grafast";
 import type { DocumentNode } from "grafast/graphql";
 import { parse, validate, visit } from "grafast/graphql";
 import { StreamDeferPlugin } from "graphile-build";
@@ -303,7 +298,7 @@ it.each([false, true])(
       .spyOn(PgSelectStep.prototype, "execute")
       .mockImplementation(function (this: PgSelectStep<any>, details) {
         const result = original.call(this, details);
-        if (result instanceof MaterializableCollection) {
+        if ("pages" in result) {
           collection = result;
           const pages = result.pages;
           jest
@@ -343,18 +338,18 @@ it.each([false, true])(
             requiredPrefixLength: null,
             targetItemCount: null,
           });
-          lastItem = collection.getData("lastItem");
+          lastItem = collection.getData!("lastItem");
           owner.close?.();
         } finally {
           client.release();
         }
         await latePage;
-        expect(await lastItem).toEqual(await collection.getData("lastItem"));
-        expect(await collection.getData("firstItem")).toEqual([
+        expect(await lastItem).toEqual(await collection.getData!("lastItem"));
+        expect(await collection.getData!("firstItem")).toEqual([
           expect.arrayContaining(["1"]),
         ]);
         for (const key of ["lastItem", "hasNextPage"] as const) {
-          expect(await collection.getData(key)).toEqual([
+          expect(await collection.getData!(key)).toEqual([
             expect.objectContaining({
               value: expect.objectContaining({
                 message: expect.stringContaining("closed before completion"),
@@ -364,7 +359,7 @@ it.each([false, true])(
         }
       } else {
         // An urgent read drives the original traversal from its own boundary.
-        expect(await collection.getData("lastItem")).toEqual([
+        expect(await collection.getData!("lastItem")).toEqual([
           expect.arrayContaining(["3"]),
         ]);
         const readsBeforeDelivery = executedSql().length;

@@ -4,7 +4,7 @@ import type {
   CollectionDataHint,
   CollectionPages,
   CollectionPreparation,
-  MaterializableCollection,
+  MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
 import { CollectionReader } from "./CollectionReader.ts";
@@ -34,7 +34,7 @@ export class CollectionScope {
 
 export class CollectionExecution {
   readonly count: number;
-  private source: MaterializableCollection<any, any, any> | null;
+  private source: MaterializableCollectionSpec<any, any, any> | null;
   private readonly live: Set<CollectionExecution>;
   private readonly readers = new Set<CollectionReader<any>>();
   private readonly data = new Map<
@@ -46,11 +46,14 @@ export class CollectionExecution {
   private primaryClaimed = false;
   private sharedRows: CollectionReader<any> | undefined;
   private holds = 0;
+  private prepared = false;
+  private closed = false;
+  private pendingCalls = 0;
   private readonly scope: CollectionScope;
   private readonly pending: Set<number>;
 
   constructor(
-    source: MaterializableCollection<any, any, any>,
+    source: MaterializableCollectionSpec<any, any, any>,
     count: number,
     signal: AbortSignal,
     preparation: CollectionPreparation<any>,
@@ -81,12 +84,25 @@ export class CollectionExecution {
     live.add(this);
     (scope.owned ??= new Set()).add(this);
     try {
-      source.onPrepare?.(preparation);
-      if (positions.length === 0) this.destroy();
+      if (source.onPrepare !== undefined) {
+        this.prepared = true;
+        source.onPrepare(preparation);
+      }
+      signal.throwIfAborted();
+      if (positions.length === 0) this.close();
     } catch (error) {
       this.destroy();
       throw error;
     }
+  }
+
+  private observe<T>(result: PromiseOrDirect<T>): PromiseOrDirect<T> {
+    if (!isPromiseLike(result)) return result;
+    this.pendingCalls++;
+    return Promise.resolve(result).finally(() => {
+      this.pendingCalls--;
+      if (this.closed && this.pendingCalls === 0) this.destroy();
+    });
   }
 
   get meta() {
@@ -133,7 +149,14 @@ export class CollectionExecution {
           ready = primary.pending;
         }
       }
-      const read = () => this.source!.getData(key);
+      const read = () => {
+        const source = this.source;
+        if (this.closed || source === null)
+          throw new Error("Collection is closed");
+        return source.getData === undefined
+          ? arrayOfLength(this.count, undefined)
+          : this.observe(source.getData(key));
+      };
       const values = ready === null ? read() : ready.then(read);
       result = isPromiseLike(values)
         ? Promise.resolve(values).then(validate).catch(failure)
@@ -160,7 +183,13 @@ export class CollectionExecution {
       pages = { getNextPage: () => ({ done: true, results }) };
     }
     const reader = new CollectionReader(
-      pages,
+      {
+        getNextPage: (options) => {
+          if (this.closed) throw new Error("Collection is closed");
+          return this.observe(pages.getNextPage(options));
+        },
+        close: () => pages.close?.(),
+      },
       this.count,
       () => {
         scope.readers?.delete(reader);
@@ -212,10 +241,28 @@ export class CollectionExecution {
 
   private checkFinished() {
     if (this.holds === 0 && this.pending.size === 0 && this.readers.size === 0)
-      this.destroy();
+      this.close();
+  }
+
+  private notifyClose() {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.prepared) {
+      try {
+        this.source?.onClose?.();
+      } catch (error) {
+        console.error("Error closing materializable collection", error);
+      }
+    }
+  }
+
+  private close() {
+    this.notifyClose();
+    if (this.pendingCalls === 0) this.destroy();
   }
 
   destroy() {
+    this.notifyClose();
     const source = this.source;
     if (source === null) return;
     this.source = null;

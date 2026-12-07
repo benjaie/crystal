@@ -10,12 +10,11 @@ import type {
   PromiseOrDirect,
 } from "../interfaces.ts";
 import {
-  $$materializableCollection,
   type CollectionDataHint,
   type CollectionDataKey,
   type CollectionPageEntry,
   type CollectionPreparation,
-  type MaterializableCollection,
+  type MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import { Step } from "../step.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
@@ -154,14 +153,9 @@ export class CollectionPlan<TItem, TData, TMeta> {
 
   /** @internal */
   receive(
-    source: MaterializableCollection<TItem, TData, TMeta>,
+    source: MaterializableCollectionSpec<TItem, TData, TMeta>,
     details: ExecutionDetails,
   ) {
-    if (source == null || source[$$materializableCollection] !== true) {
-      throw new Error(
-        `${this.producer} must yield one MaterializableCollection per invocation`,
-      );
-    }
     const execution = new CollectionExecution(
       source,
       details.count,
@@ -178,7 +172,7 @@ export abstract class CollectionStep<
   TItem,
   TData = object,
   TMeta = undefined,
-> extends Step<MaterializableCollection<TItem, TData, TMeta>> {
+> extends Step<MaterializableCollectionSpec<TItem, TData, TMeta>> {
   static $$export = { moduleName: "grafast", exportName: "CollectionStep" };
 
   readonly collectionPlan: CollectionPlan<TItem, TData, TMeta> =
@@ -197,7 +191,7 @@ export abstract class CollectionStep<
   dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
   abstract override execute(
     details: ExecutionDetails,
-  ): PromiseOrDirect<MaterializableCollection<TItem, TData, TMeta>>;
+  ): PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>;
 }
 
 // Internal base for the system-created projection steps.

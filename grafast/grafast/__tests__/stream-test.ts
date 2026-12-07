@@ -11,6 +11,7 @@ import type {
   AsyncExecutionResult,
   ExecutionDetails,
   ExecutionResults,
+  MaterializableCollectionSpec,
   PromiseOrDirect,
 } from "../dist/index.js";
 import {
@@ -23,7 +24,6 @@ import {
   loadMany,
   loadOne,
   makeGrafastSchema,
-  MaterializableCollection,
   Step,
 } from "../dist/index.js";
 
@@ -618,7 +618,7 @@ async function streamRowsWithDeferredDetail(
           rows() {
             class Rows extends CollectionStep<number> {
               execute() {
-                return new MaterializableCollection<number>({
+                return {
                   meta: undefined,
                   pages() {
                     const iterator = rows();
@@ -641,7 +641,7 @@ async function streamRowsWithDeferredDetail(
                   getData() {
                     throw new Error("Unexpected data request");
                   },
-                });
+                } satisfies MaterializableCollectionSpec<number>;
               }
             }
             return new Rows().items();
