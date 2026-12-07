@@ -6,7 +6,6 @@ import type {
   CollectionPageEntry,
   ConnectionHandlingResult,
   ConnectionHandlingStep,
-  ConnectionStep,
   ExecutionDetails,
   ExecutionDetailsStream,
   ExecutionResultValue,
