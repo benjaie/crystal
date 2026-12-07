@@ -8,10 +8,10 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/polymorphic/person-app-vulns.app-totalCount"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 10, 11, 34, 36, 12<br />2: PgSelect[9]<br />3: __Meta[14]<br />4: Connection[13]"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 9, 13, 12, 34<br /><br />ROOT Connectionᐸ14ᐳ[13]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br />Deps: 12, 34<br /><br />ROOT __Item{3}ᐸ16ᐳ[20]"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 34<br /><br />ROOT PgSelectSingle{3}ᐸpeopleᐳ[21]<br />1: <br />ᐳ: 22, 23<br />2: PgUnionAll[29]<br />ᐳ: 35, 30, 33"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 10, 11, 35, 36, 12<br />2: PgSelect[9]<br />3: __Meta[14]<br />4: Connection[13]"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 9, 13, 12, 35<br /><br />ROOT Connectionᐸ14ᐳ[13]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br />Deps: 12, 35<br /><br />ROOT __Item{3}ᐸ16ᐳ[20]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 35<br /><br />ROOT PgSelectSingle{3}ᐸpeopleᐳ[21]<br />1: <br />ᐳ: 22, 23<br />2: PgUnionAll[30]<br />3: PgUnionAllRows[31]<br />ᐳ: First[32], PgClassExpression[34]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket3
@@ -34,18 +34,18 @@ graph TD
     __Rows16 ==> __Item20
     PgSelectSingle21{{"PgSelectSingle[21∈3]<br />ᐸpeopleᐳ"}}:::plan
     __Item20 --> PgSelectSingle21
-    PgUnionAll29[["PgUnionAll[29∈4]<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[12]"]]:::plan
+    PgUnionAll30[["PgUnionAll[30∈4]<br />ᐸAwsApplication,GcpApplicationᐳ<br />More deps:<br />- Object[12]"]]:::plan
     PgClassExpression22{{"PgClassExpression[22∈4]<br />ᐸ__people__.”person_id”ᐳ"}}:::plan
-    PgClassExpression22 --> PgUnionAll29
+    PgClassExpression22 --> PgUnionAll30
     PgSelectSingle21 --> PgClassExpression22
     PgClassExpression23{{"PgClassExpression[23∈4]<br />ᐸ__people__.”username”ᐳ"}}:::plan
     PgSelectSingle21 --> PgClassExpression23
-    First30{{"First[30∈4]"}}:::plan
-    Access35{{"Access[35∈4]<br />ᐸ29.itemsᐳ"}}:::plan
-    Access35 --> First30
-    PgClassExpression33{{"PgClassExpression[33∈4]<br />ᐸcount(*)ᐳ"}}:::plan
-    First30 --> PgClassExpression33
-    PgUnionAll29 --> Access35
+    PgUnionAllRows31[["PgUnionAllRows[31∈4]"]]:::plan
+    PgUnionAll30 --> PgUnionAllRows31
+    First32{{"First[32∈4]"}}:::plan
+    PgUnionAllRows31 --> First32
+    PgClassExpression34{{"PgClassExpression[34∈4]<br />ᐸcount(*)ᐳ"}}:::plan
+    First32 --> PgClassExpression34
 
     %% define steps
     classDef bucket0 stroke:#696969
@@ -55,5 +55,5 @@ graph TD
     classDef bucket3 stroke:#ffa500
     class Bucket3,__Item20,PgSelectSingle21 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,PgClassExpression22,PgClassExpression23,PgUnionAll29,First30,PgClassExpression33,Access35 bucket4
+    class Bucket4,PgClassExpression22,PgClassExpression23,PgUnionAll30,PgUnionAllRows31,First32,PgClassExpression34 bucket4
 

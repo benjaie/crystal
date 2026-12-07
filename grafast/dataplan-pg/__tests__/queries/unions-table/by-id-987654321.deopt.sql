@@ -1,4 +1,15 @@
 select
+  __union_items__."type"::text as "0",
+  __union_items__."id"::text as "1"
+from interfaces_and_unions.union_items as __union_items__
+where
+  (
+    __union_items__."id" = $1::"int4"
+  ) and (
+    true /* authorization checks */
+  );
+
+select
   __union__."0" as "0",
   __union__."1"::text as "1"
 from (
@@ -96,14 +107,3 @@ from (
     "n" asc
 ) __union__
 
-
-select
-  __union_items__."type"::text as "0",
-  __union_items__."id"::text as "1"
-from interfaces_and_unions.union_items as __union_items__
-where
-  (
-    __union_items__."id" = $1::"int4"
-  ) and (
-    true /* authorization checks */
-  );

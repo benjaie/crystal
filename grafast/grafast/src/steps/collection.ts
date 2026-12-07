@@ -23,48 +23,46 @@ import { AccessStep } from "./access.ts";
 import { ConstantStep } from "./constant.ts";
 
 /** Plan-time opt-in for steps that yield a single batch-wide collection. */
-export class CollectionPlan<TItem, TData, TMeta> {
-  readonly producer: Step & {
-    dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
+export abstract class MaterializableCollectionStep<
+  TItem,
+  TData = object,
+  TMeta = undefined,
+> extends Step<MaterializableCollectionSpec<TItem, TData, TMeta>> {
+  static $$export = {
+    moduleName: "grafast",
+    exportName: "MaterializableCollectionStep",
   };
+  isSyncAndSafe = false;
+  dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
+  abstract override execute(
+    details: ExecutionDetails,
+  ): PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>;
   private preparation!: CollectionPreparation<TData>;
   private prefixLength = 0;
   private prefixVariables: Set<string> | undefined;
   private readers = 0;
-  private positions!: readonly number[];
-
-  constructor(producer: Step) {
-    this.producer = producer;
-  }
+  private collectionPositions!: readonly number[];
 
   items(): __RowsStep<TItem> {
-    const producer = this.producer;
-    return producer.operationPlan.cacheStep(
-      producer,
-      "collection.items",
-      null,
-      () => new __RowsStep<TItem>(producer),
-    );
+    return collectionRows<TItem>(this);
   }
 
-  getData<TKey extends CollectionDataKey<TData>>(key: TKey): Step<TData[TKey]> {
-    const producer = this.producer;
-    return producer.operationPlan.cacheStep(
-      producer,
+  get<TKey extends CollectionDataKey<TData>>(key: TKey): Step<TData[TKey]> {
+    return this.operationPlan.cacheStep(
+      this,
       "collection.data",
       key,
-      () => new __DataStep<TData[TKey]>(producer, key),
+      () => new __DataStep<TData[TKey]>(this, key),
     );
   }
 
   getMeta(): Step<TMeta> {
-    const producer = this.producer;
-    return producer.withLayerPlan(() =>
-      producer.operationPlan.cacheStep(
-        producer,
+    return this.withMyLayerPlan(() =>
+      this.operationPlan.cacheStep(
+        this,
         "collection.meta",
         null,
-        () => new __MetaStep<TMeta>(producer),
+        () => new __MetaStep<TMeta>(this),
       ),
     );
   }
@@ -72,11 +70,11 @@ export class CollectionPlan<TItem, TData, TMeta> {
   /** @internal */
   finalize() {
     if (
-      "unbatchedExecute" in this.producer &&
-      typeof this.producer.unbatchedExecute === "function"
+      "unbatchedExecute" in this &&
+      typeof this.unbatchedExecute === "function"
     ) {
       throw new Error(
-        `${this.producer} implements unbatchedExecute(); a collection producer must execute the whole batch`,
+        `${this} implements unbatchedExecute(); a collection producer must execute the whole batch`,
       );
     }
     const dataKeys = new Set<CollectionDataKey<TData>>();
@@ -84,12 +82,10 @@ export class CollectionPlan<TItem, TData, TMeta> {
     let readers = 0;
     let initialRows: __RowsStep<unknown> | undefined;
     const fullLists: __RowsStep<unknown>[] = [];
-    for (const { step } of this.producer.dependents) {
+    for (const { step } of this.dependents) {
       if (step instanceof __RowsStep) {
         step.deliveryStep = step.findDeliveryStep();
-        const path = step.layerPlan.ancestry.slice(
-          this.producer.layerPlan.depth + 1,
-        );
+        const path = step.layerPlan.ancestry.slice(this.layerPlan.depth + 1);
         const repeats = path.some(
           (layer) =>
             layer.reason.type === "subscription" ||
@@ -104,7 +100,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
           if (!(target instanceof __ListDeliveryStep)) continue;
           for (const demand of target.demands) {
             if (demand?.initialCountStepId == null) continue;
-            const input = this.producer.operationPlan.stepTracker.getStepById(
+            const input = this.operationPlan.stepTracker.getStepById(
               demand.initialCountStepId,
             );
             if (input instanceof ConstantStep) {
@@ -126,7 +122,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
           if (step.deliveryStep === undefined) {
             fullLists.push(step);
           } else if (
-            step.layerPlan.deferBoundaryDepth <= this.producer.layerPlan.depth
+            step.layerPlan.deferBoundaryDepth <= this.layerPlan.depth
           ) {
             initialRows ??= step;
           }
@@ -134,8 +130,8 @@ export class CollectionPlan<TItem, TData, TMeta> {
       } else if (step instanceof __DataStep) {
         const key = step.key as CollectionDataKey<TData>;
         dataKeys.add(key);
-        step.hint = this.producer.dataHint?.(key) ?? "complete";
-        const producerLayer = this.producer.layerPlan;
+        step.hint = this.dataHint?.(key) ?? "complete";
+        const producerLayer = this.layerPlan;
         step.independentDefer =
           step.layerPlan.deferBoundaryDepth > producerLayer.depth &&
           step.layerPlan.ancestry
@@ -147,7 +143,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
             );
       } else if (!(step instanceof __MetaStep)) {
         throw new Error(
-          `${step} depends directly on ${this.producer}; select its rows, data or meta instead`,
+          `${step} depends directly on ${this}; use items(), get(key) or getMeta()`,
         );
       }
       positions.push(step.id);
@@ -156,7 +152,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
     // prefix is delivered. Only group rows steps that execute once here.
     if (initialRows !== undefined) {
       for (const step of fullLists) {
-        if (step.layerPlan.deferBoundaryDepth > this.producer.layerPlan.depth) {
+        if (step.layerPlan.deferBoundaryDepth > this.layerPlan.depth) {
           initialRows.sharedRows = "stream";
           step.sharedRows = "full";
           readers--;
@@ -167,11 +163,11 @@ export class CollectionPlan<TItem, TData, TMeta> {
       readers -= fullLists.length - 1;
     }
     if (dataKeys.size > 0) {
-      for (const { step } of this.producer.dependents) {
+      for (const { step } of this.dependents) {
         if (step instanceof __RowsStep) {
           const group =
             step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth];
-          step.needsFirstItem = this.producer.dependents.some(
+          step.needsFirstItem = this.dependents.some(
             ({ step: data }) =>
               data instanceof __DataStep &&
               data.hint === "firstItem" &&
@@ -186,11 +182,12 @@ export class CollectionPlan<TItem, TData, TMeta> {
       dataKeys,
     };
     this.readers = readers;
-    this.positions = positions;
+    this.collectionPositions = positions;
+    super.finalize();
   }
 
   /** @internal */
-  receive(
+  _receiveCollection(
     source: MaterializableCollectionSpec<TItem, TData, TMeta>,
     details: ExecutionDetails,
   ) {
@@ -209,7 +206,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
       details.count,
       details.abortSignal,
       this.preparation,
-      this.positions,
+      this.collectionPositions,
       details.extra._bucket.sharedState.collectionScope,
       prefixLength,
       this.readers,
@@ -218,30 +215,16 @@ export class CollectionPlan<TItem, TData, TMeta> {
   }
 }
 
-export abstract class CollectionStep<
-  TItem,
-  TData = object,
-  TMeta = undefined,
-> extends Step<MaterializableCollectionSpec<TItem, TData, TMeta>> {
-  static $$export = { moduleName: "grafast", exportName: "CollectionStep" };
-
-  readonly collectionPlan: CollectionPlan<TItem, TData, TMeta> =
-    new CollectionPlan(this);
-  isSyncAndSafe = false;
-
-  items() {
-    return this.collectionPlan.items();
-  }
-  getMeta() {
-    return this.collectionPlan.getMeta();
-  }
-  getData<TKey extends CollectionDataKey<TData>>(key: TKey) {
-    return this.collectionPlan.getData(key);
-  }
-  dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
-  abstract override execute(
-    details: ExecutionDetails,
-  ): PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>;
+/** Raw list items for consumers that supply their own item plan. */
+export function collectionRows<TItem>(
+  producer: MaterializableCollectionStep<TItem, any, any>,
+): __RowsStep<TItem> {
+  return producer.operationPlan.cacheStep(
+    producer,
+    "collection.items",
+    null,
+    () => new __RowsStep<TItem>(producer),
+  );
 }
 
 // Internal base for the system-created projection steps.

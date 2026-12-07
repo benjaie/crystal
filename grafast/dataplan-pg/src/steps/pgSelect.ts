@@ -25,8 +25,6 @@ import {
   __TrackedValueStep,
   access,
   arrayOfLength,
-  CollectionPlan,
-  CollectionStep,
   ConstantStep,
   currentFieldStreamDetails,
   DEFAULT_ACCEPT_FLAGS,
@@ -37,6 +35,7 @@ import {
   isDev,
   isPromiseLike,
   lambda,
+  MaterializableCollectionStep,
   maybeArraysMatch,
   reverseArray,
   SafeError,
@@ -95,6 +94,7 @@ import { PgSelectSingleStep } from "./pgSelectSingle.ts";
 import { pgStepBatchExecutor, pgStepBatchOptions } from "./pgStepBatch.ts";
 import type {
   MutablePgStmtCommonQueryInfo,
+  PgCollectionData,
   PgStmtCommonQueryInfo,
   PgStmtCompileQueryInfo,
   PgStmtDeferredPlaceholder,
@@ -106,6 +106,7 @@ import {
   calculateLimitAndOffsetSQLFromInfo,
   getUnary,
   makeValues,
+  pgDataValue,
   PgStmtBaseStep,
 } from "./pgStmt.ts";
 import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
@@ -390,12 +391,6 @@ type PgCollectionMeta = Pick<
   PgSelectStepResult,
   "cursorDetails" | "groupDetails" | "m"
 >;
-interface PgCollectionData {
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-  firstItem: readonly unknown[] | null;
-  lastItem: readonly unknown[] | null;
-}
 type PgCollection = MaterializableCollectionSpec<
   unknown[],
   PgCollectionData,
@@ -429,7 +424,7 @@ export class PgSelectStep<
       any
     > = PgResource,
   >
-  extends PgStmtBaseStep<any>
+  extends PgStmtBaseStep<PgCollectionMeta>
   implements
     ConnectionHandlingStep<
       any,
@@ -449,11 +444,6 @@ export class PgSelectStep<
     exportName: "PgSelectStep",
   };
 
-  readonly collectionPlan: CollectionPlan<
-    unknown[],
-    PgCollectionData,
-    PgCollectionMeta
-  > = new CollectionPlan(this);
   isSyncAndSafe = false;
 
   // FROM
@@ -960,10 +950,6 @@ export class PgSelectStep<
     this.joins.push(this.scopedSQL(spec));
   }
 
-  public getMeta(key: string) {
-    return access(this.collectionPlan.getMeta(), ["m", key]);
-  }
-
   /**
    * Select an SQL fragment, returning the index the result will have.
    *
@@ -1175,7 +1161,7 @@ export class PgSelectStep<
 
   private getCursorDetails(): Step<PgCursorDetails> {
     this.needsCursor = true;
-    return access(this.collectionPlan.getMeta(), "cursorDetails");
+    return access(super.getMeta(), "cursorDetails");
   }
 
   /**
@@ -1192,7 +1178,7 @@ export class PgSelectStep<
   private needsGroups = false;
   public getGroupDetails(): Step<PgGroupDetails> {
     this.needsGroups = true;
-    return access(this.collectionPlan.getMeta(), "groupDetails");
+    return access(super.getMeta(), "groupDetails");
   }
 
   /**
@@ -4464,7 +4450,7 @@ function buildAliases(_symbolSubstitutes: ReadonlyMap<symbol, symbol>) {
 }
 
 /** SQL inlining has already fetched the child lists in the parent query. */
-class PgInlineCollectionStep extends CollectionStep<
+class PgInlineCollectionStep extends MaterializableCollectionStep<
   unknown[],
   PgCollectionData,
   PgCollectionMeta
@@ -4492,23 +4478,6 @@ class PgInlineCollectionStep extends CollectionStep<
       PgCollectionData,
       PgCollectionMeta
     >;
-  }
-}
-
-function pgDataValue(result: PgSelectStepResult, key: keyof PgCollectionData) {
-  if (result == null || !Array.isArray(result.items)) return result;
-  switch (key) {
-    case "firstItem":
-      return result.items[0] ?? null;
-    case "lastItem":
-      return result.items.at(-1) ?? null;
-    case "hasNextPage":
-    case "hasPreviousPage":
-      return result[key];
-    default: {
-      const never: never = key;
-      throw new Error(`Unknown collection data key ${never}`);
-    }
   }
 }
 

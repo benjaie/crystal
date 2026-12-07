@@ -16,7 +16,6 @@ import type {
   PromiseOrDirect,
 } from "../dist/index.js";
 import {
-  CollectionStep,
   connection,
   constant,
   flagError,
@@ -25,6 +24,7 @@ import {
   loadMany,
   loadOne,
   makeGrafastSchema,
+  MaterializableCollectionStep,
   Step,
 } from "../dist/index.js";
 
@@ -617,7 +617,7 @@ async function streamRowsWithDeferredDetail(
       Query: {
         plans: {
           rows() {
-            class Rows extends CollectionStep<number> {
+            class Rows extends MaterializableCollectionStep<number> {
               execute() {
                 let iterator: Iterator<number> | undefined;
                 function read(size: number): CollectionPage<number> {

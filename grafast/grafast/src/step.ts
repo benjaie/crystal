@@ -38,7 +38,6 @@ import type {
   StepOptions,
   UnbatchedExecutionExtra,
 } from "./interfaces.ts";
-import type { CollectionPlan } from "./steps/collection.ts";
 import type { __FlagStep, __ItemStep } from "./steps/index.ts";
 import { buildOptimizedExecute } from "./unbatchedStepExecute.ts";
 import { stepADependsOnStepB, stepAMayDependOnStepB, sudo } from "./utils.ts";
@@ -137,7 +136,6 @@ export /* abstract */ class Step<TData = any> {
   /** @internal Type witness for the value represented at plan time. */
   declare readonly _dataType: TData;
   public debug: boolean;
-  readonly collectionPlan?: CollectionPlan<any, any, any>;
 
   // Explicitly we do not add $$export here because we want children to set it
   static $$export: any;
@@ -742,7 +740,6 @@ ${printDeps(step, 1)}
   public optimize?(_options: StepOptimizeOptions): Step;
 
   public finalize() {
-    this.collectionPlan?.finalize();
     if (typeof (this as any).isSyncAndSafe !== "boolean") {
       // Take a guess
       if (!isDev) {
