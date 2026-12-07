@@ -25,6 +25,7 @@ export class CollectionReader<TItem> {
   private closed = false;
   private continuation: CollectionPage<TItem>["next"] = false;
   private readonly minimumPrefix: number;
+  private readonly beforeNext: (() => Promise<void> | undefined) | undefined;
   private readonly observe:
     | (<T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>)
     | undefined;
@@ -55,9 +56,11 @@ export class CollectionReader<TItem> {
     claim?: () => void,
     minimumPrefix = 0,
     observe?: <T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>,
+    beforeNext?: () => Promise<void> | undefined,
   ) {
     this.minimumPrefix = minimumPrefix;
     this.observe = observe;
+    this.beforeNext = beforeNext;
     this.onClose = onClose;
     this.claim = claim;
     this.source = source;
@@ -230,7 +233,17 @@ export class CollectionReader<TItem> {
           targetItemCount: target,
         });
       } else if (next !== false) {
-        page = next({ targetItemCount: target });
+        const wait = this.beforeNext?.();
+        page =
+          wait === undefined
+            ? next({ targetItemCount: target })
+            : wait.then(() => {
+                if (this.closed)
+                  throw new Error(
+                    "Collection reader closed before its next page",
+                  );
+                return next({ targetItemCount: target });
+              });
       } else {
         throw new Error("Collection continuation already consumed");
       }
