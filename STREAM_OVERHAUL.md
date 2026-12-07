@@ -329,11 +329,14 @@ following release, remove the experimental async iterable handling from this
 path.
 
 An ordinary `execute()` completes the whole list up front, with or without
-`@stream`. Gra*fast* settles every promise in a list array and drains a legacy
-async iterable before the step completes. Each iterator result must supply the
-item itself. Preserve an iterable object's identity in an ordinary object
-position. A streamed list-item layer can project and deliver the materialized
-items in batches. Only a GMC can fetch further source items between batches.
+`@stream`. Gra*fast* settles every promise in a list array (and for backwards
+compatibility, drains a legacy iterable/async iterable before the step
+completes, with a warning that this functionality will be removed: users who see
+the warning should open an issue indicating that it's in use). Each iterator
+result must supply the item itself. Preserve an iterable object's identity in an
+ordinary object position. A streamed list-item layer can project and deliver the
+materialized items in batches. Only a GMC can fetch further source items between
+batches.
 
 GraphQL.js resolver emulation accepts arrays, synchronous iterables and async
 iterables at list positions, with or without `@stream`. `GraphQLResolverStep`
