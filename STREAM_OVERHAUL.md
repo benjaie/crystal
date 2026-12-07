@@ -526,11 +526,23 @@ The third list stays null.
 
 ## Scheduling, retention and lifetime
 
-The producer's bucket owns the batch-wide GMC. The operation plan identifies
-every position that can use it, including buckets that do not exist yet. The
-executor tracks which targets for each original parent are waiting to start,
-which can receive items, and which have finished or been skipped. Multiple
-targets can refer to the same copy of the raw items.
+The executor owns the batch-wide GMC returned by a producer invocation. The
+operation plan identifies every position that can use it, including buckets that
+do not exist yet. The executor tracks which targets for each original parent are
+waiting to start, which can receive items, and which have finished or been
+skipped. Multiple targets can refer to the same copy of the raw items.
+
+If the only remaining work is a streamed list-item layer, retain the GMC and the
+parent inputs needed to build successive item buckets. Once those values, flags
+and parent positions have been handed to the stream, the producer's bucket can
+be released while paging continues.
+
+A reachable `__DataStep` scheduled for `afterFirstPage` or `afterComplete` still
+needs a place in its owning bucket to receive its result. Reaching that phase
+makes the read eligible. Keep the destination until the executor writes the
+values and flags and hands them to the consumers that need them, or until the
+selection is skipped. Unrelated entries can be released as their own uses
+finish.
 
 - In `streamWithReplay`, keep each parent's prefix while a reachable target
   still awaits its handoff, including a future bucket for the same layer plan.
