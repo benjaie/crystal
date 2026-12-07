@@ -131,10 +131,19 @@ it("releases replayed pages when a nullable parent skips the delayed stream", as
   }
   const size = 100;
   const total = 2000;
+  const resume = Promise.withResolvers<void>();
   let generated = 0;
   function page(): CollectionPage<Item> {
     const items = Array.from({ length: size }, () => new Item(++generated));
-    return { results: [items], next: generated < total ? page : false };
+    return {
+      results: [items],
+      next:
+        generated === total / 2
+          ? () => resume.promise.then(page)
+          : generated < total
+            ? page
+            : false,
+    };
   }
   class Rows extends MaterializableCollectionStep<Item, { last: number }> {
     execute(): MaterializableCollectionSpec<Item, { last: number }> {
@@ -206,6 +215,7 @@ it("releases replayed pages when a nullable parent skips the delayed stream", as
       if (live === undefined && delivered >= total / 2) {
         await nextTurn();
         live = queryObjects(Item, { format: "count" });
+        resume.resolve();
       }
     }
   }

@@ -179,3 +179,96 @@ for (const abort of [false, true]) {
     scope.finish();
   });
 }
+
+it("waits for both active replay targets between item batches within a source page", async () => {
+  const scope = new CollectionScope();
+  const controller = new AbortController();
+  const values = Array.from({ length: 2001 }, (_, i) => i);
+  const source = new CollectionExecution(
+    {
+      getFirstPage: () => ({
+        results: [[]],
+        next: () => ({ results: [values], next: false }),
+      }),
+    },
+    1,
+    controller.signal,
+    { mode: "streamWithReplay", maxPrefixLength: 0, dataKeys: new Map() },
+    [1, 2],
+    scope,
+    2,
+  );
+  const first = source.openReader(scope);
+  const delayed = source.openReader(scope);
+  try {
+    for (const reader of [first, delayed]) {
+      assert.deepEqual(reader.take(0), [[]]);
+      reader.claim!();
+    }
+    const initial = await Promise.all([first.nextBatch(), delayed.nextBatch()]);
+    assert.deepEqual(initial, [
+      [values.slice(0, 1000)],
+      [values.slice(0, 1000)],
+    ]);
+    const ready = first.nextBatch();
+    assert.ok(
+      ready instanceof Promise,
+      "the sibling is still projecting its first 1000 items",
+    );
+    const second = await Promise.all([ready, delayed.nextBatch()]);
+    assert.deepEqual(second, [
+      [values.slice(1000, 2000)],
+      [values.slice(1000, 2000)],
+    ]);
+    const last = await Promise.all([first.nextBatch(), delayed.nextBatch()]);
+    assert.deepEqual(last, [[[2000]], [[2000]]]);
+  } finally {
+    controller.abort();
+    scope.finish();
+  }
+});
+
+it("lets a short prefix catch up while its sibling waits for the continuation", async () => {
+  const scope = new CollectionScope();
+  const controller = new AbortController();
+  const prefix = Array.from({ length: 1001 }, (_, i) => i);
+  let calls = 0;
+  const source = new CollectionExecution(
+    {
+      getFirstPage: () => ({
+        results: [prefix],
+        next() {
+          calls++;
+          return { results: [[1001]], next: false };
+        },
+      }),
+    },
+    1,
+    controller.signal,
+    { mode: "streamWithReplay", maxPrefixLength: 1001, dataKeys: new Map() },
+    [1, 2],
+    scope,
+    2,
+  );
+  const a = source.openReader(scope);
+  const b = source.openReader(scope);
+  try {
+    assert.deepEqual(a.take(1001), [prefix]);
+    assert.deepEqual(b.take(0), [[]]);
+    a.claim!();
+    b.claim!();
+    const tail = a.nextBatch();
+    assert.ok(tail instanceof Promise);
+    assert.deepEqual(await b.nextBatch(), [prefix.slice(0, 1000)]);
+    assert.deepEqual(await b.nextBatch(), [[1000]]);
+    assert.equal(calls, 0);
+    assert.deepEqual(await Promise.all([tail, b.nextBatch()]), [
+      [[1001]],
+      [[1001]],
+    ]);
+    assert.equal(calls, 1);
+  } finally {
+    controller.abort();
+    scope.finish();
+  }
+});

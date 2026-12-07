@@ -985,7 +985,11 @@ Transfer the backlog at activation and bound its execution as for live items.
 Release each batch as its uses finish, or drop the inputs for a skipped target.
 This preserves shared work across replay without constructing a parent bucket
 spanning all 3 batches. Once caught up, both children consume each new shared
-batch. Advancing the GMC still waits for both active streams' nested work.
+batch. If a source page feeds several execution batches, each active branch
+finishes its nested work before the next shared batch starts. A branch already
+waiting for the next source page has finished its share of the current page.
+Branches catching up from shorter prefixes can therefore finish their remaining
+batches. Only then can the GMC advance.
 
 If `countsByPost` instead selects the unstreamed list, the mode is
 `streamAndMaterialize`. Use a streamed list-item layer for `posts` and an

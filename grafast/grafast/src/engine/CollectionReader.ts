@@ -31,7 +31,9 @@ export class CollectionReader<TItem> {
     | ((page: CollectionPage<TItem>) => void)
     | undefined;
   private readonly minimumPrefix: number;
-  private readonly beforeNext: (() => Promise<void> | undefined) | undefined;
+  private readonly beforeAdvance:
+    | ((newPage: boolean) => Promise<void> | undefined)
+    | undefined;
   private readonly observe:
     | (<T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>)
     | undefined;
@@ -62,13 +64,13 @@ export class CollectionReader<TItem> {
     claim?: () => void,
     minimumPrefix = 0,
     observe?: <T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>,
-    beforeNext?: () => Promise<void> | undefined,
+    beforeAdvance?: (newPage: boolean) => Promise<void> | undefined,
     acceptedTail?: (page: CollectionPage<TItem>) => void,
   ) {
     this.acceptedTail = acceptedTail;
     this.minimumPrefix = minimumPrefix;
     this.observe = observe;
-    this.beforeNext = beforeNext;
+    this.beforeAdvance = beforeAdvance;
     this.onClose = onClose;
     this.claim = claim;
     this.source = source;
@@ -253,7 +255,7 @@ export class CollectionReader<TItem> {
           targetItemCount: target,
         });
       } else if (next !== false) {
-        const wait = this.beforeNext?.();
+        const wait = this.beforeAdvance?.(true);
         page =
           wait === undefined
             ? next({ targetItemCount: target })
@@ -381,11 +383,17 @@ export class CollectionReader<TItem> {
           this.offsets[i] = -1;
         }
       }
-      if (!this.buffered && this.open === 0) this.close();
+      // An active replay target still owns its final projection and nested
+      // work. Its publisher closes it when that work finishes.
+      if (!this.buffered && this.open === 0 && this.beforeAdvance === undefined)
+        this.close();
       return result;
     };
 
-    if (!this.buffered && !this.closed) {
+    if (this.buffered && limit === null && this.beforeAdvance !== undefined) {
+      const pending = this.beforeAdvance(false);
+      if (pending !== undefined) return pending.then(deliver);
+    } else if (!this.buffered && !this.closed) {
       const prefix = this.started ? null : limit;
       const pending = this.readPage(prefix, null);
       if (pending !== undefined) return pending.then(deliver);

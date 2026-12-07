@@ -67,48 +67,90 @@ export function destroyCollection(
   }
 }
 
-interface ReplayTarget {
+interface ReplayPosition {
   page: number;
-  active: boolean;
+  batch: number;
 }
 
-/** Readers can replay previously fetched pages immediately. A new source
- * page waits for demand from every stream the publisher has announced. */
+function compareReplayPosition(a: ReplayPosition, b: ReplayPosition): number {
+  return a.page === b.page ? a.batch - b.batch : a.page - b.page;
+}
+
+/** A target can catch up independently. Beyond the furthest shared batch,
+ * every active target must finish projecting before any target advances. A
+ * target waiting for a new page has already finished every batch of the old
+ * page, including when another target received a smaller initial prefix. */
 class CollectionReplay {
-  private active = 0;
+  private readonly active = new Set<ReplayPosition>();
+  private readonly waiting = new Map<
+    ReplayPosition,
+    PromiseWithResolvers<void>
+  >();
+  private readonly latest: ReplayPosition = { page: 0, batch: 0 };
   private ready = 0;
-  private latestPage = 0;
-  private waiting: PromiseWithResolvers<void> | undefined;
 
-  activate(target: ReplayTarget) {
-    if (target.active) return;
-    target.active = true;
-    this.active++;
-    if (target.page > this.latestPage) this.ready++;
+  activate(target: ReplayPosition) {
+    if (this.active.has(target)) return;
+    this.active.add(target);
+    if (compareReplayPosition(target, this.latest) > 0) this.ready++;
   }
 
-  requestNext(target: ReplayTarget): Promise<void> | undefined {
-    target.page++;
-    if (target.page <= this.latestPage) return;
-    if (target.active) this.ready++;
-    if (this.ready === this.active) this.advance();
-    else return (this.waiting ??= Promise.withResolvers<void>()).promise;
+  advance(target: ReplayPosition, newPage: boolean): Promise<void> | undefined {
+    const wasAhead = compareReplayPosition(target, this.latest) > 0;
+    if (newPage) {
+      target.page++;
+      target.batch = 0;
+    } else {
+      target.batch++;
+    }
+    if (compareReplayPosition(target, this.latest) <= 0) return;
+    if (!wasAhead && this.active.has(target)) this.ready++;
+    if (this.ready === this.active.size) this.advanceReady(target);
+    if (compareReplayPosition(target, this.latest) <= 0) return;
+    const pending = Promise.withResolvers<void>();
+    this.waiting.set(target, pending);
+    return pending.promise;
   }
 
-  release(target: ReplayTarget) {
-    if (!target.active) return;
-    target.active = false;
-    this.active--;
-    if (target.page > this.latestPage) this.ready--;
-    if (this.waiting !== undefined && this.ready === this.active)
-      this.advance();
+  release(target: ReplayPosition) {
+    if (
+      this.active.delete(target) &&
+      compareReplayPosition(target, this.latest) > 0
+    )
+      this.ready--;
+    this.waiting.get(target)?.resolve();
+    this.waiting.delete(target);
+    if (this.waiting.size > 0 && this.ready === this.active.size)
+      this.advanceReady();
   }
 
-  private advance() {
-    this.latestPage++;
+  private advanceReady(request?: ReplayPosition) {
+    let next: ReplayPosition | undefined;
+    if (this.active.size > 0) {
+      for (const position of this.active) {
+        if (next === undefined || compareReplayPosition(position, next) < 0)
+          next = position;
+      }
+    } else {
+      next = request;
+      for (const position of this.waiting.keys()) {
+        if (next === undefined || compareReplayPosition(position, next) > 0)
+          next = position;
+      }
+    }
+    if (next === undefined) return;
+    this.latest.page = next.page;
+    this.latest.batch = next.batch;
     this.ready = 0;
-    this.waiting?.resolve();
-    this.waiting = undefined;
+    for (const position of this.active) {
+      if (compareReplayPosition(position, next) > 0) this.ready++;
+    }
+    for (const [position, pending] of this.waiting) {
+      if (compareReplayPosition(position, next) <= 0) {
+        this.waiting.delete(position);
+        pending.resolve();
+      }
+    }
   }
 }
 
@@ -366,8 +408,7 @@ export class CollectionExecution {
 
   private createReader() {
     const replay = this.replay;
-    const target =
-      replay === undefined ? undefined : { page: 0, active: false };
+    const target = replay === undefined ? undefined : { page: 0, batch: 0 };
     const reader = new CollectionReader(
       {
         getFirstPage: (options) => {
@@ -391,7 +432,9 @@ export class CollectionExecution {
       },
       this.preparation.maxPrefixLength,
       (result) => this.observe(result, "getFirstPage"),
-      target === undefined ? undefined : () => replay!.requestNext(target),
+      target === undefined
+        ? undefined
+        : (newPage) => replay!.advance(target, newPage),
       this.primary === undefined && this.replayHolds !== undefined
         ? (page) => this.discardSkippedItems(page)
         : undefined,
