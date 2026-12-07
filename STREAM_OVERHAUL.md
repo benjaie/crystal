@@ -882,20 +882,28 @@ Before the defer starts, run the shared layer and the `posts` child. Each
 execution of `listItem` produces a separate bucket. While that bucket is live,
 append a `BucketInputs` entry to the delayed `streamBranch`'s queue. Use the
 branch's planned copy list and map each saved position to its parent list and
-absolute item index. If the branch takes the entire batch in order, it can
-retain the required execution values by reference. The source bucket and its
-other children can be released when their own work finishes.
+absolute item index. Keep that mapping with the execution values for its source
+batch. Retain unary values by reference. If the branch takes the entire batch in
+order, it can reuse both the position mapping and the required batch execution
+values. When copying selected positions, assign each destination index once. In
+the same pass, use that index for the mapping, polymorphic path and every copied
+value and flag. Preserve the original parent and absolute item index even when
+the destination indexes change. Only the mapping needed by the delayed branch
+survives the handoff.
 
 For example, if 3 item buckets finish before the defer starts, the delayed
 branch has 3 `BucketInputs` entries. At activation, process them in order. For
 each entry, add the defer's inputs by parent position and populate an ordinary
-branch bucket for execution. Its output plan assembles the requested prefix for
-each list, even if that prefix spans batches. Transfer the backlog at activation
-and bound its execution as for live items. Release each batch as its uses
-finish, or drop the inputs for a skipped target. This preserves shared work
-across replay without constructing a parent bucket spanning all 3 batches. Once
-caught up, both children consume each new shared batch. Advancing the GMC still
-waits for both active streams' nested work.
+branch bucket for execution. Install the saved execution values directly when
+the positions still match. If activation skips or remaps positions, apply the
+same copy rule to the saved mapping and values. Each batch can be released
+separately. Its output plan assembles the requested prefix for each list, even
+if that prefix spans batches. Transfer the backlog at activation and bound its
+execution as for live items. Release each batch as its uses finish, or drop the
+inputs for a skipped target. This preserves shared work across replay without
+constructing a parent bucket spanning all 3 batches. Once caught up, both
+children consume each new shared batch. Advancing the GMC still waits for both
+active streams' nested work.
 
 If `countsByPost` instead selects the unstreamed list, the mode is
 `streamAndMaterialize`. Use a streamed list-item layer for `posts` and an
