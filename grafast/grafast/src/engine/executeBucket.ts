@@ -53,6 +53,7 @@ import { CollectionScope, destroyCollection } from "./CollectionExecution.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
 import { $$listContinuation } from "./ListDelivery.ts";
 import type { MetaByMetaKey } from "./OperationPlan.ts";
+import { completeMutationField } from "./OutputPlan.ts";
 
 /** Default recoverable/trappable flags (excluding NULL) */
 const INHIBIT_OR_ERROR_FLAGS = FLAG_INHIBITED | FLAG_ERROR;
@@ -1119,19 +1120,27 @@ function markLayerPlanAsDone(
         break;
       }
       case "mutationField": {
-        const childBucket =
-          bucket == null ? null : childLayerPlan.newBucket(bucket);
         // Enqueue for execution (mutations must run in order)
-        const promise: PromiseOrDirect<void> = enqueue(() =>
-          childBucket !== null
-            ? executeBucket(childBucket, requestContext)
-            : markLayerPlanAsDone(
-                requestContext,
-                sharedState,
-                childLayerPlan,
-                null,
-              ),
-        );
+        const key = childLayerPlan.reason.completeResponseKey;
+        const promise = enqueue(() => {
+          const childBucket =
+            bucket == null ? null : childLayerPlan.newBucket(bucket);
+          if (childBucket === null) {
+            return markLayerPlanAsDone(
+              requestContext,
+              sharedState,
+              childLayerPlan,
+              null,
+            );
+          }
+          const work = executeBucket(childBucket, requestContext);
+          if (key === null) return work;
+          const complete = () => {
+            completeMutationField(requestContext, bucket!, key);
+            delete bucket!.children[childLayerPlan.id];
+          };
+          return isPromiseLike(work) ? work.then(complete) : complete();
+        });
         if (isPromiseLike(promise)) {
           childPromises.push(promise);
         }

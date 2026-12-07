@@ -339,3 +339,44 @@ it("copies the right parent inputs when only some lists have streamed tails", as
     { a: [31, 32, 33], b: [31, 32, 33] },
   ]);
 });
+
+it("releases projected mutation inputs while a later field is pending", async () => {
+  class Scratch {
+    readonly id = 1;
+  }
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { dummy: Boolean } type Mutation { load: Item!, wait: Boolean! } type Item { id: Int! }",
+    objects: {
+      Mutation: {
+        plans: {
+          load: { resolve: () => new Scratch() },
+          wait: {
+            async resolve() {
+              started.resolve();
+              await release.promise;
+              return true;
+            },
+          },
+        },
+      },
+    },
+  });
+  const run = grafast({
+    schema,
+    source: "mutation { load { ... @defer { id } } wait }",
+  });
+  try {
+    await Promise.race([started.promise, run]);
+    await nextTurn();
+    assert.equal(queryObjects(Scratch, { format: "count" }), 0);
+  } finally {
+    release.resolve();
+  }
+  const result = await run;
+  assert.ok(!("next" in result));
+  assert.equal(JSON.stringify(result.data), '{"load":{"id":1},"wait":true}');
+});

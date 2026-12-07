@@ -10,7 +10,7 @@ import type {
 import * as graphql from "graphql";
 
 import * as assert from "../assert.ts";
-import type { Bucket } from "../bucket.ts";
+import type { Bucket, RequestTools } from "../bucket.ts";
 import { FLAG_ERROR } from "../constants.ts";
 import { isDev } from "../dev.ts";
 import type { DeferUsage } from "../graphqlCollectFields.ts";
@@ -601,6 +601,8 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
           digestFieldTypes,
           this.deferredOutputPlans.length > 0,
           type.mode === "root" || type.hasRootBehavior,
+          type.mode === "root" &&
+            this.layerPlan.operationPlan.operation.operation === "mutation",
           false,
         );
         this.executeString = makeObjectExecutor(
@@ -608,6 +610,8 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
           digestFieldTypes,
           this.deferredOutputPlans.length > 0,
           type.mode === "root" || type.hasRootBehavior,
+          type.mode === "root" &&
+            this.layerPlan.operationPlan.operation.operation === "mutation",
           true,
         );
         break;
@@ -1458,14 +1462,124 @@ const introspectionExecutorString = makeExecutor<
 
 const SAFE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+function objectFieldValue(
+  parentPlan: OutputPlan,
+  spec: OutputPlanKeyValueOutputPlan,
+  sameBucket: boolean,
+  asString: boolean,
+  bucket: Bucket,
+  index: number,
+  path: Array<string | number>,
+  pathIndex: number,
+  root: PayloadRoot,
+  rawValue: unknown,
+  flags: ExecutionEntryFlags,
+) {
+  let childBucket: Bucket | null = bucket;
+  let childIndex: number | null = index;
+  if (!sameBucket) {
+    const direct = bucket.children[spec.outputPlan.layerPlan.id];
+    if (direct !== undefined) {
+      childBucket = direct.bucket;
+      childIndex = direct.map.get(index) as number;
+    } else {
+      const child = getChildBucketAndIndex(
+        spec.outputPlan.layerPlan,
+        parentPlan,
+        bucket,
+        index,
+      );
+      childBucket = child?.[0] ?? null;
+      childIndex = child?.[1] ?? null;
+    }
+  }
+  return executeChildPlan(
+    parentPlan,
+    spec.locationDetails,
+    spec.outputPlan,
+    spec.isNonNull,
+    asString,
+    childBucket,
+    childIndex,
+    bucket,
+    index,
+    path,
+    pathIndex,
+    root,
+    rawValue,
+    flags,
+  );
+}
+
+interface CompletedMutationField {
+  value: JSONValue;
+  errors: graphql.GraphQLError[];
+  failure: graphql.GraphQLError | undefined;
+}
+
+const completedMutationFields = new WeakMap<
+  Bucket,
+  Map<string, CompletedMutationField>
+>();
+
+/** Capture the field's output while this mutation still owns its side effects. */
+export function completeMutationField(
+  request: RequestTools,
+  bucket: Bucket,
+  key: string,
+) {
+  const plan = bucket.layerPlan.operationPlan.rootOutputPlan;
+  const spec = plan.keys[key];
+  if (spec?.type !== "outputPlan") return;
+  const root: PayloadRoot = {
+    errorBehavior: request.onError,
+    errors: [],
+    queue: [],
+    streams: [],
+    variables: request.variableValues,
+  };
+  const result: CompletedMutationField = {
+    value: null,
+    errors: root.errors,
+    failure: undefined,
+  };
+  try {
+    const input = bucket.store.get(plan.rootStep.id)!;
+    result.value = objectFieldValue(
+      plan,
+      spec,
+      spec.outputPlan.layerPlan === plan.layerPlan,
+      request.args.outputDataAsString === true,
+      bucket,
+      0,
+      ["", key],
+      1,
+      root,
+      input.at(0),
+      input._flagsAt(0),
+    );
+  } catch (error) {
+    result.failure = coerceError(error, spec.locationDetails, [key]);
+  }
+  if (root.queue.length > 0 || root.streams.length > 0) {
+    throw new Error("A completed mutation field still has incremental work");
+  }
+  let fields = completedMutationFields.get(bucket);
+  if (fields === undefined) {
+    fields = new Map();
+    completedMutationFields.set(bucket, fields);
+  }
+  fields.set(key, result);
+}
+
 function makeObjectExecutor<TAsString extends boolean>(
   typeName: string,
   fieldTypes: {
     [key: string]: FieldTypeDigest;
   },
   hasDeferredOutputPlans: boolean,
-  // this.type.mode === "root",
   isRoot: boolean,
+  isMutationRoot: boolean,
   asString: TAsString,
 ): TAsString extends true ? ExecuteString : Execute {
   if (!SAFE_NAME.test(typeName)) {
@@ -1510,7 +1624,6 @@ function makeObjectExecutor<TAsString extends boolean>(
             responseKey,
             stringPrefix: asString ? `"${responseKey}":` : null,
             sameBucket,
-            isNonNull: fieldType === "outputPlan!",
           } as const;
         }
         default: {
@@ -1539,6 +1652,9 @@ function makeObjectExecutor<TAsString extends boolean>(
       const keys = this.keys;
       const mutablePathIndex = mutablePath.push("!") - 1;
 
+      const completed = isMutationRoot
+        ? completedMutationFields.get(bucket)
+        : undefined;
       for (const digest of fieldDigests) {
         if (digest.addComma) {
           string! += ",";
@@ -1553,56 +1669,18 @@ function makeObjectExecutor<TAsString extends boolean>(
         } else {
           mutablePath[mutablePathIndex] = responseKey;
           const spec = keys[responseKey] as OutputPlanKeyValueOutputPlan;
-          if (digest.sameBucket) {
-            const val = executeChildPlan(
-              this,
-              spec.locationDetails,
-              spec.outputPlan,
-              digest.isNonNull,
-              asString,
-              bucket,
-              bucketIndex,
-              bucket,
-              bucketIndex,
-              mutablePath,
-              mutablePathIndex,
-              root,
-              rawBucketRootValue,
-              bucketRootFlags,
-            );
-            if (asString) {
-              string! += digest.stringPrefix;
-              string! += val;
-            } else {
-              obj![responseKey] = val;
-            }
+          const field = completed?.get(responseKey);
+          let val;
+          if (field !== undefined) {
+            for (const error of field.errors) root.errors.push(error);
+            if (field.failure !== undefined) throw field.failure;
+            val = field.value;
           } else {
-            const directChild = bucket.children[spec.outputPlan.layerPlan.id];
-            let childBucket, childBucketIndex;
-            if (directChild !== undefined) {
-              childBucket = directChild.bucket;
-              childBucketIndex = directChild.map.get(bucketIndex);
-            } else {
-              const c = getChildBucketAndIndex(
-                spec.outputPlan.layerPlan,
-                this,
-                bucket,
-                bucketIndex,
-              );
-              if (c !== null) {
-                [childBucket, childBucketIndex] = c;
-              } else {
-                childBucket = childBucketIndex = null;
-              }
-            }
-            const val = executeChildPlan(
+            val = objectFieldValue(
               this,
-              spec.locationDetails,
-              spec.outputPlan,
-              digest.isNonNull,
+              spec,
+              digest.sameBucket,
               asString,
-              childBucket,
-              childBucketIndex as number,
               bucket,
               bucketIndex,
               mutablePath,
@@ -1611,12 +1689,12 @@ function makeObjectExecutor<TAsString extends boolean>(
               rawBucketRootValue,
               bucketRootFlags,
             );
-            if (asString) {
-              string! += digest.stringPrefix;
-              string! += val;
-            } else {
-              obj![responseKey] = val;
-            }
+          }
+          if (asString) {
+            string! += digest.stringPrefix;
+            string! += val;
+          } else {
+            obj![responseKey] = val;
           }
         }
       }
