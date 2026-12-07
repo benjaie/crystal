@@ -535,8 +535,8 @@ targets can refer to the same copy of the raw items.
 
 ### Graceful close and destruction
 
-For every spec Gra*fast* receives, including one received after request
-termination, the following guarantees apply:
+These guarantees apply to every spec Gra*fast* receives, even after the request
+has terminated:
 
 1. If supplied, `onDestroy()` is called exactly once.
 2. If supplied, `onPrepare(options)` is called at most once and must return
@@ -606,16 +606,16 @@ Choose the floor before preparation, taking the earliest possible call across
 all consumers of the same key on this invocation. A sibling deferred `pageInfo`
 can receive an `afterComplete` floor when its only read of `lastItem` can wait
 for the stream to finish. An upfront alias of that key can require an `any`
-floor. The producer can then answer it with a cheap separate query if it has
-one. The scheduler must honour the advertised floor for the GMC's lifetime. For
-example, suppose edge projection fails halfway through the stream but a sibling
-deferred `endCursor` still needs `lastItem` with an `afterComplete` floor.
-Gra*fast* must finish paginating before calling `getData("lastItem")`. The
-keyed-data read now drives the traversal. Start it if necessary, or continue
-from the outstanding page or continuation. Discard items as they arrive if no
-item target needs them. This requires neither projecting more edges nor
-retaining the complete list. A source failure during the drain follows the usual
-collection error rules.
+floor. If a cheap separate query is available, the producer can use it to answer
+the upfront read. The scheduler must honour the advertised floor for the GMC's
+lifetime. For example, suppose edge projection fails halfway through the stream
+but a sibling deferred `endCursor` still needs `lastItem` with an
+`afterComplete` floor. Gra*fast* must finish paginating before calling
+`getData("lastItem")`. The keyed-data read now drives the traversal. Start it if
+necessary, or continue from the outstanding page or continuation. Discard items
+as they arrive if no item target needs them. This requires neither projecting
+more edges nor retaining the complete list. A source failure during the drain
+follows the usual collection error rules.
 
 Listing a key in `onPrepare` does not itself require a drain. If its selection
 is skipped too, or the request is aborted, the executor can abandon the
@@ -1052,7 +1052,7 @@ offending member. Cover these cases with focused tests:
 - Allow a `MaterializableCollectionStep` to opt into `isSyncAndSafe` when its
   results depend only on its inputs, `execute()` returns the spec directly, and
   all spec methods run synchronously and yield their values directly. Reject a
-  first page with a continuation, even a synchronous one. Verify that a
+  first page with any continuation, even if it runs synchronously. Verify that a
   whole-list selection receives the original array by reference.
 - Verify that an ordinary step depending directly on the producer gets a
   planning error pointing to `items()`, `get(key)` or `getMeta()`. These
