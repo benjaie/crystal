@@ -113,6 +113,8 @@ import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
 // reasonable.
 const AUTO_MAX_INLINE_LEFT_JOINS = 3;
 const ALWAYS_ALLOWED = true;
+const FIRST_PAGE_ROW_TARGET = 10_000;
+const CONTINUATION_ROW_TARGET = 50_000;
 
 export type PgSelectParsedCursorStep = Step<null | readonly any[]>;
 
@@ -1527,7 +1529,11 @@ export class PgSelectStep<
             lastRows ??= indexMap((i) => (closed[i] ? lastSeen[i] : failure));
           open = 0;
         };
-        const read = (prefix: number | null, drain: boolean): Promise<Page> => {
+        const read = (
+          prefix: number | null,
+          target: number | null,
+        ): Promise<Page> => {
+          const drain = target === Infinity;
           if (!usePages || (offset === 0 && (drain || all !== undefined))) {
             return materialize().then((results) => {
               if (wantMore)
@@ -1538,7 +1544,14 @@ export class PgSelectStep<
             });
           }
           const remaining = (first ?? Infinity) - offset;
-          const size = Math.min(prefix ?? (drain ? Infinity : 100), remaining);
+          // The SQL limit applies per parent, but the target covers the batch.
+          const rowTarget =
+            target ??
+            (offset === 0 ? FIRST_PAGE_ROW_TARGET : CONTINUATION_ROW_TARGET);
+          const size = Math.min(
+            prefix ?? Math.max(1, Math.ceil(rowTarget / count)),
+            remaining,
+          );
           if (size === 0)
             return Promise.resolve(
               page(arrayOfLength(count, EMPTY_ARRAY), 0, true),
@@ -1574,7 +1587,7 @@ export class PgSelectStep<
             try {
               if (pending !== undefined) await pending;
               if (open > 0 && buffered === undefined)
-                buffered = read(null, true);
+                buffered = read(null, Infinity);
               await buffered;
             } catch (error) {
               // Preserve previously closed parents' last items. A page
@@ -1594,10 +1607,7 @@ export class PgSelectStep<
           if (prefix === 0 && target !== Infinity)
             return { results: arrayOfLength(count, EMPTY_ARRAY), next };
           // Infinity requests materialization even when the prefix minimum is 0.
-          const result = read(
-            target === Infinity ? null : prefix,
-            target === Infinity,
-          ).then(
+          const result = read(prefix, target).then(
             (page) => {
               pending = undefined;
               return page;

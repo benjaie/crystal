@@ -321,9 +321,8 @@ it("releases the sole client between continuation page reads", async () => {
   const first = 1001;
   const result = await start(document, {
     ...exportVariables,
-    parents: 1,
+    parents: 23,
     first,
-    initialCount1: 1,
   });
   if (!isAsyncIterable(result)) throw new Error("Expected streamed rows");
   const composed = new IncrementalResult();
@@ -332,7 +331,9 @@ it("releases the sole client between continuation page reads", async () => {
   for await (const payload of result) {
     composed.apply(payload);
     if (composed.errors.length > 0) throw composed.errors[0];
-    if (!probed && composed.data.myOrganizations[0].members.nodes.length > 1) {
+    if (!probed && composed.data.myOrganizations[0].members.nodes.length > 0) {
+      // The first SQL read fetches ceil(10,000 / 23) posts per parent.
+      expect(composed.data.myOrganizations[0].members.nodes).toHaveLength(435);
       expect((await pool.query(probe)).rows).toEqual([{ n: 1 }]);
       probed = true;
     }
@@ -344,7 +345,7 @@ it("releases the sole client between continuation page reads", async () => {
   expect(index).toBeGreaterThan(-1);
   const isPage = (q: string) =>
     q.includes("as page limit") && q.includes('"headline"');
-  expect(sql.slice(0, index).filter(isPage).length).toBeGreaterThanOrEqual(2);
+  expect(sql.slice(0, index).filter(isPage)).toHaveLength(1);
   expect(sql.slice(index + 1).some(isPage)).toBe(true);
 });
 
@@ -680,23 +681,25 @@ it(
     const { data, sql } = await run(document, vars);
     expect(data.myOrganizations[0].members.nodes).toHaveLength(vars.first);
     expect(isDeepStrictEqual(data, structuredClone(expected.data))).toBe(true);
-    expect(
-      sql.filter((q) => q.includes("as page limit")).length,
-    ).toBeGreaterThan(1000);
+    // Across 25 parents the longest list needs 400 rows, then 50 further pages
+    // of up to 2,000 rows to reach its requested limit.
+    expect(sql.filter((q) => q.includes("as page limit"))).toHaveLength(51);
   },
   60000,
 );
 
 it("fetches a required prefix larger than a normal page and applies the connection offset once", async () => {
-  const connection = `allPosts(first: 215, offset: 3, orderBy: ID_ASC) {
-    nodes @stream(initialCount: 105) { id }
+  const connection = `allPeopleList(first: 25) {
+    postsByAuthorId(first: 460, offset: 3, orderBy: ID_ASC) {
+      nodes @stream(initialCount: 405) { id }
+    }
   }`;
   const expected = await run(
-    parse(`{ ${connection.replace("@stream(initialCount: 105)", "")} }`),
+    parse(`{ ${connection.replace("@stream(initialCount: 405)", "")} }`),
     {},
   );
   const result = await run(parse(`{ ${connection} }`), {}, (initial) => {
-    expect(initial.allPosts.nodes).toHaveLength(105);
+    expect(initial.allPeopleList[0].postsByAuthorId.nodes).toHaveLength(405);
   });
   expect(result.data).toEqual(expected.data);
 });

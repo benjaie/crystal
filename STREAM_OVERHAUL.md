@@ -1116,7 +1116,13 @@ comparisons of ordinary `after` cursor pagination, including for custom orders.
 Apply the original offset once. Honour a required prefix larger than the usual
 source page size. Apply each parent's pagination bounds and fetch a lookahead
 row when needed for `hasNextPage`; exclude it from visible items. A zero-prefix
-read can establish presence without fetching rows.
+read can establish presence without fetching rows. When `targetItemCount` is
+null, the first SQL page targets 10,000 rows across the execution batch and
+later pages target 50,000. A finite target supplies the requested batch total.
+For continuation reads, divide that total by the batch size and round up to
+obtain the per-parent limit. With `Infinity`, fetch all remaining rows within
+each parent's pagination bounds, omitting the SQL page limit when there is no
+remaining bound. A presence-only read leaves the first SQL page outstanding.
 
 For a non-unique order, backward pagination or another shape that cannot safely
 resume, materialize the requested lists **inside the GMC** and return a final
