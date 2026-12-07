@@ -33,11 +33,7 @@ import {
   graphqlCollectFields,
   newSelectionSetDigest,
 } from "../graphqlCollectFields.ts";
-import type {
-  ErrorBehavior,
-  GrafastPlanJSON,
-  StepStreamOptions,
-} from "../index.ts";
+import type { ErrorBehavior, GrafastPlanJSON } from "../index.ts";
 import {
   __FlagStep,
   __ItemStep,
@@ -834,12 +830,11 @@ export class OperationPlan {
     }
     const planningPath = rootType.name + ".";
     const selectionSet = this.operation.selectionSet;
-    const stepStreamOptions = true;
     const groupedFieldSet = withGlobalLayerPlan(
       this.rootLayerPlan,
       POLYMORPHIC_ROOT_PATHS,
       planningPath,
-      stepStreamOptions,
+      null,
       graphqlCollectFields,
       null,
       this,
@@ -888,7 +883,7 @@ export class OperationPlan {
             this.rootLayerPlan,
             POLYMORPHIC_ROOT_PATHS,
             planningPath,
-            stepStreamOptions,
+            null,
             this.getTrackedArguments,
             this,
             fieldArgsSpec,
@@ -3134,27 +3129,11 @@ export class OperationPlan {
 
     if (this.loc !== null) this.loc.push(`planField(${path.join(".")})`);
     try {
-      let stepStreamOptions: Maybe<StepStreamOptions> | true = undefined;
-      if (streamDetails === true) {
-        // subscription
-        stepStreamOptions = true;
-      } else if (streamDetails === false) {
-        // Simple list, no action necessary
-        stepStreamOptions = null;
-      } else if (streamDetails != null) {
-        // List with @stream
-        stepStreamOptions = {
-          initialCountStepId: streamDetails.initialCount.id,
-          ifStepId: streamDetails.if.id,
-          labelStepId: streamDetails.label.id,
-        };
-        // } else { // it's not a list and not a subscription
-      }
       let step = withGlobalLayerPlan(
         layerPlan,
         polymorphicPaths,
         planningPath,
-        stepStreamOptions ?? null,
+        streamDetails != null && typeof streamDetails === "object",
         withFieldArgsForArguments,
         null,
         this,

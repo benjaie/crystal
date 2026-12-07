@@ -7,7 +7,6 @@ import type {
   ConnectionHandlingResult,
   ConnectionHandlingStep,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionResultValue,
   MaterializableCollectionSpec,
   Maybe,
@@ -25,7 +24,7 @@ import {
   access,
   arrayOfLength,
   ConstantStep,
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   DEFAULT_ACCEPT_FLAGS,
   exportAs,
   first,
@@ -743,12 +742,8 @@ export class PgSelectStep<
       _internalCloneExecutionAffinity,
     } = options;
 
-    const $streamDetails = currentFieldStreamDetails();
     this._fieldMightStream =
-      $streamDetails != null &&
-      $streamDetails !== true &&
-      !resource.isMutation &&
-      !resource.isUnique;
+      isCurrentFieldStreamed() && !resource.isMutation && !resource.isUnique;
 
     this.mode = mode ?? "normal";
 
@@ -2196,11 +2191,8 @@ export class PgSelectStep<
     }
   }
 
-  addStreamDetails(
-    $details: Step<ExecutionDetailsStream | null> | false | null,
-  ) {
-    // Preserve a separately pageable source when choosing whether to inline.
-    if ($details) this._fieldMightStream = true;
+  setMightStream() {
+    this._fieldMightStream = true;
   }
 
   mightHaveStream() {

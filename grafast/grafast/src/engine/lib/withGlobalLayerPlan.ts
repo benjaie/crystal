@@ -1,21 +1,12 @@
 import { operationPlan } from "../../global.ts";
-import type {
-  ExecutionDetailsStream,
-  Maybe,
-  StepStreamOptions,
-} from "../../interfaces.ts";
 import type { Step } from "../../step.ts";
-import { constant } from "../../steps/constant.ts";
-import { lambda } from "../../steps/lambda.ts";
-import { object } from "../../steps/object.ts";
 import type { LayerPlan } from "../LayerPlan.ts";
 
 let globalData_layerPlan: LayerPlan | undefined = undefined;
 let globalData_polymorphicPaths: ReadonlySet<string> | null | undefined =
   undefined;
 let globalData_planningPath: string | undefined = undefined;
-let globalData_stepStreamOptions: StepStreamOptions | true | null | undefined =
-  undefined;
+let globalData_fieldStreamed = false;
 
 export function withGlobalLayerPlan<
   T,
@@ -25,7 +16,7 @@ export function withGlobalLayerPlan<
   layerPlan: LayerPlan,
   polymorphicPaths: ReadonlySet<string> | null,
   planningPath: string | null,
-  stepStreamOptions: StepStreamOptions | true | null,
+  fieldStreamed: boolean | null,
   callback: (this: TThis, ...args: TArgs) => T,
   callbackThis?: TThis,
   ...callbackArgs: TArgs
@@ -34,8 +25,8 @@ export function withGlobalLayerPlan<
   globalData_layerPlan = layerPlan;
   const oldPolymorphicPaths = globalData_polymorphicPaths;
   globalData_polymorphicPaths = polymorphicPaths;
-  const oldStepStreamOptions = globalData_stepStreamOptions;
-  globalData_stepStreamOptions = stepStreamOptions;
+  const oldFieldStreamed = globalData_fieldStreamed;
+  globalData_fieldStreamed = fieldStreamed === true;
   const oldPlanningPath = globalData_planningPath;
   // Keep the old planning path if we've not been given a new one
   if (planningPath != null) {
@@ -46,7 +37,7 @@ export function withGlobalLayerPlan<
   } finally {
     globalData_layerPlan = oldLayerPlan;
     globalData_polymorphicPaths = oldPolymorphicPaths;
-    globalData_stepStreamOptions = oldStepStreamOptions;
+    globalData_fieldStreamed = oldFieldStreamed;
     globalData_planningPath = oldPlanningPath;
   }
 }
@@ -82,47 +73,9 @@ export function currentPlanningPath(): string | undefined {
   return globalData_planningPath;
 }
 
-/**
- * Step - stream details.
- * true - Not a stream, but it is a subscription.
- * null - neither stream nor subscription
- *
- * @experimental
- */
-export function currentFieldStreamDetails():
-  | Step<ExecutionDetailsStream | null>
-  | true
-  | null {
-  if (globalData_stepStreamOptions == null) {
-    return null;
-  }
-  if (globalData_stepStreamOptions === true) {
-    return true;
-  }
-  const { ifStepId, initialCountStepId } = globalData_stepStreamOptions;
-  return operationPlan().withRootLayerPlan(() => {
-    const $obj = object({
-      if:
-        ifStepId != null
-          ? operationPlan().dangerouslyGetStep(ifStepId)
-          : constant(undefined),
-      initialCount:
-        initialCountStepId != null
-          ? operationPlan().dangerouslyGetStep(initialCountStepId)
-          : constant(undefined),
-    });
-    return lambda($obj, resolveStreamDetails, true);
-  });
-}
-
-function resolveStreamDetails(details: {
-  if: boolean;
-  initialCount: Maybe<number>;
-}): ExecutionDetailsStream | null {
-  if (details.if === false) return null;
-  return {
-    initialCount: details.initialCount ?? 0,
-  };
+/** Whether the field currently being planned has an enabled stream directive. */
+export function isCurrentFieldStreamed(): boolean {
+  return globalData_fieldStreamed;
 }
 
 export function isUnaryStep($step: Step): boolean {

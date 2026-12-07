@@ -271,9 +271,12 @@ data reads.
 
 An ordinary step uses the same `execute()` and `optimize()` inputs whether its
 list field is streamed or unstreamed. Gra*fast* supplies the delivery demand to
-the GMC during preparation and page reads. A subscription event source is a
-separate role assigned to the step returned by the subscription plan resolver.
-If optimisation replaces that step, the replacement inherits the role.
+the GMC during preparation and page reads. At plan time,
+`isCurrentFieldStreamed()` identifies a streamed field so that a source can
+preserve independent paging when it chooses whether to inline. A subscription
+event source is a separate role assigned to the step returned by the
+subscription plan resolver. If optimisation replaces that step, the replacement
+inherits the role.
 
 ### What a step receives
 
@@ -1366,10 +1369,10 @@ First request a selection from inside a delayed `streamBranch` and check that
 actually hoists. After optimisation, verify that each surviving selection
 receives the correct values and flags, including through polymorphic filtering
 and delayed branch replay. Give both aliases the same producer instance and
-count source page reads and shared lookup executions separately. Repeat with
-the second alias inside a defer. Each source page should be read once, each
-shared lookup should execute once per item batch, and work used only by the
-delayed branch should wait for activation.
+count source page reads and shared lookup executions separately. Repeat with the
+second alias inside a defer. Each source page should be read once, each shared
+lookup should execute once per item batch, and work used only by the delayed
+branch should wait for activation.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for

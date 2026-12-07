@@ -37,7 +37,6 @@ import type {
   ExecutionEntryFlags,
 } from "./constants.ts";
 import type { Constraint } from "./constraints.ts";
-import type { LayerPlanReasonListItemStream } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import type { FlaggedValue, SafeError } from "./error.ts";
 import type { MaterializableCollectionSpec } from "./materializableCollection.ts";
@@ -461,10 +460,6 @@ export type TrackedArguments<
   [TKey in keyof TArgs & string]: AnyInputStep;
 };
 
-/**
- * `@stream` directive meta.
- */
-export type StepStreamOptions = LayerPlanReasonListItemStream;
 /** Execution roles established during planning. */
 export interface StepOptions {
   /** This step yields the event source for the subscription operation. */
@@ -735,11 +730,6 @@ export type BatchFunction = <
     ? [options?: NoInfer<TOptions>]
     : [options: NoInfer<TOptions>]
 ) => PromiseOrDirect<ReadonlyArray<ExecutionResultValue<TResult>>>;
-
-export interface ExecutionDetailsStream {
-  // TODO: subscribe: boolean;
-  initialCount: number;
-}
 
 export interface ExecutionDetails<
   TDeps extends readonly [...any[]] = readonly [...any[]],
