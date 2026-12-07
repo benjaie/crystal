@@ -29,6 +29,7 @@ it("reads presence, uneven pages and buffered terminal results batch-wide", () =
   const pages: CollectionPage<number>[] = [
     { done: false, results: [[], [], null] },
     { done: false, results: [alice, bob, [99]] },
+    { done: false, results: [null, [], null] },
     { done: false, results: [null, [2000], null] },
     { done: true, results: [[99], [2001], null] },
   ];
@@ -37,7 +38,7 @@ it("reads presence, uneven pages and buffered terminal results batch-wide", () =
     {
       getNextPage(options) {
         assert.deepEqual(options, {
-          requiredPrefixLength: pages.length === 4 ? 0 : null,
+          requiredPrefixLength: pages.length === 5 ? 0 : null,
           targetItemCount: null,
         });
         return pages.shift()!;
@@ -51,8 +52,10 @@ it("reads presence, uneven pages and buffered terminal results batch-wide", () =
   assert.deepEqual(reader.take(0), [[], [], null]);
   assert.deepEqual(reader.nextBatch(), [alice, bob.slice(0, 250), []]);
   assert.deepEqual(reader.nextBatch(), [[], bob.slice(250), []]);
-  assert.deepEqual(reader.nextBatch(), [[], [2000], []]);
+  assert.deepEqual(reader.nextBatch(), [[], [], []]);
   assert.equal(reader.hasMore(0), false);
+  assert.equal(reader.hasMore(1), true);
+  assert.deepEqual(reader.nextBatch(), [[], [2000], []]);
   assert.deepEqual(reader.nextBatch(), [[], [2001], []]);
   assert.equal(closed, 1);
 });
@@ -78,6 +81,7 @@ it("requires tail progress and preserves closed parents if a later read fails", 
     },
     2,
   );
+  assert.deepEqual(await invalid.nextBatch(), [null, []]);
   const result = await invalid.nextBatch();
   assert.match(
     (result[1] as ReturnType<typeof flagError>).value.message,

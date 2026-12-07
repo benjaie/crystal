@@ -142,7 +142,7 @@ export class CollectionReader<TItem> {
       results.length !== this.states.length
     )
       throw new Error("Invalid collection page or batch length");
-    let contributed = false;
+    let progressed = false;
     for (let i = 0; i < results.length; i++) {
       const state = this.states[i];
       if (state !== AWAITING_FIRST && state !== HAS_FIRST) continue;
@@ -153,7 +153,7 @@ export class CollectionReader<TItem> {
       }
       if (Array.isArray(entry)) {
         if (entry.length > 0) {
-          contributed = true;
+          progressed = true;
           const rows = this.rows[i];
           if (!this.collecting || rows === EMPTY_ROWS) {
             this.rows[i] = this.collecting && !done ? entry.slice() : entry;
@@ -178,9 +178,12 @@ export class CollectionReader<TItem> {
       if (state === AWAITING_FIRST && next !== AWAITING_FIRST) {
         if (--this.missingFirst === 0) this.firstReady?.resolve();
       }
-      if (next !== AWAITING_FIRST && next !== HAS_FIRST) this.open--;
+      if (next !== AWAITING_FIRST && next !== HAS_FIRST) {
+        this.open--;
+        progressed = true;
+      }
     }
-    if (!contributed && this.open > 0 && prefix !== 0)
+    if (!progressed && this.open > 0 && prefix !== 0)
       throw new Error("Collection page made no progress");
     this.buffered = this.started = true;
     if (this.open === 0) this.closeSource();
