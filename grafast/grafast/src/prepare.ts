@@ -1435,6 +1435,26 @@ async function processStream(
   }
 }
 
+/** A skipped stream imposes no scheduling constraint. An actual keyed read
+ * can still finish fetching if the item stream closes before its last page. */
+function waitForDeferredCollections(bucket: Bucket) {
+  const ids = bucket.layerPlan.waitForCollectionIds;
+  if (ids === undefined) return;
+  let waits: Set<Promise<void>> | undefined;
+  for (const id of ids) {
+    const value = bucket.store.get(id);
+    if (value === undefined) continue;
+    const count = value.isBatch ? bucket.size : 1;
+    for (let i = 0; i < count; i++) {
+      if (value._flagsAt(i) !== NO_FLAGS) continue;
+      const execution: CollectionExecution = value.at(i).execution;
+      const wait = execution.waitForActiveStream();
+      if (wait !== undefined) (waits ??= new Set()).add(wait);
+    }
+  }
+  if (waits !== undefined) return Promise.all(waits);
+}
+
 function processSingleDeferred(
   requestContext: RequestTools,
   outputPlan: OutputPlan,
@@ -1487,8 +1507,6 @@ function processSingleDeferred(
     },
     true,
   );
-
-  const bucketPromise = executeBucket(rootBucket, requestContext);
 
   const output = (): void | Promise<void> => {
     const groups = new Map<ResultIterator, DeferredDelivery>();
@@ -1550,11 +1568,13 @@ function processSingleDeferred(
     }
   };
 
-  if (isPromiseLike(bucketPromise)) {
-    return bucketPromise.then(output);
-  } else {
-    return output();
-  }
+  const run = () => {
+    if (requestContext.abortSignal.aborted) return;
+    const execution = executeBucket(rootBucket, requestContext);
+    return isPromiseLike(execution) ? execution.then(output) : output();
+  };
+  const wait = waitForDeferredCollections(rootBucket);
+  return wait === undefined ? run() : wait.then(run);
 }
 
 interface DeferredBatch {

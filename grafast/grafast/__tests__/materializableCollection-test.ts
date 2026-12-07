@@ -1167,6 +1167,114 @@ it("keeps only the announced collection consumers alive across defer and stream"
   }
 });
 
+it("waits for the source before executing a deferred group that needs its final item", async () => {
+  const releasePage = Promise.withResolvers<void>();
+  const releaseItem = Promise.withResolvers<void>();
+  const events: string[] = [];
+  class Rows extends MaterializableCollectionStep<number, { last: number }> {
+    execute(): MaterializableCollectionSpec<number, { last: number }> {
+      return {
+        getFirstPage() {
+          return {
+            results: [[]],
+            async next() {
+              await releasePage.promise;
+              events.push("last page");
+              return { results: [[42]], next: false };
+            },
+          };
+        },
+        getData() {
+          events.push("getData");
+          return [42];
+        },
+      };
+    }
+  }
+  class Box extends Step<boolean> {
+    isSyncAndSafe = true;
+    private readonly rowsRef = this.addRef(
+      new Rows(),
+      "Collection for the list and its final item",
+    );
+    get rows() {
+      return this.getRef(this.rowsRef) as Rows;
+    }
+    execute() {
+      return [true];
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { box: Box! } type Box { rows: [Row!]!, last: Int!, sibling: Int!, independent: Int! } type Row { value: Int! }",
+    objects: {
+      Query: { plans: { box: () => new Box() } },
+      Row: {
+        plans: {
+          value: {
+            async resolve(value: number) {
+              await releaseItem.promise;
+              return value;
+            },
+          },
+        },
+      },
+      Box: {
+        plans: {
+          rows: ($box: Box) => $box.rows.items(),
+          last: ($box: Box) => $box.rows.get("last"),
+          sibling: {
+            resolve() {
+              events.push("sibling");
+              return 7;
+            },
+          },
+          independent: {
+            resolve() {
+              return 9;
+            },
+          },
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source:
+      "{ box { rows @stream { value } ... @defer { last sibling } ... @defer { independent } } }",
+  });
+  assert.ok(Symbol.asyncIterator in response);
+  const composed = new IncrementalResult();
+  try {
+    while (composed.data?.box?.independent !== 9) {
+      const packet = await response.next();
+      assert.ok(!packet.done);
+      composed.apply(packet.value);
+    }
+    assert.deepEqual(events, []);
+    releasePage.resolve();
+    while (composed.data.box.last !== 42) {
+      const packet = await response.next();
+      assert.ok(!packet.done);
+      composed.apply(packet.value);
+    }
+    assert.deepEqual(composed.data.box.rows, []);
+    releaseItem.resolve();
+    for await (const packet of response) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.errors, []);
+    assert.deepEqual(composed.data, {
+      box: { rows: [{ value: 42 }], last: 42, sibling: 7, independent: 9 },
+    });
+    assert.equal(events[0], "last page");
+  } finally {
+    releasePage.resolve();
+    releaseItem.resolve();
+    await response.return(undefined);
+  }
+});
+
 it("closes after the last request and lets outstanding data finish before destruction", async () => {
   const events: string[] = [];
   const data = Promise.withResolvers<number[]>();

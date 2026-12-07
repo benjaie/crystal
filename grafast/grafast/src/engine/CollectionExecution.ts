@@ -255,6 +255,10 @@ export class CollectionExecution {
     return this.source!.meta;
   }
 
+  waitForActiveStream() {
+    if (this.primaryClaimed) return this.primary!.waitForStream();
+  }
+
   readData(key: string): PromiseOrDirect<readonly unknown[]> {
     const cached = this.data.get(key);
     if (cached !== undefined) return cached;
