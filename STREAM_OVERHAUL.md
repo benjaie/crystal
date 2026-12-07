@@ -824,15 +824,17 @@ pushing that lookup into the branch preserves its unary execution.
 
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,
-recursively, even when the next items are already in a materialized array. For
-`streamOnly` and `streamWithReplay`, check all active targets before invoking
-the current page's `next`. Each must finish execution for all items it has
-received, including replayed items and their descendants. If a target starts
-during an in-flight read, distribute the returned page once to every active
-target and apply the check before starting another read. A large page can feed
-several item buckets. A ready patch can be published immediately. Execution is
-complete once the work has finished or been skipped and its results have been
-handed to the publisher.
+recursively, even when the next items are already in a materialized array. The
+initial prefix counts as a batch: publish it immediately, then finish the work
+its items scheduled before starting the tail. A nested stream finishes its own
+prefix and tail under the same rule. For `streamOnly` and `streamWithReplay`,
+check all active targets before invoking the current page's `next`. Each must
+finish execution for all items it has received, including replayed items and
+their descendants. If a target starts during an in-flight read, distribute the
+returned page once to every active target and apply the check before starting
+another read. A large page can feed several item buckets. A ready patch can be
+published immediately. Execution is complete once the work has finished or been
+skipped and its results have been handed to the publisher.
 
 The scope of this rule is the active item subtree. An unrelated stream can
 advance while an item's deferred field waits on I/O. A sibling `pageInfo`

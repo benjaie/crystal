@@ -626,14 +626,16 @@ for (const initialCount of [0, 1]) {
 async function streamRowsWithDeferredDetail(
   rows: () => Iterator<number>,
   loadDetail: (ids: readonly number[]) => Promise<readonly number[]>,
+  source = "{ rows @stream { id ... @defer { detail } } }",
 ) {
   const schema = makeGrafastSchema({
     typeDefs:
-      "type Query { rows: [Row!]! } type Row { id: Int!, detail: Int! }",
+      "type Query { rows: [Row!]!, other: [Int!]! } type Row { id: Int!, detail: Int!, children: [Row!]! }",
     enableDeferStream: true,
     objects: {
       Query: {
         plans: {
+          other: () => constant([40, 41]),
           rows() {
             class Rows extends MaterializableCollectionStep<number> {
               execute() {
@@ -668,6 +670,7 @@ async function streamRowsWithDeferredDetail(
       Row: {
         plans: {
           id: ($id: Step<number>) => $id,
+          children: () => constant([10, 11]),
           detail: ($id: Step<number>) => loadOne($id, loadDetail),
         },
       },
@@ -675,13 +678,99 @@ async function streamRowsWithDeferredDetail(
   });
   const result = await grafast({
     schema,
-    source: "{ rows @stream { id ... @defer { detail } } }",
+    source,
   });
   if (!(Symbol.asyncIterator in result)) {
     throw new Error("Expected streamed rows");
   }
   return result[Symbol.asyncIterator]();
 }
+
+for (const nestedStream of [false, true]) {
+  it(`finishes the initial prefix's nested work while an unrelated stream advances (nested stream: ${nestedStream})`, async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let pulled = 0;
+    function* rows() {
+      while (pulled < 2) yield pulled++;
+    }
+    const selection = nestedStream
+      ? "children @stream { id ... @defer { detail } }"
+      : "... @defer { detail }";
+    const iterator = await streamRowsWithDeferredDetail(
+      rows,
+      async (ids) => {
+        started.resolve();
+        await release.promise;
+        return ids;
+      },
+      `{ rows @stream(initialCount: 1) { id ${selection} } other @stream }`,
+    );
+    const composed = new IncrementalResult();
+    const consume = (async () => {
+      for (;;) {
+        const packet = await iterator.next();
+        if (packet.done) break;
+        composed.apply(packet.value);
+        if (composed.data.other?.length === 2) return;
+      }
+    })();
+    try {
+      await Promise.all([consume, started.promise]);
+      expect(composed.data.other).to.deep.equal([40, 41]);
+      expect(pulled).to.equal(1);
+      release.resolve();
+      for (;;) {
+        const packet = await iterator.next();
+        if (packet.done) break;
+        composed.apply(packet.value);
+      }
+      composed.assertComplete();
+      expect(composed.errors).to.be.empty;
+      expect(
+        composed.data.rows.map((row: { id: number }) => row.id),
+      ).to.deep.equal([0, 1]);
+    } finally {
+      release.resolve();
+      await iterator.return?.();
+    }
+  });
+}
+
+it("closes a stream waiting for deferred prefix work when the client returns", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  let pulled = 0;
+  function* rows() {
+    try {
+      while (true) yield pulled++;
+    } finally {
+      closed.resolve();
+    }
+  }
+  const iterator = await streamRowsWithDeferredDetail(
+    rows,
+    async (ids) => {
+      started.resolve();
+      await release.promise;
+      return ids;
+    },
+    "{ rows @stream(initialCount: 1) { id ... @defer { detail } } }",
+  );
+  try {
+    expect((await iterator.next()).value?.data).to.deep.equal({
+      rows: [{ id: 0 }],
+    });
+    await started.promise;
+    await iterator.return?.();
+    await closed.promise;
+    expect(pulled).to.equal(1);
+  } finally {
+    release.resolve();
+    await iterator.return?.();
+  }
+});
 
 it("finishes a streamed item batch’s nested defers before reading the next batch", async () => {
   const first = Promise.withResolvers<void>();

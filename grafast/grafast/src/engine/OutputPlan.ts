@@ -1205,6 +1205,11 @@ function makeArrayExecutor<TAsString extends boolean>(
       ) {
         throw new GraphQLError("initialCount must be a positive integer");
       }
+      const continuation = canStream
+        ? (bucketRootValue as InitialList)[$$listContinuation]
+        : undefined;
+      const firstStream = continuation === undefined ? 0 : root.streams.length;
+      const firstDefer = continuation === undefined ? 0 : root.queue.length;
       const childOutputPlan = this.child;
       const l = bucketRootValue.length;
       let string: string | undefined;
@@ -1284,27 +1289,30 @@ function makeArrayExecutor<TAsString extends boolean>(
           string! += "]";
         }
       }
-      if (canStream) {
-        const continuation = (bucketRootValue as InitialList)[
-          $$listContinuation
-        ];
-        if (continuation !== undefined) {
-          const labelStepId = stream?.labelStepId;
-          root.streams.push({
-            root,
-            path: mutablePath.slice(1),
-            bucket,
-            bucketIndex,
-            outputPlan: this.streamTail?.child ?? childOutputPlan,
-            label:
-              labelStepId != null
-                ? bucket.store.get(labelStepId)?.unaryValue()
-                : undefined,
-            continuation,
-            nonNullItem: childIsNonNull,
-            startIndex: bucketRootValue.length,
-          });
+      if (continuation !== undefined) {
+        // Nested lists have already claimed work from their own prefixes.
+        for (let i = firstStream; i < root.streams.length; i++) {
+          root.streams[i].prefixOwner ??= continuation.delivery;
         }
+        for (let i = firstDefer; i < root.queue.length; i++) {
+          root.queue[i].prefixOwner ??= continuation.delivery;
+        }
+        const labelStepId = stream?.labelStepId;
+        root.streams.push({
+          prefixOwner: undefined,
+          root,
+          path: mutablePath.slice(1),
+          bucket,
+          bucketIndex,
+          outputPlan: this.streamTail?.child ?? childOutputPlan,
+          label:
+            labelStepId != null
+              ? bucket.store.get(labelStepId)?.unaryValue()
+              : undefined,
+          continuation,
+          nonNullItem: childIsNonNull,
+          startIndex: bucketRootValue.length,
+        });
       }
 
       return (asString ? string : data) as TAsString extends true
@@ -1617,6 +1625,7 @@ function makeObjectExecutor<TAsString extends boolean>(
         // Everything seems okay; queue any deferred payloads
         for (const defer of this.deferredOutputPlans) {
           root.queue.push({
+            prefixOwner: undefined,
             root,
             path: mutablePath.slice(1),
             bucket,
