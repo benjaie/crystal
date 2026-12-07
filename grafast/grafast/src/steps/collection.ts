@@ -492,10 +492,17 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
       : step;
   }
 
-  protected select(execution: CollectionExecution, details: ExecutionDetails) {
+  protected select(
+    execution: CollectionExecution,
+    details: ExecutionDetails<[CollectionPosition]>,
+  ) {
     const scope = details.extra._bucket.sharedState.collectionScope;
     if (this.sharedRows === "full") return execution.fullRows(scope);
-    const reader = execution.openReader(scope, this.sharedRows === "stream");
+    const reader = execution.openReader(
+      scope,
+      this.sharedRows === "stream",
+      details,
+    );
     const limit =
       this.deliveryStep?.initialCount(details.extra._bucket) ?? Infinity;
     const rows = reader.take(limit);
