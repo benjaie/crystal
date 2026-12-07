@@ -1,4 +1,7 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
+import { setImmediate as nextTurn } from "node:timers/promises";
+
+import { IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
 import { it } from "mocha";
@@ -167,4 +170,94 @@ it("subscriptions surface rejected yields as errors", async () => {
   expect(error!.message).to.equal("async rejection");
   expect((error as any).path).to.not.exist;
   expect(done).to.equal(true);
+});
+
+it("finishes a streamed event's last nested defer before pulling or executing the next event", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const activity: string[] = [];
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: `
+      type Query { dummy: Boolean }
+      type Subscription { event: Payload! }
+      type Payload { items: [Item!]! }
+      type Item { id: Int!, detail: Int! }
+    `,
+    objects: {
+      Subscription: {
+        plans: {
+          event: {
+            async *subscribe() {
+              for (const id of [1, 2]) {
+                activity.push(`pull ${id}`);
+                yield id;
+              }
+            },
+            resolve(id: number) {
+              activity.push(`execute ${id}`);
+              return { items: [{ id: id * 10 }, { id: id * 10 + 1 }] };
+            },
+          },
+        },
+      },
+      Item: {
+        plans: {
+          detail: {
+            async resolve({ id }: { id: number }) {
+              if (id === 11) {
+                waiting.resolve();
+                await release.promise;
+                activity.push("finished 11");
+              }
+              return id + 100;
+            },
+          },
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: `subscription {
+    event { items @stream(initialCount: 1) { id ... @defer { detail } } }
+  }`,
+  });
+  if (!(Symbol.asyncIterator in response))
+    throw new Error("Expected subscription");
+  const results: unknown[] = [];
+  const consume = (async () => {
+    let event = new IncrementalResult();
+    for await (const packet of response) {
+      event.apply(packet);
+      if ("hasNext" in packet && packet.hasNext === false) {
+        event.assertComplete();
+        expect(event.errors).to.deep.equal([]);
+        results.push(event.data);
+        event = new IncrementalResult();
+      }
+    }
+  })();
+  try {
+    await Promise.race([waiting.promise, consume]);
+    await nextTurn();
+    expect(activity).to.deep.equal(["pull 1", "execute 1"]);
+  } finally {
+    release.resolve();
+    await consume;
+  }
+  expect(activity).to.deep.equal([
+    "pull 1",
+    "execute 1",
+    "finished 11",
+    "pull 2",
+    "execute 2",
+  ]);
+  expect(results).to.deep.equal(
+    [1, 2].map((n) => ({
+      event: {
+        items: [n * 10, n * 10 + 1].map((id) => ({ id, detail: id + 100 })),
+      },
+    })),
+  );
 });
