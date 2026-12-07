@@ -314,19 +314,21 @@ including across aliases and delivery groups.
 Explore hoisting and pushdown of `__DataStep`, `__MetaStep` and `__RowsStep`
 during implementation. Keeping a selection alongside its producer gives the
 executor a straightforward place to write its values and flags. If the producer
-hoists, check whether its selectors should follow it. Creating a selector with
-`withMyLayerPlan()` establishes only its initial placement. For any other
-placement, establish how each destination receives the value for the correct
-producer invocation and input position, including when a deferred bucket does
-not yet exist. For example, if a deferred `endCursor` is the only use of
-`lastItem` and its advertised phase is `afterComplete`, moving its selector must
-preserve that floor. Calling `getData("lastItem")` in the initial phase could
-force the producer to fetch the entire collection before delivering the prefix.
-A producer and its keyed selection can hoist together when sibling
-`streamBranch` layers both need that key at the same time. For example, an
-author ID used directly by 1 branch and as input to a score in the other can use
-a single batched data read. The score can still run in its own branch. Record
-the movement rules chosen for each selector and the cases that justify them.
+hoists, try keeping its selectors with it and verify when each selected value is
+populated. `withMyLayerPlan()` establishes only the initial placement. Use the
+implementation and tests to decide which selectors can move independently,
+including whether pushdown helps a deferred consumer. For any other placement,
+establish how each destination receives the value for the correct producer
+invocation and input position, including when a deferred bucket does not yet
+exist. For example, if a deferred `endCursor` is the only use of `lastItem` and
+its advertised phase is `afterComplete`, moving its selector must preserve that
+floor. Calling `getData("lastItem")` in the initial phase could force the
+producer to fetch the entire collection before delivering the prefix. A producer
+and its keyed selection can hoist together when sibling `streamBranch` layers
+both need that key at the same time. For example, an author ID used directly by
+1 branch and as input to a score in the other can use a single batched data
+read. The score can still run in its own branch. Record the movement rules
+chosen for each selector and the cases that justify them.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
@@ -826,14 +828,15 @@ Plan the list field in its enclosing layer, where its parent inputs are
 available. Record `@stream` delivery demand on the list field's output plan. The
 `listItem` layer introduces `__ItemStep`. Start planning each independently
 scheduled stream's item selection in its own `streamBranch`, using that shared
-item step. The branch marks the point at which that stream can publish its items
-independently. Hoisting through a `streamBranch` preserves the item's identity
-because the branch and its parent have the same item positions. For example, if
-both aliases select the same author lookup for a post, the lookups can hoist
-into `listItem`, deduplicate and execute once per item batch. A lookup that
-depends on the post must stay at or below the layer that introduces it. The
-branches keep their own output plans and pending IDs when their lookup steps
-deduplicate.
+item step. For example, in `a: posts @stream { author { id } }`, plan `posts` in
+the enclosing layer and start planning `author { id }` in the branch when `a`
+shares its item layer with another stream. Hoisting through a `streamBranch`
+preserves the item's identity because the branch and its parent have the same
+item positions. For example, if both aliases select the same author lookup for a
+post, the lookups can hoist into `listItem`, deduplicate and execute once per
+item batch. A lookup that depends on the post must stay at or below the layer
+that introduces it. The branches keep their own output plans and pending IDs
+when their lookup steps deduplicate.
 
 Push work used by only 1 branch back into that branch wherever its dependencies
 allow. Include uses by output plans and descendant layers when determining
