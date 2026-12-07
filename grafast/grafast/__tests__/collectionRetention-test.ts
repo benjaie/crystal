@@ -11,7 +11,9 @@ import type {
   MaterializableCollectionSpec,
 } from "../dist/index.js";
 import {
+  constant,
   defineBatchExecutor,
+  each,
   grafast,
   lambda,
   makeGrafastSchema,
@@ -379,4 +381,178 @@ it("releases projected mutation inputs while a later field is pending", async ()
   const result = await run;
   assert.ok(!("next" in result));
   assert.equal(JSON.stringify(result.data), '{"load":{"id":1},"wait":true}');
+});
+
+it("retains computed inputs only for the parents that can replay a stream", async () => {
+  class SkippedAuthor {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+  }
+  class SkippedPost {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+  }
+  class VisibleAuthor {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+  }
+  const perPage = 20;
+  const total = 400;
+  const counts = [0, 0];
+  class Rows extends MaterializableCollectionStep<
+    number | SkippedPost,
+    { last: number }
+  > {
+    constructor(parents: Step<number>) {
+      super();
+      this.addDependency(parents);
+    }
+    execute({
+      indexMap,
+      values,
+    }: ExecutionDetails<[number]>): MaterializableCollectionSpec<
+      number | SkippedPost,
+      { last: number }
+    > {
+      let offset = 0;
+      let parent = 0;
+      const next = (): CollectionPage<number | SkippedPost> => {
+        const start = offset;
+        const current = parent;
+        parent = 1 - parent;
+        if (parent === 0) offset += perPage;
+        return {
+          results: indexMap((i) =>
+            values[0].at(i) !== current
+              ? []
+              : Array.from({ length: perPage }, (_, j) =>
+                  values[0].at(i) === 0
+                    ? new SkippedPost(start + j)
+                    : total + start + j,
+                ),
+          ),
+          next: offset === total ? false : next,
+        };
+      };
+      return {
+        onPrepare({ mode }) {
+          assert.equal(mode, "streamWithReplay");
+        },
+        getFirstPage: () => ({ results: indexMap(() => []), next }),
+        getData: () => indexMap(() => total),
+      };
+    }
+  }
+  class Box extends Step<number | null> {
+    isSyncAndSafe = true;
+    private readonly rowsRef: number | null;
+    readonly filtered: boolean;
+    constructor(
+      parent: Step<number>,
+      filtered: boolean,
+      rows = new Rows(parent),
+    ) {
+      super();
+      this.filtered = filtered;
+      this.addDependency(parent);
+      this.rowsRef = this.addRef(
+        rows,
+        "The filtered parent selects the same rows",
+      );
+    }
+    rows() {
+      return this.getRef(this.rowsRef) as Rows;
+    }
+    filter() {
+      return new Box(this.getDep(0), true, this.rows());
+    }
+    execute({ indexMap, values }: ExecutionDetails<[number]>) {
+      return indexMap((i) =>
+        this.filtered && values[0].at(i) === 0 ? null : values[0].at(i),
+      );
+    }
+  }
+  class Author extends Step<SkippedAuthor | VisibleAuthor> {
+    isSyncAndSafe = false;
+    constructor(item: Step<number | SkippedPost>) {
+      super();
+      this.addDependency(item);
+    }
+    deduplicate(peers: this[]) {
+      return peers;
+    }
+    execute({ indexMap, values }: ExecutionDetails<[number | SkippedPost]>) {
+      return indexMap((i) => {
+        const value = values[0].at(i);
+        const id = typeof value === "number" ? value : value.id;
+        counts[id < total ? 0 : 1]++;
+        return id < total ? new SkippedAuthor(id) : new VisibleAuthor(id);
+      });
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { parents: [Box!]! } type Box { posts: [Post!]!, visible: Box, last: Int! } type Post { id: Int!, score: Int! }",
+    objects: {
+      Query: {
+        plans: {
+          parents: () => each(constant([0, 1]), (id) => new Box(id, false)),
+        },
+      },
+      Box: {
+        plans: {
+          posts: (box: Box) => box.rows().items(),
+          visible: (box: Box) => box.filter(),
+          last: (box: Box) => box.rows().get("last"),
+        },
+      },
+      Post: {
+        plans: {
+          id: (post: Step<number | SkippedPost>) =>
+            lambda(new Author(post), (author) => author.id),
+          score: (post: Step<number | SkippedPost>) =>
+            lambda(new Author(post), (author) => author.id + 1),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source:
+      "{parents{a:posts @stream{id} visible{... @defer{last b:posts @stream{score}}}}}",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  const composed = new IncrementalResult();
+  let checked = false;
+  for await (const payload of result) {
+    composed.apply(payload);
+    if (!checked && counts[0] >= total / 2 && counts[0] < total) {
+      await nextTurn();
+      assert.ok(
+        queryObjects(SkippedPost, { format: "count" }) <= 2 * perPage,
+        "a skipped target retained earlier source items",
+      );
+      assert.ok(
+        queryObjects(SkippedAuthor, { format: "count" }) <= 2 * perPage,
+        "a skipped target retained earlier lookup results",
+      );
+      checked = true;
+    }
+  }
+  composed.assertComplete();
+  assert.deepEqual(composed.errors, []);
+  assert.equal(checked, true);
+  assert.deepEqual(counts, [total, total]);
+  assert.equal(composed.data.parents[0].visible, null);
+  assert.deepEqual(
+    composed.data.parents[1].visible.b,
+    Array.from({ length: total }, (_, i) => ({ score: total + i + 1 })),
+  );
 });

@@ -14,10 +14,12 @@ import {
 import { isDev } from "./dev.ts";
 import type {
   CollectionExecution,
+  CollectionPosition,
   CollectionScope,
 } from "./engine/CollectionExecution.ts";
 import {
   batchExecutionValue,
+  copyBucketInputs,
   executeBucket,
   newBucket,
   unaryExecutionValue,
@@ -38,6 +40,7 @@ import {
   getChildBucketAndIndex,
   nonNullError,
 } from "./engine/OutputPlan.ts";
+import type { StreamItemReplay } from "./engine/replayStreamItems.ts";
 import { isFlaggedValue } from "./error.ts";
 import type { DeferUsage } from "./graphqlCollectFields.ts";
 import type {
@@ -102,27 +105,6 @@ export interface GrafastOperationOptions {
 }
 
 function noop() {}
-
-function copyBucketInputs(
-  source: Bucket["store"],
-  stepIds: readonly number[],
-  indexes: readonly number[] | undefined,
-): Bucket["store"] {
-  const store: Bucket["store"] = new Map();
-  for (const id of stepIds) {
-    const value = source.get(id)!;
-    if (indexes !== undefined && value.isBatch) {
-      const copy = batchExecutionValue([], []);
-      for (let i = 0; i < indexes.length; i++) {
-        copy._copyResult(i, value, indexes[i]);
-      }
-      store.set(id, copy);
-    } else {
-      store.set(id, value);
-    }
-  }
-  return store;
-}
 
 /** Detach pending streams from the buckets that supplied their initial data. */
 function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
@@ -813,7 +795,7 @@ class IncrementalPublisher {
   private pendingCount = 0;
   private readonly holdings = new WeakMap<
     IncrementalSpec,
-    CollectionExecution[]
+    (CollectionPosition | StreamItemReplay)[]
   >();
   private readonly defers = new Map<DeferUsage, Map<string, PendingDefer>>();
   private readonly contributions = new WeakMap<
@@ -825,6 +807,18 @@ class IncrementalPublisher {
 
   constructor(iterator: PushableAsyncGenerator<AsyncExecutionResult>) {
     this.iterator = iterator;
+  }
+
+  private retain(
+    spec: IncrementalSpec,
+    layerId: number,
+    source: CollectionPosition | StreamItemReplay,
+  ) {
+    if ("execution" in source) source.execution.retain(layerId, source.index);
+    else source.retain(layerId);
+    const held = this.holdings.get(spec);
+    if (held === undefined) this.holdings.set(spec, [source]);
+    else held.push(source);
   }
 
   announce(root: Pick<PayloadRoot, "streams" | "queue">): PendingResult[] {
@@ -881,11 +875,13 @@ class IncrementalPublisher {
           const ev = store.get(stepId);
           if (ev === undefined || ev._flagsAt(spec.bucketIndex) !== NO_FLAGS)
             continue;
-          const source: CollectionExecution = ev.at(spec.bucketIndex).execution;
-          source.retain(layer.id);
-          const held = this.holdings.get(spec);
-          if (held === undefined) this.holdings.set(spec, [source]);
-          else held.push(source);
+          const source: CollectionPosition = ev.at(spec.bucketIndex);
+          this.retain(spec, layer.id, source);
+        }
+        if (layer.replayCopyIds !== undefined) {
+          for (const id of layer.replayCopyIds) {
+            this.retain(spec, layer.id, store.get(id)!.at(spec.bucketIndex));
+          }
         }
       }
     }
@@ -1061,7 +1057,11 @@ class IncrementalPublisher {
     const layer = isStreamSpec(spec)
       ? spec.itemLayer
       : spec.outputPlan.layerPlan;
-    for (const source of held) source.release(layer.id);
+    for (const source of held) {
+      if ("execution" in source)
+        source.execution.release(layer.id, source.index);
+      else source.release(layer.id);
+    }
   }
 
   complete(
@@ -1281,11 +1281,25 @@ async function processStream(
         const values: any[] = [];
         const flags: number[] = [];
         let union = inputs.flagUnion;
+        const positions =
+          layer.sharedStreamItems === undefined
+            ? undefined
+            : inputs.store.get(layer.sharedStreamItems.parentStep.id);
+        const ranges: Bucket["streamItemRanges"] =
+          positions === undefined ? undefined : [];
         const starts = new Map<number, number>();
         for (const spec of layerSpecs) {
           const rows = entries[spec.continuation.index];
           if (!Array.isArray(rows) || starts.has(spec.bucketIndex)) continue;
           starts.set(spec.bucketIndex, values.length);
+          if (ranges !== undefined && rows.length > 0) {
+            ranges.push({
+              position: positions!.at(spec.bucketIndex),
+              first: spec.startIndex,
+              offset: values.length,
+              length: rows.length,
+            });
+          }
           for (const row of rows) {
             const flagged =
               row != null && typeof row === "object" && isFlaggedValue(row);
@@ -1321,6 +1335,7 @@ async function processStream(
             },
             true,
           );
+          bucket.streamItemRanges = ranges;
           scopes.push(bucket.sharedState.collectionScope);
         }
         const project = (spec: SubsequentStreamSpec) => {
@@ -1391,7 +1406,14 @@ async function processStream(
         const state = bucket.sharedState;
         let waiting = false;
         for (const [plan, group] of projections) {
-          const branch = plan.layerPlan.ancestry[layer.depth + 1];
+          const branch =
+            layer.sharedStreamItems === undefined
+              ? plan.layerPlan.ancestry[layer.depth + 1]
+              : layer.sharedStreamItems.targets
+                  .get(layer)!
+                  .branches.find((branch) =>
+                    plan.layerPlan.ancestry.includes(branch),
+                  );
           if (branch?.reason.type !== "streamBranch") continue;
           (state.streamBranches ??= new Map()).set(branch.id, () => {
             projections.delete(plan);

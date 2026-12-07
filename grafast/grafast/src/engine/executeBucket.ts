@@ -54,6 +54,7 @@ import type { LayerPlan } from "./LayerPlan.ts";
 import { $$listContinuation } from "./ListDelivery.ts";
 import type { MetaByMetaKey } from "./OperationPlan.ts";
 import { completeMutationField } from "./OutputPlan.ts";
+import { replayStreamItems, StreamItemReplay } from "./replayStreamItems.ts";
 
 /** Default recoverable/trappable flags (excluding NULL) */
 const INHIBIT_OR_ERROR_FLAGS = FLAG_INHIBITED | FLAG_ERROR;
@@ -107,6 +108,7 @@ function mergeErrorsBackIn(
 export function executeBucket(
   bucket: Bucket,
   requestContext: RequestTools,
+  sharedStepsOnly = false,
 ): PromiseOrDirect<void> {
   /**
    * Execute the step directly; since there's no errors we can pass the
@@ -136,6 +138,17 @@ export function executeBucket(
     layerPlan: { phases, operationPlan },
   } = bucket;
 
+  if (bucket.layerPlan.replayParentSteps !== undefined) {
+    const scope = bucket.sharedState.collectionScope;
+    for (const step of bucket.layerPlan.replayParentSteps) {
+      const parents = Array.from(
+        { length: size },
+        () => new StreamItemReplay(step.streamItemTargets!),
+      );
+      for (const parent of parents) (scope.replayParents ??= []).push(parent);
+      store.set(step.id, batchExecutionValue(parents));
+    }
+  }
   const batch = makeBatch(operationPlan.schema, metaByMetaKey);
   const phaseCount = phases.length;
 
@@ -631,7 +644,11 @@ export function executeBucket(
     }
   };
 
-  const promise = nextPhase(0);
+  const ranges = bucket.streamItemRanges;
+  const promise =
+    ranges === undefined
+      ? nextPhase(0)
+      : replayStreamItems(bucket, ranges, requestContext);
 
   if (isPromiseLike(promise)) {
     return promise.then(executeSamePhaseChildren);
@@ -1015,6 +1032,12 @@ export function executeBucket(
   }
 
   function executeSamePhaseChildren(): PromiseOrDirect<void> {
+    if (sharedStepsOnly) {
+      // The delivery host schedules the branches once it has copied their inputs.
+      bucket.sharedState.release(bucket);
+      bucket.isComplete = true;
+      return;
+    }
     const result = completeBucketAndExecuteSamePhaseChildren(
       bucket,
       requestContext,
@@ -1082,10 +1105,19 @@ function markLayerPlanAsDone(
     }
     return result;
   };
-  const { children: childLayerPlans } = layerPlan;
+  const childLayerPlans =
+    layerPlan.sharedStreamItems !== undefined &&
+    layerPlan.sharedStreamItems.itemLayer !== layerPlan
+      ? layerPlan.sharedStreamItems.targets.get(layerPlan)!.branches
+      : layerPlan.children;
 
   // PERF: create a JIT factory for this at planning time
   loop: for (const childLayerPlan of childLayerPlans) {
+    if (
+      childLayerPlan.streamItemHost !== undefined &&
+      childLayerPlan.streamItemHost !== layerPlan
+    )
+      continue;
     if (
       childLayerPlan.reason.type === "listItem" &&
       childLayerPlan.reason.streamTail
@@ -1340,6 +1372,7 @@ export function newBucket(
     polymorphicType,
     metaByMetaKey,
     isComplete: false,
+    streamItemRanges: undefined,
     children,
     setResult(step, index, value, flags) {
       const stepId = step.id;
@@ -1399,6 +1432,28 @@ export function bucketToString(this: Bucket) {
 // This is also evidence that you shouldn't trust ChatGPT for performance
 // advice, and should always run your own benchmarks instead:
 // https://chatgpt.com/share/67d1746f-4da8-8012-bdf8-707e54a4238e
+
+/** Copy complete execution values by reference, or gather selected positions and flags. */
+export function copyBucketInputs(
+  source: Bucket["store"],
+  stepIds: readonly number[],
+  indexes: readonly number[] | undefined,
+): Bucket["store"] {
+  const store: Bucket["store"] = new Map();
+  for (const id of stepIds) {
+    const value = source.get(id)!;
+    if (indexes !== undefined && value.isBatch) {
+      const copy = batchExecutionValue([], []);
+      for (let i = 0; i < indexes.length; i++) {
+        copy._copyResult(i, value, indexes[i]);
+      }
+      store.set(id, copy);
+    } else {
+      store.set(id, value);
+    }
+  }
+  return store;
+}
 
 // TODO: memoize?
 export function batchExecutionValue<TData>(
