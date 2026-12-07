@@ -64,14 +64,14 @@ graph TD
     First28{{"First[28∈4]"}}:::plan
     PgSelectRows29[["PgSelectRows[29∈4]"]]:::plan
     PgSelectRows29 --> First28
-    PgInlineCollection79[["PgInlineCollection[79∈4]"]]:::plan
+    PgInlineCollection79["PgInlineCollection[79∈4]"]:::plan
     PgInlineCollection79 --> PgSelectRows29
     PgSelectSingle30{{"PgSelectSingle[30∈4]<br />ᐸfrmcdc_userUpdateContentᐳ"}}:::plan
     First28 --> PgSelectSingle30
     PgClassExpression35{{"PgClassExpression[35∈4]<br />ᐸ__posts__.”created_at”ᐳ"}}:::plan
     PgClassExpression22 o--o PgClassExpression35
     PgSelectRows36[["PgSelectRows[36∈4]"]]:::plan
-    PgInlineCollection84[["PgInlineCollection[84∈4]"]]:::plan
+    PgInlineCollection84["PgInlineCollection[84∈4]"]:::plan
     PgInlineCollection84 --> PgSelectRows36
     PgClassExpression40{{"PgClassExpression[40∈4]<br />ᐸ__frmcdc_u....”img_url”ᐳ"}}:::plan
     PgSelectSingle30 --> PgClassExpression40

@@ -4443,6 +4443,8 @@ class PgInlineCollectionStep extends MaterializableCollectionStep<
   PgCollectionData,
   PgCollectionMeta
 > {
+  override isSyncAndSafe = true;
+
   constructor(result: Step) {
     super();
     this.addDependency(result);

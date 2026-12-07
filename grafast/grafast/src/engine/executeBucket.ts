@@ -44,6 +44,7 @@ import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
 import {
   arrayOfLength,
+  consume,
   isPhaseTransitionLayerPlan,
   isPromiseLike,
   readCachedList,
@@ -51,7 +52,7 @@ import {
   sudo,
   warnAsyncIterableList,
 } from "../utils.ts";
-import { CollectionScope } from "./CollectionExecution.ts";
+import { CollectionScope, destroyCollection } from "./CollectionExecution.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
 import { $$listContinuation } from "./ListDelivery.ts";
 import type { MetaByMetaKey } from "./OperationPlan.ts";
@@ -692,7 +693,14 @@ export function executeBucket(
     if (!(step instanceof MaterializableCollectionStep)) return result;
     const receive = (source: any) =>
       step._receiveCollection(source, executeDetails);
-    return isPromiseLike(result) ? result.then(receive) : receive(result);
+    if (!isPromiseLike(result)) return receive(result);
+    if (step.isSyncAndSafe) {
+      consume(Promise.resolve(result).then(destroyCollection));
+      throw new Error(
+        `${step}.execute() must return its collection spec synchronously when isSyncAndSafe`,
+      );
+    }
+    return result.then(receive);
   }
 
   // Slow mode...

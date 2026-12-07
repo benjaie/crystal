@@ -68,14 +68,14 @@ graph TD
     Connection25[["Connection[25∈2]<br />ᐸ26ᐳ"]]:::plan
     __Meta26[["__Meta[26∈2]"]]:::plan
     __Meta26 --> Connection25
-    PgInlineCollection89[["PgInlineCollection[89∈2]"]]:::plan
+    PgInlineCollection89["PgInlineCollection[89∈2]"]:::plan
     PgInlineCollection89 --> __Meta26
     Lambda88{{"Lambda[88∈2]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
     List87 --> Lambda88
     Lambda88 --> PgInlineCollection89
     Lambda93{{"Lambda[93∈2]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
     List92 --> Lambda93
-    PgInlineCollection94[["PgInlineCollection[94∈2]"]]:::plan
+    PgInlineCollection94["PgInlineCollection[94∈2]"]:::plan
     Lambda93 --> PgInlineCollection94
     PgCursor50{{"PgCursor[50∈3]"}}:::plan
     __Data48[["__Data[48∈3]<br />ᐸfirstItemᐳ"]]:::plan
@@ -132,7 +132,7 @@ graph TD
     First71{{"First[71∈10]"}}:::plan
     PgSelectRows72[["PgSelectRows[72∈10]"]]:::plan
     PgSelectRows72 --> First71
-    PgInlineCollection83[["PgInlineCollection[83∈10]"]]:::plan
+    PgInlineCollection83["PgInlineCollection[83∈10]"]:::plan
     PgInlineCollection83 --> PgSelectRows72
     PgSelectSingle73{{"PgSelectSingle[73∈10]<br />ᐸusersᐳ"}}:::plan
     First71 --> PgSelectSingle73

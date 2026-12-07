@@ -244,6 +244,7 @@ export abstract class MaterializableCollectionStep<
       this.collectionPositions,
       details.extra._bucket.sharedState.collectionScope,
       this.readers,
+      this.isSyncAndSafe ? this : undefined,
     );
     return details.indexMap((index) => ({ execution, index }));
   }
