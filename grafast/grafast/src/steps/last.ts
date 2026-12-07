@@ -1,5 +1,3 @@
-import { isAsyncIterable } from "iterall";
-
 import { $$deepDepSkip } from "../constants.ts";
 import { flagError } from "../error.ts";
 import type {
@@ -34,8 +32,11 @@ export class LastStep<TData> extends Step<Maybe<TData>> {
   allowMultipleOptimizations = true;
   unbatchedExecute?: typeof unbatchedExecute;
 
+  private readonly isArray: boolean;
+
   constructor(parentPlan: StepRepresentingList<TData>, isArray = true) {
     super();
+    this.isArray = isArray;
     this.addDependency(itemsOrStep(parentPlan));
     if (isArray) {
       this.unbatchedExecute = unbatchedExecute;
@@ -58,17 +59,13 @@ export class LastStep<TData> extends Step<Maybe<TData>> {
       const val = values0.at(i);
       if (val == null) return val;
       if (Array.isArray(val)) return val[val.length - 1];
-      if (!isAsyncIterable(val)) {
-        return flagError(new Error("Expected an array for list items."));
-      }
-      return (async () => {
-        let last: any = undefined;
-        for await (const e of val) {
-          last = e;
-        }
-        return last;
-      })();
+      return flagError(new Error("Expected an array for list items."));
     });
+  }
+
+  finalize() {
+    if (!this.isArray) this.dependencies[0]._stepOptions.walkIterable = true;
+    super.finalize();
   }
 
   deduplicate(peers: LastStep<TData>[]): LastStep<TData>[] {

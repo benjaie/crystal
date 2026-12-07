@@ -18,9 +18,11 @@ import type {
 import {
   connection,
   constant,
+  first,
   flagError,
   grafast,
   lambda,
+  last,
   loadMany,
   loadOne,
   makeGrafastSchema,
@@ -259,6 +261,35 @@ it("warns once per planned list step across parents and requests", async () => {
   } finally {
     console.warn = originalWarn;
   }
+});
+
+it("materializes a legacy list once when first and last share its iterator", async () => {
+  let completed = 0;
+  async function* numbers() {
+    yield 10;
+    yield 20;
+    yield 30;
+    completed++;
+  }
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { bounds: [Int!]! }",
+    objects: {
+      Query: {
+        plans: {
+          bounds() {
+            // @ts-expect-error Exercise the deprecated async iterable input.
+            const $rows: Step<readonly number[]> = lambda(null, numbers);
+            const $first = first($rows, false);
+            const $last = last($rows, false);
+            return lambda([$first, $last], ([start, end]) => [start, end]);
+          },
+        },
+      },
+    },
+  });
+  const result = await grafast({ schema, source: "{ bounds }" });
+  expect(result).to.deep.equal({ data: { bounds: [10, 30] } });
+  expect(completed).to.equal(1);
 });
 
 it("materializes a legacy async iterable before delivering its empty prefix", async () => {
