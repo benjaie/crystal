@@ -119,6 +119,101 @@ it("bounds live source items across growing exports with deferred boundary data"
   }
 });
 
+it("releases replayed pages when a nullable parent skips the delayed stream", async () => {
+  class Item {
+    readonly id: number;
+    constructor(id: number) {
+      this.id = id;
+    }
+  }
+  const size = 100;
+  const total = 2000;
+  let generated = 0;
+  function page(): CollectionPage<Item> {
+    const items = Array.from({ length: size }, () => new Item(++generated));
+    return { results: [items], next: generated < total ? page : false };
+  }
+  class Rows extends MaterializableCollectionStep<Item, { last: number }> {
+    execute(): MaterializableCollectionSpec<Item, { last: number }> {
+      return {
+        onPrepare({ mode }) {
+          assert.equal(mode, "streamWithReplay");
+        },
+        getFirstPage: () => ({ results: [[]], next: page }),
+        getData() {
+          assert.equal(generated, total);
+          return [total];
+        },
+      };
+    }
+  }
+  class Box extends Step {
+    readonly rowsRef: number | null;
+    readonly present: boolean;
+    constructor(rows: Rows, present: boolean) {
+      super();
+      this.rowsRef = this.addRef(rows, "Both targets select the same source");
+      this.present = present;
+    }
+    get rows() {
+      return this.getRef(this.rowsRef) as Rows;
+    }
+    isSyncAndSafe = true;
+    execute() {
+      return [this.present ? true : null];
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { box: Box! } type Box { rows: [Item!]!, hidden: Box, last: Int! } type Item { id: Int! }",
+    objects: {
+      Query: { plans: { box: () => new Box(new Rows(), true) } },
+      Box: {
+        plans: {
+          rows: (box: Box) => box.rows.items(),
+          last: (box: Box) => box.rows.get("last"),
+          hidden: (box: Box) => new Box(box.rows, false),
+        },
+      },
+    },
+  });
+  const result = await grafast({
+    schema,
+    source:
+      "{ box { rows @stream { id } ... @defer { last } hidden { ... @defer { rows @stream { id } } } } }",
+  });
+  assert.ok(Symbol.asyncIterator in result);
+  let delivered = 0;
+  let live: number | undefined;
+  let last: number | undefined;
+  for await (const packet of result) {
+    assert.equal(packet.errors, undefined);
+    if (packet.data !== undefined) {
+      assert.equal((packet.data?.box as { hidden: unknown }).hidden, null);
+    }
+    if ("incremental" in packet) {
+      for (const patch of packet.incremental ?? []) {
+        assert.equal(patch.errors, undefined);
+        if (patch.data !== undefined)
+          last = (patch.data as { last: number }).last;
+        for (const item of patch.items ?? [])
+          assert.equal((item as { id: number }).id, ++delivered);
+      }
+      if (live === undefined && delivered >= total / 2) {
+        await nextTurn();
+        live = queryObjects(Item, { format: "count" });
+      }
+    }
+  }
+  assert.equal(delivered, total);
+  assert.equal(last, total);
+  assert.ok(
+    live !== undefined && live <= 2 * size,
+    `Retained source items: ${live}`,
+  );
+});
+
 for (const withDefer of [false, true]) {
   it(`releases unrelated producer bucket values while a stream is paused (pending defer: ${withDefer})`, async () => {
     const started = Promise.withResolvers<void>();

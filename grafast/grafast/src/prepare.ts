@@ -887,7 +887,7 @@ class IncrementalPublisher {
           if (ev === undefined || ev._flagsAt(spec.bucketIndex) !== NO_FLAGS)
             continue;
           const source: CollectionExecution = ev.at(spec.bucketIndex).execution;
-          source.retain();
+          source.retain(layer.id);
           const held = this.holdings.get(spec);
           if (held === undefined) this.holdings.set(spec, [source]);
           else held.push(source);
@@ -1063,7 +1063,10 @@ class IncrementalPublisher {
     const held = this.holdings.get(spec);
     if (held === undefined) return;
     this.holdings.delete(spec);
-    for (const source of held) source.release();
+    const layer = isStreamSpec(spec)
+      ? spec.itemLayer
+      : spec.outputPlan.layerPlan;
+    for (const source of held) source.release(layer.id);
   }
 
   complete(
