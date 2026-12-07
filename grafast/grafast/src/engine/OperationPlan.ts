@@ -87,6 +87,7 @@ import {
 import { __ListDeliveryStep } from "../steps/__listDelivery.ts";
 import type { __TrackedValueStepWithDollars } from "../steps/__trackedValue.ts";
 import {
+  __DataStep,
   __RowsStep,
   MaterializableCollectionStep,
 } from "../steps/collection.ts";
@@ -3831,6 +3832,14 @@ export class OperationPlan {
       return;
     }
 
+    // Pulling a cheap transformation across a delivery boundary can turn its
+    // keyed-data input into an urgent read of the entire collection.
+    if (
+      step.layerPlan.deferBoundaryDepth === step.layerPlan.depth &&
+      sudo(step).dependencies.some((dep) => dep instanceof __DataStep)
+    )
+      return;
+
     switch (step.layerPlan.reason.type) {
       case "defer":
       case "subscription": {
@@ -4030,66 +4039,8 @@ export class OperationPlan {
     }
 
     // Now find the lowest bucket that still satisfies all of it's dependents.
-    const dependentLayerPlans = new Set<LayerPlan>();
-
-    const outputPlans = this.stepTracker.outputPlansByRootStep.get(step);
-    if (outputPlans !== undefined) {
-      for (const outputPlan of outputPlans) {
-        if (outputPlan.layerPlan === step.layerPlan) {
-          return step;
-        } else {
-          dependentLayerPlans.add(outputPlan.layerPlan);
-        }
-      }
-    }
-
-    for (const { step: s } of step.dependents) {
-      if (s.layerPlan === step.layerPlan) {
-        return step;
-      } else {
-        dependentLayerPlans.add(s.layerPlan);
-      }
-    }
-
-    const layerPlansByParent =
-      this.stepTracker.layerPlansByParentStep.get(step);
-    if (layerPlansByParent !== undefined) {
-      for (const layerPlan of layerPlansByParent) {
-        if (layerPlan.reason.parentLayerPlan === step.layerPlan) {
-          return step;
-        } else {
-          dependentLayerPlans.add(layerPlan.reason.parentLayerPlan);
-        }
-      }
-    }
-
-    const layerPlansByDependent =
-      this.stepTracker.layerPlansByDependentStep.get(step);
-    if (layerPlansByDependent !== undefined) {
-      for (const layerPlan of layerPlansByDependent) {
-        for (const parentLayerPlan of layerPlan.reason.parentLayerPlans) {
-          if (parentLayerPlan === step.layerPlan) {
-            return step;
-          } else if (
-            layerPlanHeirarchyContains(parentLayerPlan, step.layerPlan)
-          ) {
-            dependentLayerPlans.add(parentLayerPlan);
-          }
-        }
-      }
-    }
-
-    const layerPlansByRoot = this.stepTracker.layerPlansByRootStep.get(step);
-    if (layerPlansByRoot !== undefined) {
-      for (const layerPlan of layerPlansByRoot) {
-        if (layerPlan === step.layerPlan) {
-          return step;
-        } else {
-          dependentLayerPlans.add(layerPlan);
-        }
-      }
-    }
-
+    const dependentLayerPlans = this.stepTracker.consumerLayers(step, true);
+    if (dependentLayerPlans === null) return step;
     if (dependentLayerPlans.size === 0) {
       throw new Error(`Nothing depends on ${step}?!`);
     }
@@ -4651,6 +4602,11 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       let currentLayerPlan: LayerPlan | null = layerPlan;
 
       while (dep.layerPlan !== currentLayerPlan) {
+        if (
+          dep instanceof __DataStep &&
+          dep.readLayers?.has(currentLayerPlan) === true
+        )
+          break;
         if (currentLayerPlan.reason.type === "root") {
           throw new Error(
             `GrafastInternalError<7f3ce201-810c-4639-8e69-f44a95221c6d>: reached root whilst ensuring ${dep} is available in ${layerPlan}${reasonCb ? ` (${reasonCb()})` : ""}`,
@@ -4912,7 +4868,24 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       if (!layerPlan) {
         continue;
       }
-      layerPlan.pendingSteps = layerPlan.steps.filter((s) => !($$noExec in s));
+      layerPlan.pendingSteps = layerPlan.steps.filter(
+        (s) =>
+          !($$noExec in s) &&
+          !(s instanceof __DataStep && s.readLayers !== undefined),
+      );
+      if (layerPlan.collectionDataSteps !== undefined) {
+        for (const step of layerPlan.collectionDataSteps) {
+          layerPlan.pendingSteps.push(step);
+          for (const dep of sudo(step).dependencies)
+            ensurePlanAvailableInLayer(dep, layerPlan, null);
+          if (step.implicitSideEffectStep !== null)
+            ensurePlanAvailableInLayer(
+              step.implicitSideEffectStep,
+              layerPlan,
+              null,
+            );
+        }
+      }
       const sideEffectSteps = layerPlan.pendingSteps.filter(
         (s) => s.hasSideEffects,
       );
@@ -4930,10 +4903,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         const sideEffectDeps: Step[] = [];
         const rest: Step[] = [];
         for (const dep of sstep.dependencies) {
-          if (dep.layerPlan !== layerPlan) {
-            continue;
-          }
-          if (processed.has(dep)) {
+          if (!pending.has(dep)) {
             continue;
           }
           if (dep.hasSideEffects) {
@@ -4968,7 +4938,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
 
       const readyToExecute = (step: Step): boolean => {
         for (const dep of sudo(step).dependencies) {
-          if (dep.layerPlan === layerPlan && pending.has(dep)) {
+          if (pending.has(dep)) {
             return false;
           }
         }

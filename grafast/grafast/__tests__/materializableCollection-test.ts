@@ -371,13 +371,114 @@ it("opens a skipped stream only when a surviving keyed read requires completion"
   }
 });
 
+it("reuses selections created before their collection producers deduplicate", async () => {
+  const reads: string[] = [];
+  class Values extends MaterializableCollectionStep<
+    never,
+    { count: number; sum: number },
+    number
+  > {
+    deduplicate(peers: this[]) {
+      return peers;
+    }
+    execute(): MaterializableCollectionSpec<
+      never,
+      { count: number; sum: number },
+      number
+    > {
+      return {
+        meta: 3,
+        getData(key) {
+          reads.push(key);
+          return [key === "count" ? 2 : 10];
+        },
+        getFirstPage() {
+          throw new Error("Only collection data was selected");
+        },
+      };
+    }
+  }
+  class Box extends Step {
+    isSyncAndSafe = true;
+    private readonly sources: (number | null)[];
+    private readonly selections: (number | null)[];
+    constructor() {
+      super();
+      const a = new Values();
+      const b = new Values();
+      this.sources = [a, b].map((step) =>
+        this.addRef(step, "Returns collection selections"),
+      );
+      this.selections = [
+        a.getMeta(),
+        b.getMeta(),
+        a.get("sum"),
+        b.get("sum"),
+        b.get("count"),
+      ].map((step) =>
+        this.addRef(step, "Checks selector identity after deduplication"),
+      );
+    }
+    get(key: "meta" | "sum" | "count") {
+      const source = this.getRef(this.sources[0]) as Values;
+      assert.equal(source, this.getRef(this.sources[1]));
+      const selection = key === "meta" ? source.getMeta() : source.get(key);
+      const indexes = key === "meta" ? [0, 1] : key === "sum" ? [2, 3] : [4];
+      for (const index of indexes)
+        assert.equal(selection, this.getRef(this.selections[index]));
+      return selection;
+    }
+    execute() {
+      return [true];
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { box: Box! } type Box { meta: Int!, sum: Int!, count: Int! }",
+    objects: {
+      Query: { plans: { box: () => new Box() } },
+      Box: {
+        plans: {
+          meta: ($box: Box) => $box.get("meta"),
+          count: ($box: Box) => $box.get("count"),
+          sum: ($box: Box) => $box.get("sum"),
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: "{ box { meta sum ... @defer { count alias: sum } } }",
+  });
+  assert.ok(Symbol.asyncIterator in response);
+  const composed = new IncrementalResult();
+  for await (const packet of response) composed.apply(packet);
+  composed.assertComplete();
+  assert.deepEqual(composed.errors, []);
+  assert.deepEqual(composed.data, {
+    box: { meta: 3, sum: 10, count: 2, alias: 10 },
+  });
+  assert.deepEqual(reads.sort(), ["count", "sum"]);
+});
+
 it("advertises the mode, prefix ceiling and earliest keyed-data use across delivery groups", async () => {
   type Data = { first: number; last: number };
   let prepared: CollectionPreparation<Data> | undefined;
   let firstPage: number | undefined;
   let completed = false;
   const calls: string[] = [];
+  const selectors = new WeakMap<Rows, Map<keyof Data, Step>>();
   class Rows extends MaterializableCollectionStep<number, Data> {
+    select(key: keyof Data) {
+      const selection = this.get(key);
+      const keys = selectors.get(this) ?? new Map();
+      selectors.set(this, keys);
+      if (keys.has(key)) assert.equal(selection, keys.get(key));
+      else keys.set(key, selection);
+      assert.equal(selection.layerPlan, this.layerPlan);
+      return selection;
+    }
     dataHint(key: keyof Data) {
       return key === "first" ? "firstItem" : "complete";
     }
@@ -424,14 +525,16 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs:
-      "type Query { box: Box! } type Box { rows: [Int!]!, first: Int!, last: Int! }",
+      "type Query { box: Box! } type Box { rows: [Int!]!, first: Int!, last: Int!, doubledLast: Int! }",
     objects: {
       Query: { plans: { box: () => new Box() } },
       Box: {
         plans: {
           rows: ($box: Box) => $box.rows.items(),
-          first: ($box: Box) => $box.rows.get("first"),
-          last: ($box: Box) => $box.rows.get("last"),
+          first: ($box: Box) => $box.rows.select("first"),
+          last: ($box: Box) => $box.rows.select("last"),
+          doubledLast: ($box: Box) =>
+            lambda($box.rows.select("last"), (value) => 2 * value, true),
         },
       },
     },
@@ -458,6 +561,18 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
       "streamOnly",
       1,
       { first: "afterFirstPage", last: "afterComplete" },
+    ],
+    [
+      "rows @stream ... @defer { head: first } ... @defer { first last }",
+      "streamOnly",
+      1,
+      { first: "afterFirstPage", last: "afterComplete" },
+    ],
+    [
+      "rows @stream ... @defer { first doubledLast }",
+      "streamOnly",
+      0,
+      { first: "afterComplete", last: "afterComplete" },
     ],
     [
       "last rows @stream ... @defer { end: last }",
