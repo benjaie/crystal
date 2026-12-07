@@ -12,10 +12,10 @@ graph TD
     Bucket1("Bucket 1 (listItem)<br />Deps: 10, 6<br /><br />ROOT __Item{1}ᐸ11ᐳ[13]"):::bucket
     Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 14, 10, 6<br /><br />ROOT PgSelectSingle{1}ᐸpeopleᐳ[14]<br />1: <br />ᐳ: 15, 16<br />2: PgSelect[17]<br />3: PgSelectRows[21]"):::bucket
     Bucket3("Bucket 3 (listItem)<br />Deps: 10<br /><br />ROOT __Item{3}ᐸ21ᐳ[23]<br />1: <br />ᐳ: 24, 25, 28, 29, 30, 80, 85, 115, 120, 125, 130, 135<br />2: PgSelect[31], PgSelect[86]"):::bucket
-    Bucket4("Bucket 4 (polymorphic)<br />__typename: Lambda[29]<br />Deps: 31, 86, 10, 29, 24, 25, 28, 80, 115, 120, 125, 130, 135, 30<br /><br />1: PgSelectRows[36], PgSelectRows[89]<br />ᐳ: 35, 37, 88, 90, 142, 143, 155, 160, 200, 205, 210, 215, 220<br />2: PgSelect[161]"):::bucket
+    Bucket4("Bucket 4 (polymorphic)<br />__typename: Lambda[29]<br />Deps: 31, 86, 10, 29, 24, 25, 28, 80, 115, 120, 125, 130, 135, 30<br /><br />1: PgSelectRows[36], PgSelectRows[89]<br />ᐳ: 35, 37, 88, 90, 143, 144, 156, 161, 201, 206, 211, 216, 221<br />2: PgSelect[162]"):::bucket
     Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 90<br /><br />ROOT PgSelectSingle{4}ᐸpeopleᐳ[90]"):::bucket
-    Bucket6("Bucket 6 (polymorphic)<br />__typename: Lambda[143]<br />Deps: 161, 143, 37, 30, 142, 155, 200, 205, 210, 215, 220"):::bucket
-    Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 167<br /><br />ROOT PgSelectSingle{6}ᐸpeopleᐳ[167]"):::bucket
+    Bucket6("Bucket 6 (polymorphic)<br />__typename: Lambda[144]<br />Deps: 162, 144, 37, 30, 143, 156, 201, 206, 211, 216, 221"):::bucket
+    Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 168<br /><br />ROOT PgSelectSingle{6}ᐸpeopleᐳ[168]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket2
@@ -77,9 +77,9 @@ graph TD
     PgClassExpression125 o--o PgClassExpression130
     PgClassExpression135{{"PgClassExpression[135∈3]<br />ᐸ__single_t...chived_at”ᐳ"}}:::plan
     PgClassExpression130 o--o PgClassExpression135
-    PgSelect161[["PgSelect[161∈4]^<br />ᐸpeopleᐳ<br />More deps:<br />- Object[10]"]]:::plan
-    PgClassExpression160{{"PgClassExpression[160∈4]<br />ᐸ__single_t...author_id”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression160 --> PgSelect161
+    PgSelect162[["PgSelect[162∈4]^<br />ᐸpeopleᐳ<br />More deps:<br />- Object[10]"]]:::plan
+    PgClassExpression161{{"PgClassExpression[161∈4]<br />ᐸ__single_t...author_id”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression161 --> PgSelect162
     First35{{"First[35∈4]^"}}:::plan
     PgSelectRows36[["PgSelectRows[36∈4]<br />ᐳSingleTableChecklistItem<br />ᐳSingleTableChecklist<br />ᐳSingleTableDivider<br />ᐳSingleTablePost<br />ᐳSingleTableTopic"]]:::plan
     PgSelectRows36 --> First35
@@ -92,33 +92,33 @@ graph TD
     PgSelect86 --> PgSelectRows89
     PgSelectSingle90{{"PgSelectSingle[90∈4]^<br />ᐸpeopleᐳ"}}:::plan
     First88 --> PgSelectSingle90
-    PgClassExpression142{{"PgClassExpression[142∈4]<br />ᐸ__single_t...s__.”type”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgSelectSingle37 --> PgClassExpression142
-    Lambda143{{"Lambda[143∈4]^"}}:::plan
-    PgClassExpression142 --> Lambda143
-    PgClassExpression155{{"PgClassExpression[155∈4]<br />ᐸ__single_t...__.”type2”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgSelectSingle37 --> PgClassExpression155
-    PgSelectSingle37 --> PgClassExpression160
-    PgClassExpression200{{"PgClassExpression[200∈4]<br />ᐸ__single_t...”position”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression155 o--o PgClassExpression200
-    PgClassExpression205{{"PgClassExpression[205∈4]<br />ᐸ__single_t...reated_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression200 o--o PgClassExpression205
-    PgClassExpression210{{"PgClassExpression[210∈4]<br />ᐸ__single_t...pdated_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression205 o--o PgClassExpression210
-    PgClassExpression215{{"PgClassExpression[215∈4]<br />ᐸ__single_t..._archived”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression210 o--o PgClassExpression215
-    PgClassExpression220{{"PgClassExpression[220∈4]<br />ᐸ__single_t...chived_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgClassExpression215 o--o PgClassExpression220
-    PgClassExpression144{{"PgClassExpression[144∈5]<br />ᐸ__people__.”username”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
-    PgSelectSingle90 --> PgClassExpression144
-    First165{{"First[165∈6]^"}}:::plan
-    PgSelectRows166[["PgSelectRows[166∈6]<br />(5) ...ᐳSingleTableChecklistItem<br />(5) ...ᐳSingleTableChecklist<br />(5) ...ᐳSingleTableDivider<br />(5) ...ᐳSingleTablePost<br />(5) ...ᐳSingleTableTopic"]]:::plan
-    PgSelectRows166 --> First165
-    PgSelect161 --> PgSelectRows166
-    PgSelectSingle167{{"PgSelectSingle[167∈6]^<br />ᐸpeopleᐳ"}}:::plan
-    First165 --> PgSelectSingle167
-    PgClassExpression225{{"PgClassExpression[225∈7]<br />ᐸ__people__.”username”ᐳ<br />(5) ...ᐳSingleTableTopic<br />(5) ...ᐳSingleTablePost<br />(5) ...ᐳSingleTableDivider<br />(5) ...ᐳSingleTableChecklist<br />(5) ...ᐳSingleTableChecklistItem"}}:::plan
-    PgSelectSingle167 --> PgClassExpression225
+    PgClassExpression143{{"PgClassExpression[143∈4]<br />ᐸ__single_t...s__.”type”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle37 --> PgClassExpression143
+    Lambda144{{"Lambda[144∈4]^"}}:::plan
+    PgClassExpression143 --> Lambda144
+    PgClassExpression156{{"PgClassExpression[156∈4]<br />ᐸ__single_t...__.”type2”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle37 --> PgClassExpression156
+    PgSelectSingle37 --> PgClassExpression161
+    PgClassExpression201{{"PgClassExpression[201∈4]<br />ᐸ__single_t...”position”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression156 o--o PgClassExpression201
+    PgClassExpression206{{"PgClassExpression[206∈4]<br />ᐸ__single_t...reated_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression201 o--o PgClassExpression206
+    PgClassExpression211{{"PgClassExpression[211∈4]<br />ᐸ__single_t...pdated_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression206 o--o PgClassExpression211
+    PgClassExpression216{{"PgClassExpression[216∈4]<br />ᐸ__single_t..._archived”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression211 o--o PgClassExpression216
+    PgClassExpression221{{"PgClassExpression[221∈4]<br />ᐸ__single_t...chived_at”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgClassExpression216 o--o PgClassExpression221
+    PgClassExpression145{{"PgClassExpression[145∈5]<br />ᐸ__people__.”username”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle90 --> PgClassExpression145
+    First166{{"First[166∈6]^"}}:::plan
+    PgSelectRows167[["PgSelectRows[167∈6]<br />(5) ...ᐳSingleTableChecklistItem<br />(5) ...ᐳSingleTableChecklist<br />(5) ...ᐳSingleTableDivider<br />(5) ...ᐳSingleTablePost<br />(5) ...ᐳSingleTableTopic"]]:::plan
+    PgSelectRows167 --> First166
+    PgSelect162 --> PgSelectRows167
+    PgSelectSingle168{{"PgSelectSingle[168∈6]^<br />ᐸpeopleᐳ"}}:::plan
+    First166 --> PgSelectSingle168
+    PgClassExpression226{{"PgClassExpression[226∈7]<br />ᐸ__people__.”username”ᐳ<br />(5) ...ᐳSingleTableTopic<br />(5) ...ᐳSingleTablePost<br />(5) ...ᐳSingleTableDivider<br />(5) ...ᐳSingleTableChecklist<br />(5) ...ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle168 --> PgClassExpression226
 
     %% define steps
     classDef bucket0 stroke:#696969
@@ -130,11 +130,11 @@ graph TD
     classDef bucket3 stroke:#ffa500
     class Bucket3,__Item23,PgSelectSingle24,PgClassExpression25,PgClassExpression28,Lambda29,PgClassExpression30,PgSelect31,PgClassExpression80,PgClassExpression85,PgSelect86,PgClassExpression115,PgClassExpression120,PgClassExpression125,PgClassExpression130,PgClassExpression135 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,First35,PgSelectRows36,PgSelectSingle37,First88,PgSelectRows89,PgSelectSingle90,PgClassExpression142,Lambda143,PgClassExpression155,PgClassExpression160,PgSelect161,PgClassExpression200,PgClassExpression205,PgClassExpression210,PgClassExpression215,PgClassExpression220 bucket4
+    class Bucket4,First35,PgSelectRows36,PgSelectSingle37,First88,PgSelectRows89,PgSelectSingle90,PgClassExpression143,Lambda144,PgClassExpression156,PgClassExpression161,PgSelect162,PgClassExpression201,PgClassExpression206,PgClassExpression211,PgClassExpression216,PgClassExpression221 bucket4
     classDef bucket5 stroke:#7fff00
-    class Bucket5,PgClassExpression144 bucket5
+    class Bucket5,PgClassExpression145 bucket5
     classDef bucket6 stroke:#ff1493
-    class Bucket6,First165,PgSelectRows166,PgSelectSingle167 bucket6
+    class Bucket6,First166,PgSelectRows167,PgSelectSingle168 bucket6
     classDef bucket7 stroke:#808000
-    class Bucket7,PgClassExpression225 bucket7
+    class Bucket7,PgClassExpression226 bucket7
 
