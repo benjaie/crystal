@@ -12,6 +12,8 @@ import type {
 import {
   type CollectionDataHint,
   type CollectionDataKey,
+  type CollectionDataPhase,
+  type CollectionMode,
   type CollectionPageEntry,
   type CollectionPreparation,
   type MaterializableCollectionSpec,
@@ -77,7 +79,11 @@ export abstract class MaterializableCollectionStep<
         `${this} implements unbatchedExecute(); a collection producer must execute the whole batch`,
       );
     }
-    const dataKeys = new Set<CollectionDataKey<TData>>();
+    const dataKeys = new Map<CollectionDataKey<TData>, CollectionDataPhase>();
+    const deferredGroups = new Map<number, CollectionDataPhase>();
+    let hasStream = false;
+    let hasFull = false;
+    let upfrontFull = false;
     const positions = [];
     let readers = 0;
     let initialRows: __RowsStep<unknown> | undefined;
@@ -85,6 +91,13 @@ export abstract class MaterializableCollectionStep<
     for (const { step } of this.dependents) {
       if (step instanceof __RowsStep) {
         step.deliveryStep = step.findDeliveryStep();
+        if (step.deliveryStep === undefined) {
+          hasFull = true;
+          if (step.layerPlan.deferBoundaryDepth <= this.layerPlan.depth)
+            upfrontFull = true;
+        } else {
+          hasStream = true;
+        }
         const path = step.layerPlan.ancestry.slice(this.layerPlan.depth + 1);
         const repeats = path.some(
           (layer) =>
@@ -129,7 +142,6 @@ export abstract class MaterializableCollectionStep<
         }
       } else if (step instanceof __DataStep) {
         const key = step.key as CollectionDataKey<TData>;
-        dataKeys.add(key);
         step.hint = this.dataHint?.(key) ?? "complete";
         const producerLayer = this.layerPlan;
         step.independentDefer =
@@ -141,6 +153,14 @@ export abstract class MaterializableCollectionStep<
                 layer.reason.type !== "listItem" ||
                 layer.reason.stream === undefined,
             );
+        if (step.independentDefer) {
+          const group =
+            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth].id;
+          if (step.hint === "complete")
+            deferredGroups.set(group, "afterComplete");
+          else if (step.hint === "firstItem" && !deferredGroups.has(group))
+            deferredGroups.set(group, "afterFirstPage");
+        }
       } else if (!(step instanceof __MetaStep)) {
         throw new Error(
           `${step} depends directly on ${this}; use items(), get(key) or getMeta()`,
@@ -162,25 +182,38 @@ export abstract class MaterializableCollectionStep<
       for (const step of fullLists) step.sharedRows = "full";
       readers -= fullLists.length - 1;
     }
-    if (dataKeys.size > 0) {
-      for (const { step } of this.dependents) {
-        if (step instanceof __RowsStep) {
+    let mode: CollectionMode;
+    if (readers === 0) mode = "noPages";
+    else if (upfrontFull || !hasStream) mode = "materializeOnly";
+    else if (hasFull) mode = "streamAndMaterialize";
+    else mode = readers === 1 ? "streamOnly" : "streamWithReplay";
+
+    // Schedule each delivery group, then keep the earliest use of each key.
+    // A defer inside an item cannot wait for the stream that spawned the item.
+    for (const { step } of this.dependents) {
+      if (!(step instanceof __DataStep)) continue;
+      const key = step.key as CollectionDataKey<TData>;
+      let phase: CollectionDataPhase = "any";
+      if (initialRows !== undefined || upfrontFull) {
+        if (step.independentDefer) {
           const group =
-            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth];
-          step.needsFirstItem = this.dependents.some(
-            ({ step: data }) =>
-              data instanceof __DataStep &&
-              data.hint === "firstItem" &&
-              data.layerPlan.ancestry[data.layerPlan.deferBoundaryDepth] ===
-                group,
-          );
+            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth].id;
+          phase = deferredGroups.get(group) ?? "any";
+        } else if (step.hint === "firstItem") {
+          phase = "afterFirstPage";
         }
       }
+      const previous = dataKeys.get(key);
+      if (
+        previous === undefined ||
+        phase === "any" ||
+        previous === "afterComplete"
+      )
+        dataKeys.set(key, phase);
     }
-    this.preparation = {
-      pageReaders: readers === 0 ? "none" : readers === 1 ? "one" : "many",
-      dataKeys,
-    };
+    if (Array.from(dataKeys.values()).includes("afterFirstPage"))
+      this.prefixLength = Math.max(this.prefixLength, 1);
+    this.preparation = { mode, dataKeys, maxPrefixLength: this.prefixLength };
     this.readers = readers;
     this.collectionPositions = positions;
     super.finalize();
@@ -205,10 +238,11 @@ export abstract class MaterializableCollectionStep<
       source,
       details.count,
       details.abortSignal,
-      this.preparation,
+      prefixLength === this.preparation.maxPrefixLength
+        ? this.preparation
+        : { ...this.preparation, maxPrefixLength: prefixLength },
       this.collectionPositions,
       details.extra._bucket.sharedState.collectionScope,
-      prefixLength,
       this.readers,
     );
     return details.indexMap((index) => ({ execution, index }));
@@ -331,18 +365,15 @@ export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
     return peers.filter((peer) => peer.key === this.key);
   }
   protected select(execution: CollectionExecution) {
-    return execution.readData(
-      this.key,
-      this.hint,
-      this.independentDefer,
-    ) as PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
+    return execution.readData(this.key) as PromiseOrDirect<
+      readonly ExecutionResultValue<TValue>[]
+    >;
   }
 }
 
 export class __RowsStep<TItem> extends CollectionSelectionStep<
   readonly TItem[] | null
 > {
-  needsFirstItem = false;
   sharedRows: "stream" | "full" | null = null;
   deliveryStep: __ListDeliveryStep | undefined = undefined;
 
@@ -361,15 +392,10 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
   protected select(execution: CollectionExecution, details: ExecutionDetails) {
     const scope = details.extra._bucket.sharedState.collectionScope;
     if (this.sharedRows === "full") return execution.fullRows(scope);
-    const reader = execution.openReader(
-      scope,
-      this.layerPlan.deferBoundaryDepth ===
-        this.getDepOptions(0).step.layerPlan.deferBoundaryDepth,
-      this.sharedRows === "stream",
-    );
+    const reader = execution.openReader(scope, this.sharedRows === "stream");
     const limit =
       this.deliveryStep?.initialCount(details.extra._bucket) ?? Infinity;
-    const rows = reader.take(limit, this.needsFirstItem);
+    const rows = reader.take(limit);
     if (limit === Infinity) return rows;
     const prefix = (batch: readonly CollectionPageEntry<any>[]) =>
       batch.map((entry, index) => {

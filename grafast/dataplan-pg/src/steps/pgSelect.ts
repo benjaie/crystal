@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import debugFactory from "debug";
 import type {
+  CollectionMode,
   CollectionPage,
   CollectionPageEntry,
   ConnectionHandlingResult,
@@ -36,7 +37,6 @@ import {
   isPromiseLike,
   lambda,
   MaterializableCollectionStep,
-  maybeArraysMatch,
   reverseArray,
   SafeError,
   Step,
@@ -362,7 +362,6 @@ interface QueryBuildResult {
   keyLength: number;
   /** The order supports forward keyset pagination across independent reads. */
   canPaginate: boolean;
-  streamRequested: boolean;
   visibleBoundaryCount: number | null;
 
   // If last but not first, reverse order.
@@ -1209,7 +1208,6 @@ export class PgSelectStep<
       keyStart,
       keyLength,
       canPaginate,
-      streamRequested,
       visibleBoundaryCount,
       queryValues: rawQueryValues,
       shouldReverseOrder,
@@ -1228,7 +1226,6 @@ export class PgSelectStep<
       afterStepId: this.afterStepId,
       beforeStepId: this.beforeStepId,
       applyDepIds: this.applyDepIds,
-      streamDetailsDepIds: this.streamDetailsDepIds,
 
       // Stuff referencing dependency IDs in a nested fashion
       placeholders: this.placeholders,
@@ -1443,7 +1440,8 @@ export class PgSelectStep<
     // A keyset page fills each open list independently. Once every open
     // parent has had its first SQL read, firstRows is complete for the batch.
     let opened = false;
-    let mayReadPages = false;
+    let collectionMode: CollectionMode = "noPages";
+    let prefixCeiling = 0;
     let firstProbe:
       | {
           size: number;
@@ -1451,11 +1449,23 @@ export class PgSelectStep<
           rows: ReturnType<typeof fetch>;
         }
       | undefined;
+    function probeFirst(size: number) {
+      if (firstProbe === undefined || firstProbe.size !== size) {
+        const keys: (readonly unknown[] | null)[] = [];
+        firstProbe = {
+          size,
+          keys,
+          rows: fetch({ pageOffset: 0, sliceSize: size, keys }),
+        };
+      }
+      return firstProbe;
+    }
     let finishPrimary: (() => Promise<void>) | undefined;
     const collection = {
       meta: metadata,
-      onPrepare({ pageReaders, dataKeys }) {
-        mayReadPages = pageReaders !== "none";
+      onPrepare({ mode, dataKeys, maxPrefixLength }) {
+        collectionMode = mode;
+        prefixCeiling = maxPrefixLength;
         wantFirst = dataKeys.has("firstItem");
         wantLast = dataKeys.has("lastItem");
         wantMore = dataKeys.has("hasNextPage");
@@ -1545,16 +1555,16 @@ export class PgSelectStep<
             terminal && first != null && wantMore && more === undefined;
           const sliceSize =
             size === Infinity ? undefined : size + (lookahead ? 1 : 0);
-          const probe = start === 0 ? firstProbe : undefined;
-          firstProbe = undefined;
           let rows: ReturnType<typeof fetch>;
-          if (probe !== undefined && probe.size === sliceSize) {
+          if (start === 0 && wantFirst && sliceSize !== undefined) {
+            const probe = probeFirst(sliceSize);
             keys = probe.keys;
             rows = probe.rows;
           } else {
             rows = fetch({ pageOffset: start, sliceSize, keys });
           }
           return rows.then((entries) => {
+            if (start === 0) firstProbe = undefined;
             // SQL applies the limit separately to every keyset, so this read
             // establishes the first row (or exhaustion) for every parent.
             if (start === 0 && wantFirst)
@@ -1624,7 +1634,8 @@ export class PgSelectStep<
       if (key === "lastItem" && lastRows !== undefined) return lastRows;
       if (key === "hasNextPage" && more !== undefined) return more;
       if (
-        !streamRequested ||
+        collectionMode === "materializeOnly" ||
+        collectionMode === "noPages" ||
         !usePages ||
         all !== undefined ||
         last != null ||
@@ -1646,19 +1657,17 @@ export class PgSelectStep<
       if (key === "hasNextPage" || key === "firstItem") {
         const start = key === "hasNextPage" ? first! : 0;
         let probe: ReturnType<typeof fetch>;
-        if (key === "firstItem" && !opened && mayReadPages) {
-          // An upfront cursor can run in the producer's bucket before the
-          // nullable connection opens its rows reader. Keep its continuation.
-          if (firstProbe === undefined) {
-            const keys: (readonly unknown[] | null)[] = [];
-            const size = first === 1 && wantMore && more === undefined ? 2 : 1;
-            firstProbe = {
-              size,
-              keys,
-              rows: fetch({ pageOffset: 0, sliceSize: size, keys }),
-            };
-          }
+        if (key === "firstItem" && firstProbe !== undefined) {
           probe = firstProbe.rows;
+        } else if (key === "firstItem" && !opened) {
+          const prefix = Math.min(
+            first ?? Infinity,
+            Math.max(prefixCeiling, 1),
+          );
+          const size =
+            prefix +
+            (prefix === first && wantMore && more === undefined ? 1 : 0);
+          probe = probeFirst(size).rows;
         } else {
           probe = fetch({ pageOffset: start, sliceSize: 1 });
         }
@@ -1856,10 +1865,6 @@ export class PgSelectStep<
         !depsMatch(this.lowerIndexStepId, p.lowerIndexStepId) ||
         !depsMatch(this.upperIndexStepId, p.upperIndexStepId)
       ) {
-        return false;
-      }
-
-      if (!maybeArraysMatch(this.streamDetailsDepIds, p.streamDetailsDepIds)) {
         return false;
       }
 
@@ -2191,17 +2196,11 @@ export class PgSelectStep<
     }
   }
 
-  private readonly streamDetailsDepIds: Array<number | null> = [];
   addStreamDetails(
     $details: Step<ExecutionDetailsStream | null> | false | null,
   ) {
-    if ($details) {
-      // Keep the source available for page reads when this projection streams.
-      this._fieldMightStream = true;
-      this.streamDetailsDepIds.push(this.addUnaryDependency($details));
-    } else if (!this.streamDetailsDepIds.includes(null)) {
-      this.streamDetailsDepIds.push(null);
-    }
+    // Preserve a separately pageable source when choosing whether to inline.
+    if ($details) this._fieldMightStream = true;
   }
 
   mightHaveStream() {
@@ -3231,7 +3230,6 @@ interface PgSelectQueryInfo<
   readonly pageRequirements: ReturnType<
     ConnectionStep<any>["forwardPageRequirements"]
   >;
-  readonly streamDetailsDepIds: ReadonlyArray<number | null> | null;
 }
 
 type CoreInfo<TResource extends PgResource<any, any, any, any, any, any, any>> =
@@ -3430,13 +3428,6 @@ function buildTheQueryCore<
   };
 
   const { count, values } = info.executionDetails;
-  const streamRequested =
-    info.executionDetails.stream != null ||
-    (rawInfo.streamDetailsDepIds?.some(
-      (id) => id !== null && values[id].unaryValue() != null,
-    ) ??
-      false);
-
   for (const applyDepId of info.applyDepIds) {
     const val = values[applyDepId].unaryValue();
     if (Array.isArray(val)) {
@@ -3520,7 +3511,6 @@ function buildTheQueryCore<
   return {
     count,
     info,
-    streamRequested,
     meta,
   };
 }
@@ -3534,7 +3524,7 @@ function buildTheQuery<
     fixedPlaceholderValues,
     _symbolSubstitutes,
   } = rawInfo;
-  const { count, info, streamRequested, meta } = runtimeScopedSQL(() =>
+  const { count, info, meta } = runtimeScopedSQL(() =>
     buildTheQueryCore(rawInfo),
   );
 
@@ -3701,7 +3691,6 @@ ${lateralText};`;
     keyStart,
     keyLength: keys.length,
     canPaginate,
-    streamRequested,
     visibleBoundaryCount: visibleBoundaryCount(info),
     shouldReverseOrder,
     queryValues,
@@ -3824,7 +3813,6 @@ class PgSelectInlineApplyStep<
           afterStepId: this.afterStepId,
           beforeStepId: this.beforeStepId,
           applyDepIds: this.applyDepIds,
-          streamDetailsDepIds: null,
 
           // Data that's independent of dependencies
           ...this.staticInfo,

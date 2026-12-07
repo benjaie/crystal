@@ -591,7 +591,9 @@ export type {
 export type {
   CollectionDataHint,
   CollectionDataKey,
+  CollectionDataPhase,
   CollectionFirstPageDemand,
+  CollectionMode,
   CollectionPage,
   CollectionPageDemand,
   CollectionPageEntry,
