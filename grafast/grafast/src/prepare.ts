@@ -1130,7 +1130,6 @@ async function processStream(
   asString: boolean,
 ): Promise<void> {
   const delivery = specs[0].continuation.delivery;
-  const pendingBatches = new Set<Promise<void>>();
   let active = specs;
   try {
     while (active.length > 0 && (await publisher.iterator.ready())) {
@@ -1366,30 +1365,13 @@ async function processStream(
         publisher,
         asString,
       );
-      if (isPromiseLike(work)) {
-        const batch = Promise.resolve(work).finally(() =>
-          pendingBatches.delete(batch),
-        );
-        batch.catch((error) => consume(publisher.iterator.throw(error)));
-        pendingBatches.add(batch);
-        if (pendingBatches.size >= 2)
-          await abortable(
-            requestContext.abortSignal,
-            undefined,
-            Promise.race(pendingBatches),
-          );
-      }
+      if (isPromiseLike(work))
+        await abortable(requestContext.abortSignal, undefined, work);
       active = next;
     }
   } finally {
     delivery.close();
   }
-  if (pendingBatches.size > 0)
-    await abortable(
-      requestContext.abortSignal,
-      undefined,
-      Promise.all(pendingBatches),
-    );
 }
 
 function processSingleDeferred(
