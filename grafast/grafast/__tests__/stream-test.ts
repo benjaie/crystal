@@ -572,6 +572,74 @@ it("retains the final page of a forward-only source in input order", async () =>
   });
 });
 
+it("awaits each legacy connection page flag in the group that selects it", async () => {
+  const previous = Promise.withResolvers<boolean>();
+  const started = Promise.withResolvers<void>();
+  class Page extends Step {
+    paginationSupport = { full: true, cursor: true } as const;
+    applyPagination() {}
+    setNeedsHasMore() {}
+    isSyncAndSafe = true;
+    execute() {
+      started.resolve();
+      return [
+        {
+          items: [1],
+          hasNextPage: Promise.resolve(true),
+          hasPreviousPage: previous.promise,
+        },
+      ];
+    }
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs:
+      "type Query { page: Page } type Page { nodes: [Int!]!, pageInfo: PageInfo! } type PageInfo { hasNextPage: Boolean!, hasPreviousPage: Boolean }",
+    objects: { Query: { plans: { page: () => connection(new Page()) } } },
+  });
+  let ready = false;
+  const response = Promise.resolve(
+    grafast({
+      schema,
+      source:
+        "{ page { nodes pageInfo { hasNextPage ... @defer { hasPreviousPage } } } }",
+    }),
+  ).then((result) => {
+    ready = true;
+    return result;
+  });
+  try {
+    await started.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(ready).to.equal(true);
+    const result = await response;
+    if (!(Symbol.asyncIterator in result))
+      throw new Error(
+        `Expected a deferred page flag: ${JSON.stringify(result)}`,
+      );
+    const composed = new IncrementalResult();
+    const initial = await result.next();
+    if (initial.done) throw new Error("Missing the initial connection payload");
+    composed.apply(initial.value);
+    expect(composed.data.page).to.deep.equal({
+      nodes: [1],
+      pageInfo: { hasNextPage: true },
+    });
+    previous.reject(new Error("Previous page unavailable"));
+    for await (const packet of result) composed.apply(packet);
+    composed.assertComplete();
+    expect(composed.data.page.pageInfo).to.deep.equal({
+      hasNextPage: true,
+      hasPreviousPage: null,
+    });
+    expect(composed.errors.map((error) => error.path)).to.deep.equal([
+      ["page", "pageInfo", "hasPreviousPage"],
+    ]);
+  } finally {
+    previous.resolve(false);
+  }
+});
+
 it("replays shared loader lists with streaming enabled or disabled", async () => {
   async function* rows() {
     yield 1;

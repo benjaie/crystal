@@ -362,10 +362,17 @@ deprecation period, a generic connection consumes a legacy async iterable up to
 the requested page boundary, including any requested lookahead, before yielding
 the page as an array. Its pagination parameters describe the page independently
 of stream delivery. When `first()` and `last()` opt into the legacy iterable
-fallback on the same input, both read the completed array. Each iterator result must supply the item itself. Preserve
-an iterable object's identity in an ordinary object position. A streamed
-list-item layer can project and deliver the materialized items in batches. Only
-a GMC can fetch further source items between batches.
+fallback on the same input, both read the completed array. Each iterator result
+must supply the item itself. Preserve an iterable object's identity in an
+ordinary object position. A streamed list-item layer can project and deliver the
+materialized items in batches. Only a GMC can fetch further source items between
+batches.
+
+A connection handler that supplies promise-valued page flags can finish its
+items, `hasNextPage` and `hasPreviousPage` independently. Each selected flag
+waits in its own delivery group. Observe rejections when the handler yields its
+result so an unrequested or deferred flag can fail without an unhandled
+rejection.
 
 `IterableStep` is a public `MaterializableCollectionStep`. The plan helper
 `iterable($source)` takes a step that yields an array, a synchronous or async
@@ -754,13 +761,13 @@ floor, wake that bucket when the sibling GMC finishes fetching or terminates. It
 occupies no execution slot while waiting. Its other fields also wait. Once the
 terminal page arrives, the defer can publish even if the last streamed item is
 still awaiting projection. A defer that can open a reader or start a full-list
-read of that GMC must remain runnable. If the bucket itself is needed to
-reach that milestone, account for the earlier call when assigning the key's
-floor before preparation. Once the bucket's output is ready, enqueue it
-alongside stream results. The `streamAndMaterialize` source still drains eagerly
-for its whole-list target even while the client is paused. The scheduler can
-bound how far stream projection and publication run ahead of delivery
-independently of that fetch.
+read of that GMC must remain runnable. If the bucket itself is needed to reach
+that milestone, account for the earlier call when assigning the key's floor
+before preparation. Once the bucket's output is ready, enqueue it alongside
+stream results. The `streamAndMaterialize` source still drains eagerly for its
+whole-list target even while the client is paused. The scheduler can bound how
+far stream projection and publication run ahead of delivery independently of
+that fetch.
 
 ### Item buckets and nested work
 
@@ -1285,9 +1292,9 @@ manages the rows it retains; the producer owns its internal buffers.
   pages, batch sizes and parent count, retention must stay bounded independently
   of total items. Pause after the initial payload and verify that a value used
   only to produce a sibling field can be collected while the stream is live.
-  Repeat with a sibling defer waiting on I/O in its own bucket.
-  Resume and check the parent inputs for aliases whose lists have tails at only
-  some parent positions.
+  Repeat with a sibling defer waiting on I/O in its own bucket. Resume and check
+  the parent inputs for aliases whose lists have tails at only some parent
+  positions.
 - Compare join and subquery inlining with inlining disabled on the same
   operations. Use multiple parents with different child results, including an
   empty child list. Exercise list items, cursor metadata and keyed page data.
@@ -1414,10 +1421,10 @@ offending member. Cover these cases with focused tests:
   nodes can repeat database work and observe a different sequence. A single
   traversal with a prefix handoff for delayed targets preserves the identity of
   items shared by those projections.
-- **Keeping the parent bucket in a deferred output callback.** Copy the
-  planned inputs when constructing the deferred bucket. A callback retained
-  by pending I/O can otherwise keep the parent alive through its lexical
-  environment, even after the defer releases its explicit parent reference.
+- **Keeping the parent bucket in a deferred output callback.** Copy the planned
+  inputs when constructing the deferred bucket. A callback retained by pending
+  I/O can otherwise keep the parent alive through its lexical environment, even
+  after the defer releases its explicit parent reference.
 - **Holding a PostgreSQL cursor across payloads.** A slow client can pin a
   transaction and exhaust the pool. Separate keyset page statements release the
   client between reads. Increasing the SQL offset for every page would

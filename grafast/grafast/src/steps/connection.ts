@@ -1,11 +1,7 @@
 import { isAsyncIterable } from "iterall";
 
 import * as assert from "../assert.ts";
-import type { LayerPlan } from "../engine/LayerPlan.ts";
-import {
-  currentFieldStreamDetails,
-  currentLayerPlan,
-} from "../engine/lib/withGlobalLayerPlan.ts";
+import { currentFieldStreamDetails } from "../engine/lib/withGlobalLayerPlan.ts";
 import { flagError } from "../error.ts";
 import type {
   BaseGraphQLArguments,
@@ -20,6 +16,7 @@ import type {
 import { Step, UnbatchedStep } from "../step.ts";
 import {
   collectList,
+  consume,
   isPromiseLike,
   readCachedList,
   warnAsyncIterableList,
@@ -313,7 +310,7 @@ export interface ConnectionHandlingStep<
   /**
    * Called when `hasNextPage`/`hasPreviousPage` are requested.
    */
-  setNeedsHasMore(forwardLookahead?: "initial" | "deferred" | "unused"): void;
+  setNeedsHasMore(): void;
 
   // TODO: would be better to expose this as
   // `setInitialCount(Step<number | null>): void` and only call it once.
@@ -418,8 +415,6 @@ export class ConnectionStep<
 
   /** If the user asks for details of `hasNextPage`/`hasPreviousPage`, then fetch one extra */
   private needsHasMore = false;
-  private upfrontNextPage = false;
-  private upfrontPreviousPage = false;
 
   private paramsDepId: number | null;
 
@@ -541,17 +536,19 @@ export class ConnectionStep<
     this.setupSubplanWithPagination(true);
   }
 
-  public setNeedsHasMore(field?: "hasNextPage" | "hasPreviousPage") {
-    const layer = currentLayerPlan();
-    const group = layer.ancestry[layer.deferBoundaryDepth];
-    if (field !== "hasPreviousPage") {
-      this.nextPageGroups.add(group);
-    }
-    if (field !== "hasNextPage") {
-      this.previousPageGroups.add(group);
-    }
+  public setNeedsHasMore() {
     this.needsHasMore = true;
     this.setupSubplanWithPagination(true);
+  }
+
+  /** @internal A custom pagination handler can supply each flag asynchronously. */
+  pageFlag(key: "hasNextPage" | "hasPreviousPage") {
+    this.setNeedsHasMore();
+    const native = this._nativeCollection();
+    if (native !== null) return native.get(key);
+    return this.collectionPaginationSupport?.full
+      ? lambda(this, key === "hasNextPage" ? nextPage : previousPage)
+      : access(this, key);
   }
 
   public getFirst(): Step<number | null | undefined> | null {
@@ -736,25 +733,7 @@ export class ConnectionStep<
     }
   };
 
-  private readonly listGroups = new Set<LayerPlan>();
-  private readonly nextPageGroups = new Set<LayerPlan>();
-  private readonly previousPageGroups = new Set<LayerPlan>();
-
-  /** @internal Whether the executor can drive this connection in one pass. */
-  public canStreamItems() {
-    const items = this.dependents.filter(
-      ({ step }) => step instanceof ConnectionItemsStep,
-    );
-    return (
-      items.length === 1 &&
-      items[0].step.dependents.length === 1 &&
-      this.listGroups.size === 1
-    );
-  }
-
   private captureStream() {
-    const layer = currentLayerPlan();
-    this.listGroups.add(layer.ancestry[layer.deferBoundaryDepth]);
     if (this.collectionPaginationSupport?.full) {
       const handler = this.getHandler(true) as ConnectionHandlingStep<
         TItem,
@@ -827,25 +806,7 @@ export class ConnectionStep<
       return constant(EMPTY_CONNECTION_RESULT);
     }
     if (this.needsHasMore) {
-      const [listGroup] = this.listGroups;
-      const neededUpfront = (groups: Set<LayerPlan>) =>
-        groups.size > 0 &&
-        (this.listGroups.size !== 1 ||
-          Array.from(groups).some(
-            (group) =>
-              group.reason.type !== "defer" ||
-              group === listGroup ||
-              !group.ancestry.includes(listGroup),
-          ));
-      this.upfrontNextPage = neededUpfront(this.nextPageGroups);
-      this.upfrontPreviousPage = neededUpfront(this.previousPageGroups);
-      this.getHandler(true).setNeedsHasMore(
-        this.nextPageGroups.size === 0
-          ? "unused"
-          : this.upfrontNextPage
-            ? "initial"
-            : "deferred",
-      );
+      this.getHandler(true).setNeedsHasMore();
     }
     /*
      * **IMPORTANT**: no matter the arguments, we cannot optimize ourself away
@@ -855,15 +816,6 @@ export class ConnectionStep<
     return this;
   }
   deduplicatedWith(replacement: ConnectionStep<any, any, any, any, any>) {
-    for (const group of this.listGroups) {
-      replacement.listGroups.add(group);
-    }
-    for (const group of this.nextPageGroups) {
-      replacement.nextPageGroups.add(group);
-    }
-    for (const group of this.previousPageGroups) {
-      replacement.previousPageGroups.add(group);
-    }
     if (this.neededCollection) {
       replacement.neededCollection = true;
     }
@@ -904,7 +856,9 @@ export class ConnectionStep<
         if (result == null) {
           return null;
         }
-        let items: PromiseOrDirect<ReadonlyArray<any>> = result.items;
+        const hasNextPage = observePageFlag(result.hasNextPage);
+        const hasPreviousPage = observePageFlag(result.hasPreviousPage);
+        const items = result.items;
         if (items != null && !Array.isArray(items)) {
           if (!isAsyncIterable(items)) {
             return flagError(
@@ -912,29 +866,17 @@ export class ConnectionStep<
             );
           }
           warnAsyncIterableList(this.dependencies[this.collectionDepId]);
-          items = readCachedList(items, abortSignal);
-        }
-        const awaitFlags =
-          (isPromiseLike(result.hasNextPage) &&
-            (this.upfrontNextPage || !this.canStreamItems())) ||
-          (isPromiseLike(result.hasPreviousPage) &&
-            (this.upfrontPreviousPage || !this.canStreamItems()));
-        if (awaitFlags) {
-          return Promise.all([
-            items,
-            result.hasNextPage,
-            result.hasPreviousPage,
-          ]).then(([items, hasNextPage, hasPreviousPage]) => ({
+          return readCachedList<TItem>(items, abortSignal).then((items) => ({
             ...result,
             items,
             hasNextPage,
             hasPreviousPage,
           }));
-        } else if (isPromiseLike(items)) {
-          return items.then((items) => ({ ...result, items }));
-        } else {
-          return result;
         }
+        return hasNextPage === result.hasNextPage &&
+          hasPreviousPage === result.hasPreviousPage
+          ? result
+          : { ...result, hasNextPage, hasPreviousPage };
       }
 
       // The value is either a list of items, or an object that contains the
@@ -1487,6 +1429,14 @@ export class ConnectionParamsStep<TCursorValue> extends UnbatchedStep<
   }
 }
 
+// A later delivery group can select this flag after it has already rejected.
+function observePageFlag(value: PromiseOrDirect<boolean>) {
+  if (!isPromiseLike(value)) return value;
+  const promise = Promise.resolve(value);
+  consume(promise);
+  return promise;
+}
+
 function nextPage(result: ConnectionResult<unknown> | null) {
   return result?.hasNextPage;
 }
@@ -1515,34 +1465,17 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
       any,
       any
     >;
-    const native = $connection._nativeCollection();
-    if (native !== null) {
-      if (key === "hasNextPage" || key === "hasPreviousPage") {
-        $connection.setNeedsHasMore(key);
-        return native.get(key);
-      } else if (key === "startCursor" || key === "endCursor") {
-        $connection.requireItems();
-        return $connection.cursorPlan(
-          native.get(key === "startCursor" ? "firstItem" : "lastItem"),
-        );
-      }
+    if (key === "hasNextPage" || key === "hasPreviousPage") {
+      return $connection.pageFlag(key);
     }
-    const deferred =
-      currentLayerPlan().deferBoundaryDepth >
-      $connection.layerPlan.deferBoundaryDepth;
+    const native = $connection._nativeCollection();
+    if (native !== null && (key === "startCursor" || key === "endCursor")) {
+      $connection.requireItems();
+      return $connection.cursorPlan(
+        native.get(key === "startCursor" ? "firstItem" : "lastItem"),
+      );
+    }
     switch (key) {
-      case "hasNextPage": {
-        $connection.setNeedsHasMore(key);
-        return deferred
-          ? lambda($connection, nextPage)
-          : access($connection, "hasNextPage");
-      }
-      case "hasPreviousPage": {
-        $connection.setNeedsHasMore(key);
-        return deferred
-          ? lambda($connection, previousPage)
-          : access($connection, "hasPreviousPage");
-      }
       case "startCursor": {
         // Get first node, get cursor for it
         $connection.requireItems();

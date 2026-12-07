@@ -1522,8 +1522,8 @@ const cachedLists = new WeakMap<
   WeakMap<AsyncIterable<unknown>, Promise<unknown[]>>
 >();
 
-export function readCachedList(
-  source: AsyncIterable<unknown>,
+export function readCachedList<TItem>(
+  source: AsyncIterable<TItem>,
   signal: AbortSignal,
 ) {
   let lists = cachedLists.get(signal);
@@ -1536,7 +1536,7 @@ export function readCachedList(
     rows = collectList(source, signal);
     lists.set(source, rows);
   }
-  return rows;
+  return rows as Promise<TItem[]>;
 }
 
 export async function collectList<T>(
