@@ -11,6 +11,7 @@ import type {
   MaterializableCollectionSpec,
 } from "../dist/index.js";
 import {
+  defineBatchExecutor,
   grafast,
   lambda,
   makeGrafastSchema,
@@ -220,17 +221,25 @@ for (const withDefer of [false, true]) {
     const release = Promise.withResolvers<number>();
     class Scratch {}
     let generated = 0;
+    const executor = defineBatchExecutor({
+      name: "retention-test-items",
+      keysetEquality: "strict",
+      callback: (_options: undefined, ids: readonly number[]) => ids,
+    });
     class Rows extends MaterializableCollectionStep<number> {
-      execute(): MaterializableCollectionSpec<number> {
+      execute({
+        batch,
+      }: ExecutionDetails): MaterializableCollectionSpec<number> {
+        async function next(): Promise<CollectionPage<number>> {
+          const items = await batch(executor, [++generated]);
+          return { results: [items], next: generated < 3 ? next : false };
+        }
         return {
           getFirstPage() {
             return { results: [[]], next };
           },
         };
       }
-    }
-    function next(): CollectionPage<number> {
-      return { results: [[++generated]], next: generated < 3 ? next : false };
     }
     const schema = makeGrafastSchema({
       enableDeferStream: true,

@@ -585,7 +585,9 @@ skipped. Multiple targets can refer to the same copy of the raw items.
 If the only remaining work is a streamed list-item layer, retain the GMC and the
 parent inputs needed to build successive item buckets. Once those values, flags
 and parent positions have been handed to the stream, the producer's bucket can
-be released while paging continues.
+be released while paging continues. A page continuation can retain the `batch`
+function and `abortSignal` from `ExecutionDetails`. Capturing the entire
+`ExecutionDetails` object also retains its bucket.
 
 A reachable `__DataStep` scheduled for `afterFirstPage` or `afterComplete` still
 needs a place in its owning bucket to receive its result. Reaching that phase
