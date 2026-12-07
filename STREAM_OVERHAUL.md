@@ -210,6 +210,13 @@ present key might be skipped or requested later. Use `dataKeys.size` and
 `dataKeys.has(key)` for bookkeeping, and `dataKeys.get(key)` when the timing
 affects how the producer can serve the key.
 
+When the operation plan fixes the directive branches, Gra*fast* should compute
+each producer's read-only `dataKeys` map at plan finalization and reuse it for
+every execution of that plan. The producer supplies its hints at plan time and
+receives the resulting schedule only through the GMC's `onPrepare` at execution
+time. If directive `if:` conditions are evaluated at execution time in future,
+Gra*fast* can choose the map for that execution using the same interface.
+
 `onPrepare` receives `maxPrefixLength` as a ceiling covering the reachable
 streams sharing this GMC, including deferred streams, and any per-list minimum
 needed by their scheduled keyed-data reads. `getFirstPage()` can request that
