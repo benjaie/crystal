@@ -4,6 +4,7 @@ import { isDev, noop } from "../dev.ts";
 import { flagError } from "../error.ts";
 import type {
   BatchExecutor,
+  BatchFunction,
   ExecutionResultValue,
   PromiseOrDirect,
 } from "../interfaces.ts";
@@ -22,6 +23,15 @@ type BatchMeta = Record<PropertyKey, unknown> & {
 };
 
 const $$batches = Symbol("Grafast batch caches");
+
+/** A collection can keep this function after its producing bucket is released. */
+export function makeBatch(
+  schema: GraphQLSchema,
+  meta: BatchMeta,
+): BatchFunction {
+  return (executor, keysets, options?) =>
+    batchInMeta(schema, meta, executor, keysets, options);
+}
 
 /** @internal Used to implement `ExecutionDetails.batch`. */
 export function batchInMeta<

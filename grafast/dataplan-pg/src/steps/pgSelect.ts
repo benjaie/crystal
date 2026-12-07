@@ -1195,6 +1195,8 @@ export class PgSelectStep<
     executionDetails: ExecutionDetails,
   ): PgCollection | PromiseLike<PgCollection> {
     const {
+      abortSignal,
+      batch,
       indexMap,
       count,
       values,
@@ -1216,7 +1218,7 @@ export class PgSelectStep<
       cursorDetails,
       groupDetails,
     } = buildTheQuery({
-      executionDetails,
+      executionDetails: { count, values },
 
       // Stuff directly referencing dependency IDs
       firstStepId: this.firstStepId,
@@ -1322,7 +1324,7 @@ export class PgSelectStep<
       sliceSize?: number;
       keys?: (readonly unknown[] | null)[];
     }) => {
-      executionDetails.abortSignal.throwIfAborted();
+      abortSignal.throwIfAborted();
       if (
         keysets.length === 0 ||
         first === 0 ||
@@ -1371,7 +1373,7 @@ export class PgSelectStep<
       const values =
         isMutation || pageOffset !== undefined
           ? (await this.resource.executeWithoutCache(inputs, common)).values
-          : await executionDetails.batch(
+          : await batch(
               pgStepBatchExecutor,
               keysets,
               pgStepBatchOptions(this.resource.executor, context, common),
@@ -1386,7 +1388,7 @@ export class PgSelectStep<
             ),
           )
         : values;
-      executionDetails.abortSignal.throwIfAborted();
+      abortSignal.throwIfAborted();
 
       if (keys !== undefined) {
         for (let i = 0; i < rowsByKey.length; i++) {

@@ -509,7 +509,7 @@ export interface PgStmtCommonQueryInfo {
   readonly alias: SQL;
   readonly hasSideEffects: boolean;
 
-  readonly executionDetails: ExecutionDetails;
+  readonly executionDetails: Pick<ExecutionDetails, "count" | "values">;
   readonly placeholderSymbols: ReadonlyArray<symbol>;
   readonly deferredSymbols: ReadonlyArray<symbol>;
   readonly fetchOneExtra: boolean;
