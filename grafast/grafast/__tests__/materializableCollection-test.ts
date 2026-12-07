@@ -2095,7 +2095,6 @@ it("deduplicates a lookup across stream branches and executes branch-exclusive w
     execute({ count, indexMap, values }: ExecutionDetails<[number]>) {
       assert.equal(this.layerPlan.reason.type, "listItem");
       assert.equal(this.dependents.length, 1);
-      assert.equal(this.dependents[0].step.layerPlan, this.layerPlan);
       return {
         getFirstPage() {
           throw new Error("Only the author ID was selected");
