@@ -49,7 +49,7 @@ graph TD
     PgClassExpression15{{"PgClassExpression[15∈2]<br />ᐸ__people__.”username”ᐳ"}}:::plan
     PgSelectSingle14 --> PgClassExpression15
     PgSelectRows21[["PgSelectRows[21∈2]"]]:::plan
-    PgInlineCollection115[["PgInlineCollection[115∈2]"]]:::plan
+    PgInlineCollection115["PgInlineCollection[115∈2]"]:::plan
     PgInlineCollection115 --> PgSelectRows21
     Lambda114{{"Lambda[114∈2]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
     List113 --> Lambda114
@@ -76,7 +76,7 @@ graph TD
     __Meta105 --> Access106
     Lambda108{{"Lambda[108∈3]<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
     List107 --> Lambda108
-    PgInlineCollection109[["PgInlineCollection[109∈3]"]]:::plan
+    PgInlineCollection109["PgInlineCollection[109∈3]"]:::plan
     Lambda108 --> PgInlineCollection109
     First35{{"First[35∈4]^"}}:::plan
     PgSelectRows36[["PgSelectRows[36∈4]<br />ᐳSingleTableChecklistItem<br />ᐳSingleTableChecklist<br />ᐳSingleTableDivider<br />ᐳSingleTablePost<br />ᐳSingleTableTopic"]]:::plan

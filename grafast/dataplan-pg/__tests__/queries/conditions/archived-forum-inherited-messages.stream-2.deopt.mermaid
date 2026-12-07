@@ -8,10 +8,10 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/conditions/archived-forum-inherited-messages.stream-2"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 6, 9, 10, 31, 32, 81, 82, 83, 11, 13, 30, 34<br />2: PgSelect[8]<br />3: PgSelectRows[14]"):::bucket
-    Bucket1("Bucket 1 (listItem)<br />Deps: 11, 30, 34, 31, 32, 6<br /><br />ROOT __Item{1}ᐸ14ᐳ[16]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 11, 30, 34, 31, 32, 6<br /><br />ROOT PgSelectSingle{1}ᐸforumsᐳ[17]<br />1: <br />ᐳ: 18, 20, 27<br />2: PgSelect[21]<br />3: __Meta[26]<br />4: Connection[25]"):::bucket
-    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 21, 25, 11, 20, 27, 30, 34, 26, 31, 32, 6<br /><br />ROOT Connection{2}ᐸ26ᐳ[25]<br />1: 35, 43, 52, 53<br />ᐳ: PageInfo[42], Access[55]<br />2: PgSelectRows[45], __ListDelivery[48]<br />ᐳ: 44, 46, 47"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 6, 9, 10, 31, 32, 81, 82, 11, 13, 30<br />2: PgSelect[8]<br />3: PgSelectRows[14]"):::bucket
+    Bucket1("Bucket 1 (listItem)<br />Deps: 11, 30, 31, 32, 6<br /><br />ROOT __Item{1}ᐸ14ᐳ[16]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 11, 30, 31, 32, 6<br /><br />ROOT PgSelectSingle{1}ᐸforumsᐳ[17]<br />1: <br />ᐳ: 18, 20, 27<br />2: PgSelect[21]<br />3: __Meta[26]<br />4: Connection[25]"):::bucket
+    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 21, 25, 11, 20, 27, 30, 26, 31, 32, 6<br /><br />ROOT Connection{2}ᐸ26ᐳ[25]<br />1: 35, 43, 52, 53<br />ᐳ: PageInfo[42], Access[55]<br />2: PgSelectRows[45], __ListDelivery[48]<br />ᐳ: 44, 46, 47"):::bucket
     Bucket6("Bucket 6 (listItem)<br />Deps: 55, 11<br /><br />ROOT __Item{6}ᐸ48ᐳ[49]"):::bucket
     Bucket7("Bucket 7 (streamBranch)<br />Deps: 50, 11"):::bucket
     Bucket8("Bucket 8 (streamBranch)<br />Deps: 49, 55, 50, 11"):::bucket
@@ -34,7 +34,7 @@ graph TD
 
     %% plan dependencies
     PgSelect8[["PgSelect[8∈0] ➊<br />ᐸforumsᐳ<br />More deps:<br />- Object[11]"]]:::plan
-    Lambda13{{"Lambda[13∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[ undefined, 'EXCLUSIVELY' ]ᐳ[82]"}}:::plan
+    Lambda13{{"Lambda[13∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[ undefined, 'EXCLUSIVELY' ]ᐳ[81]"}}:::plan
     Lambda13 --> PgSelect8
     Object11{{"Object[11∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ<br />Dependents: 5"}}:::plan
     Access9{{"Access[9∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
@@ -45,13 +45,12 @@ graph TD
     __Value2 --> Access10
     PgSelectRows14[["PgSelectRows[14∈0] ➊"]]:::plan
     PgSelect8 --> PgSelectRows14
-    Lambda30{{"Lambda[30∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />Dependents: 2<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[83]"}}:::plan
-    Lambda34{{"Lambda[34∈0] ➊<br />ᐸresolveStreamDetailsᐳ<br />Dependents: 4<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[81]"}}:::plan
+    Lambda30{{"Lambda[30∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />Dependents: 2<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[82]"}}:::plan
     __Item16[/"__Item[16∈1]<br />ᐸ14ᐳ"\]:::itemplan
     PgSelectRows14 ==> __Item16
     PgSelectSingle17{{"PgSelectSingle[17∈1]<br />ᐸforumsᐳ"}}:::plan
     __Item16 --> PgSelectSingle17
-    PgSelect21[["PgSelect[21∈2]<br />ᐸmessages+1ᐳ<br />More deps:<br />- Object[11]<br />- Lambda[30]<br />- Lambda[34]<br />- Lambda[34]"]]:::plan
+    PgSelect21[["PgSelect[21∈2]<br />ᐸmessages+1ᐳ<br />More deps:<br />- Object[11]<br />- Lambda[30]"]]:::plan
     PgClassExpression20{{"PgClassExpression[20∈2]<br />ᐸ__forums__.”id”ᐳ"}}:::plan
     PgClassExpression27{{"PgClassExpression[27∈2]<br />ᐸ__forums__...chived_at”ᐳ"}}:::plan
     PgClassExpression20 & PgClassExpression27 --> PgSelect21
@@ -63,7 +62,7 @@ graph TD
     __Meta26 --> Connection25
     PgSelect21 --> __Meta26
     PgSelectSingle17 --> PgClassExpression27
-    PgSelect43[["PgSelect[43∈3]<br />ᐸmessages(aggregate)ᐳ<br />More deps:<br />- Object[11]<br />- Lambda[30]<br />- Lambda[34]<br />- Lambda[34]"]]:::plan
+    PgSelect43[["PgSelect[43∈3]<br />ᐸmessages(aggregate)ᐳ<br />More deps:<br />- Object[11]<br />- Lambda[30]"]]:::plan
     PgClassExpression20 & PgClassExpression27 --> PgSelect43
     __Rows35[["__Rows[35∈3]"]]:::plan
     PgSelect21 --> __Rows35
@@ -128,7 +127,7 @@ graph TD
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Lambda13,PgSelectRows14,Lambda30,Lambda34 bucket0
+    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Lambda13,PgSelectRows14,Lambda30 bucket0
     classDef bucket1 stroke:#00bfff
     class Bucket1,__Item16,PgSelectSingle17 bucket1
     classDef bucket2 stroke:#7f007f

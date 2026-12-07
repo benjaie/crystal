@@ -6,7 +6,8 @@ import type {
   CollectionPreparation,
   MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
-import { arrayOfLength, isPromiseLike } from "../utils.ts";
+import type { Step } from "../step.ts";
+import { arrayOfLength, consume, isPromiseLike } from "../utils.ts";
 import { CollectionReader } from "./CollectionReader.ts";
 
 export interface CollectionPosition {
@@ -29,6 +30,21 @@ export class CollectionScope {
     if (this.owned !== undefined) {
       for (const execution of this.owned) execution.finishScope();
     }
+  }
+}
+
+/** A promised spec can arrive after execution has already failed or aborted. */
+export function destroyCollection(
+  source: MaterializableCollectionSpec<unknown, any, any>,
+) {
+  try {
+    const result = source.onDestroy?.();
+    if (isPromiseLike(result)) {
+      consume(result);
+      throw new Error("Collection onDestroy() must be synchronous");
+    }
+  } catch (error) {
+    console.error("Error destroying materializable collection", error);
   }
 }
 
@@ -57,6 +73,7 @@ export class CollectionExecution {
   private closed = false;
   private pendingCalls = 0;
   private readonly scope: CollectionScope;
+  private readonly synchronousProducer: Step | undefined;
   private readonly pending: Set<number>;
 
   constructor(
@@ -67,13 +84,25 @@ export class CollectionExecution {
     positions: readonly number[],
     scope: CollectionScope,
     replayReaders = 1,
+    synchronousProducer?: Step,
   ) {
     this.scope = scope;
+    this.synchronousProducer = synchronousProducer;
     this.count = count;
     this.source = source;
     this.preparation = preparation;
-    const readFirst = (options: CollectionFirstPageDemand) =>
-      source.getFirstPage(options);
+    const readFirst = (options: CollectionFirstPageDemand) => {
+      const result = source.getFirstPage(options);
+      if (
+        synchronousProducer !== undefined &&
+        !isPromiseLike(result) &&
+        result.next !== false
+      )
+        throw new Error(
+          `${synchronousProducer}.getFirstPage() must return a terminal page when isSyncAndSafe`,
+        );
+      return result;
+    };
     if (replayReaders > 1) {
       const replay = this.sharePage(readFirst);
       let remaining = replayReaders;
@@ -110,7 +139,11 @@ export class CollectionExecution {
     try {
       if (source.onPrepare !== undefined) {
         this.prepared = true;
-        source.onPrepare(preparation);
+        const result = source.onPrepare(preparation);
+        if (isPromiseLike(result)) {
+          consume(result);
+          throw new Error("Collection onPrepare() must be synchronous");
+        }
       }
       signal.throwIfAborted();
       if (positions.length === 0) this.close();
@@ -120,13 +153,23 @@ export class CollectionExecution {
     }
   }
 
-  private observe<T>(result: PromiseOrDirect<T>): PromiseOrDirect<T> {
+  private observe<T>(
+    result: PromiseOrDirect<T>,
+    method: string,
+  ): PromiseOrDirect<T> {
     if (!isPromiseLike(result)) return result;
     this.pendingCalls++;
-    return Promise.resolve(result).finally(() => {
+    const pending = Promise.resolve(result).finally(() => {
       this.pendingCalls--;
       if (this.closed && this.pendingCalls === 0) this.destroy();
     });
+    if (this.synchronousProducer !== undefined) {
+      consume(pending);
+      throw new Error(
+        `${this.synchronousProducer}.${method}() must be synchronous when isSyncAndSafe`,
+      );
+    }
+    return pending;
   }
 
   /** Each reader advances over the same pages. A continuation caches its own
@@ -206,7 +249,7 @@ export class CollectionExecution {
           throw new Error("Collection is closed");
         return source.getData === undefined
           ? arrayOfLength(this.count, undefined)
-          : this.observe(source.getData(key));
+          : this.observe(source.getData(key), "getData");
       };
       const values = ready === undefined ? read() : ready.then(read);
       result = isPromiseLike(values)
@@ -255,7 +298,7 @@ export class CollectionExecution {
         if (this.primary === reader) this.primaryClaimed = true;
       },
       this.preparation.maxPrefixLength,
-      (result) => this.observe(result),
+      (result) => this.observe(result, "getFirstPage"),
     );
     if (this.primary === undefined) {
       this.primary = reader;
@@ -305,7 +348,11 @@ export class CollectionExecution {
     this.closed = true;
     if (this.prepared) {
       try {
-        this.source?.onClose?.();
+        const result = this.source?.onClose?.();
+        if (isPromiseLike(result)) {
+          consume(result);
+          throw new Error("Collection onClose() must be synchronous");
+        }
       } catch (error) {
         console.error("Error closing materializable collection", error);
       }
@@ -332,10 +379,6 @@ export class CollectionExecution {
     this.sharedRows?.releaseRows();
     this.sharedRows = undefined;
     for (const reader of this.readers.keys()) reader.releaseRows();
-    try {
-      source.onDestroy?.();
-    } catch (error) {
-      console.error("Error destroying materializable collection", error);
-    }
+    destroyCollection(source);
   }
 }

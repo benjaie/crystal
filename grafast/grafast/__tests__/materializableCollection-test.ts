@@ -752,6 +752,83 @@ it("reports invalid collection producer definitions during planning", () => {
   }
 });
 
+it("checks a synchronous producer's spec, first page and keyed reads at their call sites", async () => {
+  const items = Object.freeze([1, 2]);
+  for (const invalid of [
+    "none",
+    "execute",
+    "getFirstPage",
+    "next",
+    "getData",
+  ] as const) {
+    const destroyed = Promise.withResolvers<void>();
+    let count = 0;
+    class Rows extends MaterializableCollectionStep<number, { total: number }> {
+      override isSyncAndSafe = true;
+      execute() {
+        const spec: MaterializableCollectionSpec<number, { total: number }> = {
+          getFirstPage() {
+            if (invalid === "getFirstPage")
+              return Promise.reject(new Error("late page rejection"));
+            return {
+              results: [items],
+              next:
+                invalid === "next"
+                  ? () => {
+                      throw new Error("Unexpected continuation");
+                    }
+                  : false,
+            };
+          },
+          getData() {
+            return invalid === "getData"
+              ? Promise.reject(new Error("late data rejection"))
+              : [2];
+          },
+          onDestroy() {
+            count++;
+            destroyed.resolve();
+          },
+        };
+        return invalid === "execute" ? Promise.resolve(spec) : spec;
+      }
+    }
+    const schema = makeGrafastSchema({
+      typeDefs: "type Query { result: Int }",
+      objects: {
+        Query: {
+          plans: {
+            result: () => {
+              const rows = new Rows();
+              return invalid === "getData"
+                ? rows.get("total")
+                : lambda(
+                    rows.items(),
+                    (value) => {
+                      assert.equal(value, items);
+                      return value!.length;
+                    },
+                    true,
+                  );
+            },
+          },
+        },
+      },
+    });
+    const response = grafastSync({ schema, source: "{ result }" });
+    if (invalid === "none") assert.equal(response.data?.result, 2);
+    else
+      assert.match(
+        response.errors![0].message,
+        new RegExp(
+          `Rows.*${invalid === "next" ? "terminal page" : invalid}.*isSyncAndSafe`,
+        ),
+      );
+    await destroyed.promise;
+    assert.equal(count, 1);
+  }
+});
+
 it("pulls a shared page for parents and publishes their independent pending IDs", async () => {
   const hints: (number | null)[] = [];
   const tail = Array.from({ length: 125 }, (_, i) => i + 1);
