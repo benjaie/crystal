@@ -388,11 +388,13 @@ are unsupported. `results.length === details.count` on every read. The same
 index always refers to the same parent. Different parents can contribute
 different numbers of items.
 
-For an `isSyncAndSafe` producer, `getFirstPage()` must return a terminal page
-synchronously (`next: false`), even for a zero-length prefix request. Each array
-in `results` is the complete list for that parent. Gra*fast* can use that array
-directly wherever it needs the whole list. Streamed projections still execute in
-bounded batches.
+For any producer, if the first page has `next: false`, each array in `results`
+is a complete list. Gra*fast* can use it by reference even if the page arrived
+asynchronously. When a whole list spans pages, append its items in order to an
+executor-owned array. Streamed projections still execute in bounded batches.
+
+An `isSyncAndSafe` producer must return that terminal first page synchronously,
+even for a zero-length prefix request.
 
 ### Fetch demand and delivery demand
 
