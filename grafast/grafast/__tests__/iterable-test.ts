@@ -1,0 +1,184 @@
+import { strict as assert } from "node:assert";
+
+import { IncrementalResult } from "@localrepo/test-helpers";
+import { it } from "mocha";
+
+import {
+  constant,
+  grafast,
+  iterable,
+  lambda,
+  makeGrafastSchema,
+} from "../dist/index.js";
+
+for (const emulated of [false, true]) {
+  it(`fetches a gated iterable incrementally or in full through ${emulated ? "a resolver" : "iterable()"}`, async () => {
+    let gate = Promise.withResolvers<void>();
+    let second = Promise.withResolvers<void>();
+    async function* rows() {
+      yield 1;
+      second.resolve();
+      await gate.promise;
+      yield 2;
+    }
+    const schema = makeGrafastSchema({
+      typeDefs: "type Query { values: [Int!]! }",
+      enableDeferStream: true,
+      objects: {
+        Query: {
+          plans: {
+            values: emulated
+              ? { resolve: rows }
+              : () => iterable(lambda(null, rows)).items(),
+          },
+        },
+      },
+    });
+    const streamed = await grafast({
+      schema,
+      source: "{ values @stream(initialCount: 1) }",
+    });
+    assert.ok(Symbol.asyncIterator in streamed);
+    const output = streamed[Symbol.asyncIterator]();
+    const assembled = new IncrementalResult();
+    try {
+      const initial = await output.next();
+      assert.ok(!initial.done);
+      assembled.apply(initial.value);
+      assert.deepEqual(assembled.data.values, [1]);
+      const following = output.next();
+      await second.promise;
+      gate.resolve();
+      const entry = await following;
+      assert.ok(!entry.done);
+      assembled.apply(entry.value);
+      for (;;) {
+        const entry = await output.next();
+        if (entry.done) break;
+        assembled.apply(entry.value);
+      }
+      assembled.assertComplete();
+      assert.deepEqual(assembled.data.values, [1, 2]);
+    } finally {
+      gate.resolve();
+      await output.return?.();
+    }
+
+    gate = Promise.withResolvers<void>();
+    second = Promise.withResolvers<void>();
+    const ordinary = Promise.resolve(grafast({ schema, source: "{ values }" }));
+    await second.promise;
+    let delivered = false;
+    void ordinary.then(() => {
+      delivered = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(delivered, false);
+    gate.resolve();
+    const result = await ordinary;
+    assert.ok(!("next" in result) && "data" in result);
+    assert.deepEqual(result.data?.values, [1, 2]);
+  });
+}
+
+it("adapts both levels of a nested resolver list and locates a failed inner iterator", async () => {
+  async function* generate(i: number) {
+    if (i === 0) throw new Error("bad list");
+    yield i;
+  }
+  function* groups() {
+    yield Object.freeze([Promise.resolve(1), Promise.resolve(2)]);
+    yield new Set([3, 4]);
+    yield null;
+    yield generate(5);
+    yield generate(0);
+  }
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { groups: [[Int]] }",
+    objects: { Query: { plans: { groups: { resolve: groups } } } },
+  });
+  const result = await grafast({ schema, source: "{ groups }" });
+  assert.ok("data" in result);
+  assert.deepEqual(result.data?.groups, [[1, 2], [3, 4], null, [5], null]);
+  assert.deepEqual(
+    result.errors?.map((e) => [e.path, e.message]),
+    [[["groups", 4], "bad list"]],
+  );
+});
+
+for (const rejects of [false, true]) {
+  it(`closes open iterators on abort before pending reads ${rejects ? "reject" : "fulfil"}`, async () => {
+    const controller = new AbortController();
+    const pending = Promise.withResolvers<IteratorResult<number>>();
+    const started = Promise.withResolvers<void>();
+    const closed: number[] = [];
+    const cleanupErrors: unknown[] = [];
+    const schema = makeGrafastSchema({
+      typeDefs:
+        "type Query { parents: [Parent!]! } type Parent { values: [Int!] }",
+      enableDeferStream: true,
+      objects: {
+        Query: { plans: { parents: () => constant([0, 1, 2, 3]) } },
+        Parent: {
+          plans: {
+            values: {
+              resolve(i: number) {
+                let first = true;
+                return {
+                  [Symbol.asyncIterator]() {
+                    return this;
+                  },
+                  next() {
+                    if (i === 0) return Promise.resolve({ done: true });
+                    if (first) {
+                      first = false;
+                      return Promise.resolve({ done: false, value: i });
+                    }
+                    started.resolve();
+                    return pending.promise;
+                  },
+                  return() {
+                    closed.push(i);
+                    if (i === 1) throw new Error("synchronous close failure");
+                    if (i === 2)
+                      return Promise.reject(
+                        new Error("asynchronous close failure"),
+                      );
+                    return Promise.resolve({ done: true });
+                  },
+                };
+              },
+            },
+          },
+        },
+      },
+    });
+    const result = await grafast({
+      schema,
+      source: "{parents { values @stream(initialCount: 1) }}",
+      abortSignal: controller.signal,
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const iterator = result[Symbol.asyncIterator]();
+    const original = console.error;
+    try {
+      assert.equal((await iterator.next()).done, false);
+      const read = Promise.resolve(iterator.next()).catch(() => undefined);
+      await started.promise;
+      console.error = (_message, error) => {
+        cleanupErrors.push(error);
+      };
+      controller.abort();
+      await read;
+      assert.deepEqual(closed.sort(), [1, 2, 3]);
+      if (rejects) pending.reject(new Error("cancelled read"));
+      else pending.resolve({ done: false, value: 42 });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(cleanupErrors.length, 2);
+    } finally {
+      pending.resolve({ done: true, value: undefined });
+      console.error = original;
+      await iterator.return?.();
+    }
+  });
+}

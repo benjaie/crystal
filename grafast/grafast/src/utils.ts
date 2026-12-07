@@ -26,11 +26,12 @@ import type {
   LayerPlanReasonSubscription,
 } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
-import { SafeError } from "./error.ts";
+import { flagError, SafeError } from "./error.ts";
 import { inspect } from "./inspect.ts";
 import type {
   BaseGraphQLArguments,
   ExecutionEntryFlags,
+  ExecutionResultValue,
   GrafastFieldConfig,
   GrafastInputFieldConfig,
   Maybe,
@@ -1485,6 +1486,33 @@ export function warnAsyncIterableList(step: Step): void {
       `Returning an async iterable from a Grafast list step is deprecated (${step}). This will be an error in the next release. Return an array for a complete list or use a materializable collection for incremental fetching.`,
     );
   }
+}
+
+/** Return the original array if its items are already available. */
+export function resolveListArray<T>(
+  values: readonly PromiseOrDirect<T>[],
+): PromiseOrDirect<readonly ExecutionResultValue<T>[]> {
+  let items: ExecutionResultValue<T>[] | undefined;
+  let pending: PromiseLike<void>[] | undefined;
+  for (let i = 0; i < values.length; i++) {
+    const item = values[i];
+    if (isPromiseLike(item)) {
+      items ??= values.slice() as ExecutionResultValue<T>[];
+      (pending ??= []).push(
+        item.then(
+          (value) => {
+            items![i] = value;
+          },
+          (error) => {
+            items![i] = flagError(error);
+          },
+        ),
+      );
+    }
+  }
+  return pending === undefined
+    ? (values as readonly T[])
+    : Promise.all(pending).then(() => items!);
 }
 
 // Cached loaders can yield the same single-use iterator for several parents

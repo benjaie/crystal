@@ -1,4 +1,4 @@
-import { isAsyncIterable, isIterable } from "iterall";
+import { isAsyncIterable } from "iterall";
 
 import * as assert from "../assert.ts";
 import { batchInMeta } from "../batch/batchInMeta.ts";
@@ -12,7 +12,7 @@ import {
   NO_FLAGS,
 } from "../constants.ts";
 import { isDev } from "../dev.ts";
-import { flagError, isFlaggedValue, SafeError } from "../error.ts";
+import { isFlaggedValue, SafeError } from "../error.ts";
 import { inspect } from "../inspect.ts";
 import type {
   AwaitedExecutionResults,
@@ -35,7 +35,10 @@ import type {
 import type { Step, UnbatchedStep } from "../step.ts";
 import { __ItemStep } from "../steps/__item.ts";
 import { __ValueStep } from "../steps/__value.ts";
-import { MaterializableCollectionStep } from "../steps/collection.ts";
+import {
+  __RowsStep,
+  MaterializableCollectionStep,
+} from "../steps/collection.ts";
 import { ConnectionItemsStep } from "../steps/connection.ts";
 import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
@@ -44,6 +47,7 @@ import {
   isPhaseTransitionLayerPlan,
   isPromiseLike,
   readCachedList,
+  resolveListArray,
   sudo,
   warnAsyncIterableList,
 } from "../utils.ts";
@@ -311,7 +315,10 @@ export function executeBucket(
         }
 
         const isArray = Array.isArray(rawValue);
-        if (isArray && $$listContinuation in rawValue) {
+        if (
+          isArray &&
+          (finishedStep instanceof __RowsStep || $$listContinuation in rawValue)
+        ) {
           bucket.setResult(finishedStep, resultIndex, rawValue, flags);
           return;
         }
@@ -321,30 +328,14 @@ export function executeBucket(
           bucket.setResult(finishedStep, resultIndex, rawValue, flags);
           return;
         }
-        const storeList = (items: any[]) => {
+        const storeList = (items: readonly any[]) => {
           bucket.setResult(finishedStep, resultIndex, items, flags);
         };
         if (isArray) {
-          let items = rawValue;
-          let pending: PromiseLike<void>[] | undefined;
-          for (let i = 0; i < rawValue.length; i++) {
-            const item = rawValue[i];
-            if (isPromiseLike(item)) {
-              if (pending === undefined) {
-                items = rawValue.slice();
-                pending = [];
-              }
-              pending.push(
-                item.then(
-                  (v) => void (items[i] = v),
-                  (e) => void (items[i] = flagError(e)),
-                ),
-              );
-            }
-          }
-          return pending === undefined
-            ? storeList(items)
-            : Promise.all(pending).then(() => storeList(items));
+          const items = resolveListArray(rawValue);
+          return isPromiseLike(items)
+            ? items.then(storeList)
+            : storeList(items);
         }
         if (list) {
           if (isAsyncIterable(rawValue)) {
@@ -364,25 +355,6 @@ export function executeBucket(
                   flags | FLAG_ERROR,
                 ),
             );
-          } else if (
-            finishedStep instanceof GraphQLResolverStep &&
-            isIterable(rawValue)
-          ) {
-            try {
-              const items: any[] = [];
-              for (const item of rawValue) {
-                items.push(item);
-              }
-              storeList(items);
-            } catch (e) {
-              bucket.setResult(
-                finishedStep,
-                resultIndex,
-                e,
-                flags | FLAG_ERROR,
-              );
-            }
-            return;
           }
         }
         bucket.setResult(finishedStep, resultIndex, rawValue, flags);

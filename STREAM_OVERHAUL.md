@@ -369,6 +369,10 @@ const $posts = iterable($postSource);
 return $posts.items();
 ```
 
+If several parents supply the same single-use iterator in a batch, read it once
+and give those parents the same items. Compare the iterators returned by the
+sources. A reusable iterable can return a distinct iterator for each parent.
+
 On abandonment, `IterableStep` calls the optional `return()` method of each
 still-open source iterator exactly once. An iterator that has already returned
 `done: true` needs no cleanup call. Close every open iterator even if another
