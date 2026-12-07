@@ -945,6 +945,32 @@ it("checks a synchronous producer's spec, first page and keyed reads at their ca
   }
 });
 
+it("preserves a producer's synchronous contract when a streamed field returns the producer directly", async () => {
+  let destroyed = 0;
+  class Rows extends MaterializableCollectionStep<number> {
+    override isSyncAndSafe = true;
+    execute() {
+      return Promise.resolve({
+        getFirstPage() {
+          throw new Error("Unexpected page read");
+        },
+        onDestroy() {
+          destroyed++;
+        },
+      });
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { rows: [Int] }",
+    enableDeferStream: true,
+    objects: { Query: { plans: { rows: () => new Rows() } } },
+  });
+  const response = await grafast({ schema, source: "{ rows @stream }" });
+  assert.ok(!(Symbol.asyncIterator in response));
+  assert.match(response.errors![0].message, /Rows.*execute.*isSyncAndSafe/);
+  assert.equal(destroyed, 1);
+});
+
 it("pulls a shared page for parents and publishes their independent pending IDs", async () => {
   const hints: (number | null)[] = [];
   const tail = Array.from({ length: 125 }, (_, i) => i + 1);

@@ -4574,9 +4574,12 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     for (const step of this.stepTracker.activeSteps) {
       const wasLocked = isDev && unlock(step);
       step.finalize();
-      if (step._stepOptions.stream != null) {
-        // (Potentially) streamed steps aren't sync and safe, we need to
-        // iterate them expensively
+      if (
+        step._stepOptions.stream != null &&
+        !(step instanceof MaterializableCollectionStep)
+      ) {
+        // A legacy step can yield an async iterable. A collection producer's
+        // sync contract also applies when the field is streamed.
         step.isSyncAndSafe = false;
       }
       if (wasLocked) lock(step);
