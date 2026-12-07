@@ -7,6 +7,7 @@ import type {
   MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
+import type { ReplayTarget } from "./ListDelivery.ts";
 import { EMPTY_ROWS, STREAM_BATCH_TARGET } from "./ListDelivery.ts";
 
 /** A replayed source page made progress at a position this target skips. */
@@ -56,6 +57,7 @@ export class CollectionReader<TItem> {
   private complete: PromiseWithResolvers<void> | undefined;
   private onClose: (() => void) | undefined;
   claim: (() => void) | undefined;
+  readonly replayTarget: ReplayTarget | undefined;
 
   constructor(
     source: Pick<MaterializableCollectionSpec<TItem>, "getFirstPage">,
@@ -66,7 +68,9 @@ export class CollectionReader<TItem> {
     observe?: <T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>,
     beforeAdvance?: (newPage: boolean) => Promise<void> | undefined,
     acceptedTail?: (page: CollectionPage<TItem>) => void,
+    replayTarget?: ReplayTarget,
   ) {
+    this.replayTarget = replayTarget;
     this.acceptedTail = acceptedTail;
     this.minimumPrefix = minimumPrefix;
     this.observe = observe;

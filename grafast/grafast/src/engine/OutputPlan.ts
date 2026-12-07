@@ -1233,6 +1233,14 @@ function makeArrayExecutor<TAsString extends boolean>(
         }
         const mutablePathIndex = mutablePath.push(-1) - 1;
 
+        const target = continuation?.delivery.replayTarget;
+        const childRoot =
+          target === undefined
+            ? root
+            : {
+                ...root,
+                replayAncestors: { target, parent: root.replayAncestors },
+              };
         // Now to populate the children...
         const directChild = bucket.children[childOutputPlan.layerPlan.id];
         let childBucket: Bucket | null,
@@ -1278,7 +1286,7 @@ function makeArrayExecutor<TAsString extends boolean>(
             bucketIndex,
             mutablePath,
             mutablePathIndex,
-            root,
+            childRoot,
             rawBucketRootValue,
             bucketRootFlags,
           );
@@ -1306,6 +1314,7 @@ function makeArrayExecutor<TAsString extends boolean>(
         const outputPlan = this.streamTail?.child ?? childOutputPlan;
         root.streams.push({
           prefixOwner: undefined,
+          replayAncestors: root.replayAncestors,
           path: mutablePath.slice(1),
           inputs: bucket,
           itemLayer:
@@ -1532,6 +1541,7 @@ export function completeMutationField(
   const spec = plan.keys[key];
   if (spec?.type !== "outputPlan") return;
   const root: PayloadRoot = {
+    replayAncestors: undefined,
     errorBehavior: request.onError,
     errors: [],
     queue: [],
@@ -1708,6 +1718,7 @@ function makeObjectExecutor<TAsString extends boolean>(
         for (const defer of this.deferredOutputPlans) {
           root.queue.push({
             prefixOwner: undefined,
+            replayAncestors: root.replayAncestors,
             path: mutablePath.slice(1),
             parentBucket: bucket,
             bucketIndex,

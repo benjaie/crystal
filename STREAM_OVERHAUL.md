@@ -625,6 +625,9 @@ finish.
   remaining streams need only their still-reachable items. Other parents and
   uses of the same layer plan keep their claims.
 - Only a GMC prepared as `streamOnly` is eligible for an unbounded export.
+  Assess this from the execution plan. The same GraphQL document can use
+  separate GMCs for nested fields or reuse the enclosing field's GMC, which
+  requires replay. The document alone cannot establish a memory bound.
   Eligibility is decided before fetching. A delayed target in `streamWithReplay`
   can require the full result to be retained before handoff. A trusted export
   with 1 streamed list and deferred boundary data has no second item consumer.
@@ -874,6 +877,14 @@ returned page once to every active target and apply the check before starting
 another read. A large page can feed several item buckets. A ready patch can be
 published immediately. Execution is complete once the work has finished or been
 skipped and its results have been handed to the publisher.
+
+If a nested stream reads the very GMC its ancestor is streaming, use
+`streamWithReplay`. The ancestor still waits for its nested execution to finish.
+Suspend its participation in the page barrier so that the nested stream can
+request the next shared page under client backpressure. Other active targets
+still participate. When the nested streams finish, the ancestor catches up from
+replay. Each source continuation runs at most once, even if the nested stream
+reaches the end before its ancestor resumes.
 
 The scope of this rule is the active item subtree. An unrelated stream can
 advance while an item's deferred field waits on I/O. A sibling `pageInfo`

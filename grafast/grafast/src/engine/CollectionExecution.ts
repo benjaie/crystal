@@ -182,6 +182,37 @@ class CollectionReplay {
   }
 }
 
+/** Descendants can suspend the same ancestor concurrently. A suspended target
+ * still owns its replay history and catches up when its subtree finishes. */
+class ReplayStreamTarget implements ReplayPosition {
+  page = 0;
+  batch = 0;
+  private claimed = false;
+  private suspensions = 0;
+  readonly group: CollectionReplay;
+  constructor(group: CollectionReplay) {
+    this.group = group;
+  }
+
+  claim() {
+    this.claimed = true;
+    if (this.suspensions === 0) this.group.activate(this);
+  }
+
+  close() {
+    this.claimed = false;
+    this.group.release(this);
+  }
+
+  suspend() {
+    if (++this.suspensions === 1 && this.claimed) this.group.release(this);
+  }
+
+  resume() {
+    if (--this.suspensions === 0 && this.claimed) this.group.activate(this);
+  }
+}
+
 type ReplayEntries = CollectionPage<any>["results"][number][];
 
 /** Only an unstarted reader can keep the first page and its full history live.
@@ -499,7 +530,8 @@ export class CollectionExecution {
       }
     }
     const replay = this.replay;
-    const target = replay === undefined ? undefined : { page: 0, batch: 0 };
+    const target =
+      replay === undefined ? undefined : new ReplayStreamTarget(replay);
     const reader = new CollectionReader(
       {
         getFirstPage: (options) => {
@@ -516,13 +548,13 @@ export class CollectionExecution {
           if (inputIndexes === undefined) this.retention.release();
           else for (const index of inputIndexes) this.retention.release(index);
         }
-        if (target !== undefined) replay!.release(target);
+        target?.close();
         if (this.primary === reader) this.primaryClaimed = false;
         this.checkFinished();
       },
       () => {
         this.readers.get(reader)?.readers?.delete(reader);
-        if (target !== undefined) replay!.activate(target);
+        target?.claim();
         if (this.primary === reader) this.primaryClaimed = true;
       },
       this.preparation.maxPrefixLength,
@@ -533,6 +565,7 @@ export class CollectionExecution {
       isPrimary && this.retention !== undefined
         ? (page) => this.retention?.accepted(page)
         : undefined,
+      target,
     );
     if (this.primary === undefined) {
       this.primary = reader;

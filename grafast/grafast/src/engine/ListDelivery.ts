@@ -6,7 +6,20 @@ export const EMPTY_ROWS: readonly never[] = Object.freeze([]);
 
 export const $$listContinuation = Symbol("listContinuation");
 
+/** An active reader participating in the shared page/batch barrier. */
+export interface ReplayTarget {
+  readonly group: object;
+  suspend(): void;
+  resume(): void;
+}
+
+export interface ReplayAncestors {
+  readonly target: ReplayTarget;
+  readonly parent: ReplayAncestors | undefined;
+}
+
 export interface ListDelivery {
+  readonly replayTarget?: ReplayTarget;
   claim?(): void;
   nextBatch(): PromiseOrDirect<readonly CollectionPageEntry<any>[]>;
   hasMore(index: number): boolean;

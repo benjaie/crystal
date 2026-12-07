@@ -31,7 +31,11 @@ import type {
   SubsequentStreamSpec,
 } from "./engine/executeOutputPlan.ts";
 import { executeOutputPlan } from "./engine/executeOutputPlan.ts";
-import type { ListDelivery } from "./engine/ListDelivery.ts";
+import type {
+  ListDelivery,
+  ReplayAncestors,
+  ReplayTarget,
+} from "./engine/ListDelivery.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import { POLYMORPHIC_ROOT_PATH } from "./engine/OperationPlan.ts";
 import type { OutputPlan } from "./engine/OutputPlan.ts";
@@ -284,10 +288,12 @@ function outputBucket(
   path: readonly (string | number)[],
   asString: boolean,
   nonNull = false,
+  replayAncestors?: ReplayAncestors,
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 >*/ {
   const root: PayloadRoot = {
+    replayAncestors,
     errorBehavior: requestContext.onError,
     errors: [],
     queue: [],
@@ -1279,6 +1285,22 @@ async function processStream(
   prefixWork: Set<PromiseLike<void>> | undefined,
 ): Promise<void> {
   const delivery = specs[0].continuation.delivery;
+  const target = delivery.replayTarget;
+  let suspended: Set<ReplayTarget> | undefined;
+  if (target !== undefined) {
+    for (const spec of specs) {
+      const parent = spec.replayAncestors;
+      for (let link = parent; link !== undefined; link = link.parent) {
+        if (link.target.group === target.group && link.target !== target) {
+          (suspended ??= new Set()).add(link.target);
+        }
+      }
+      spec.replayAncestors = { target, parent };
+    }
+    if (suspended !== undefined) {
+      for (const ancestor of suspended) ancestor.suspend();
+    }
+  }
   let active = specs;
   try {
     if (prefixWork !== undefined) {
@@ -1300,6 +1322,7 @@ async function processStream(
       let completed: CompletedResult[] = [];
       let incremental: IncrementalResult[] = [];
       const nested: PayloadRoot = {
+        replayAncestors: undefined,
         errorBehavior: requestContext.onError,
         errors: [],
         streams: [],
@@ -1422,6 +1445,7 @@ async function processStream(
               path,
               asString,
               spec.nonNullItem,
+              spec.replayAncestors,
             );
             if (
               result === null &&
@@ -1504,6 +1528,9 @@ async function processStream(
       active = next;
     }
   } finally {
+    if (suspended !== undefined) {
+      for (const ancestor of suspended) ancestor.resume();
+    }
     delivery.close();
   }
 }
@@ -1591,6 +1618,8 @@ function processSingleDeferred(
         requestContext,
         spec.path,
         asString,
+        false,
+        spec.replayAncestors,
       );
       publisher.finishDefer(
         spec,

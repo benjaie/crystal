@@ -7,7 +7,11 @@ import { isDev } from "../dev.ts";
 import type { DeferUsage } from "../graphqlCollectFields.ts";
 import type { ErrorBehavior, JSONValue } from "../interfaces.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
-import type { ListContinuation, ListDelivery } from "./ListDelivery.ts";
+import type {
+  ListContinuation,
+  ListDelivery,
+  ReplayAncestors,
+} from "./ListDelivery.ts";
 import type { OutputPlan } from "./OutputPlan.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
@@ -30,6 +34,7 @@ export type OutputPath = Array<string | number>;
  * @internal
  */
 export interface PayloadRoot {
+  replayAncestors: ReplayAncestors | undefined;
   errorBehavior: ErrorBehavior;
 
   /**
@@ -73,6 +78,7 @@ export interface SubsequentPayloadSpec {
 
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
+  replayAncestors: ReplayAncestors | undefined;
   path: ReadonlyArray<string | number>;
   /** Transferred to the defer batch when this position is scheduled. */
   parentBucket: Bucket | null;
@@ -87,6 +93,7 @@ export interface SubsequentStreamSpec {
 
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
+  replayAncestors: ReplayAncestors | undefined;
   path: ReadonlyArray<string | number>;
   inputs: BucketInputs;
   itemLayer: LayerPlan;
