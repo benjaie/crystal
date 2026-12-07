@@ -578,7 +578,11 @@ has terminated:
 3. If supplied, `onClose()` is called exactly once if and only if Gra*fast*
    invoked `onPrepare`. Entering `onPrepare` counts even if it throws. A spec
    that omits `onPrepare` can serve reads and is destroyed without a close call.
-4. Destruction is terminal. Any `onClose` call precedes `onDestroy`. Once
+4. Once Gra*fast* calls `onClose()`, the only call it can still make is
+   `onDestroy()`, if supplied. This rules out further calls to `getData()`,
+   `getFirstPage()` and any page's `next()`, including a continuation returned
+   by a read that finishes after close.
+5. Destruction is terminal. Any `onClose` call precedes `onDestroy`. Once
    destruction begins, Gra*fast* makes no further calls to the spec or its page
    continuations. This also holds when `onDestroy` is absent.
 
