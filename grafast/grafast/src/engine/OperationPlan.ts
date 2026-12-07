@@ -95,8 +95,10 @@ import { constant, ConstantStep } from "../steps/constant.ts";
 import { isSkippableEach } from "../steps/each.ts";
 import {
   graphqlResolver,
+  GraphQLResolverStep,
   graphqlResolveType,
 } from "../steps/graphqlResolver.ts";
+import { iterable } from "../steps/iterable.ts";
 import { timeSource } from "../timeSource.ts";
 import type { Sudo } from "../utils.ts";
 import {
@@ -2295,12 +2297,14 @@ export class OperationPlan {
             ? `#${streamDetails.initialCount.id}|${streamDetails.if.id}|${streamDetails.label.id}`
             : ""
         }]`;
+      const emulateList =
+        resolverEmulation || $step instanceof GraphQLResolverStep;
       const $list = withGlobalLayerPlan(
         parentLayerPlan,
         polymorphicPaths,
         listItemPlanningPath,
         null,
-        itemsOrStep,
+        emulateList ? resolverList : itemsOrStep,
         null,
         $step,
       );
@@ -2355,7 +2359,7 @@ export class OperationPlan {
         listDepth,
         stream,
         locationDetails,
-        resolverEmulation,
+        resolverEmulation: emulateList,
       };
       this.queueNextLayer(this.planListItem, itemDetails);
       if (
@@ -5893,4 +5897,8 @@ function intersectPolyPaths(
     }
   }
   return set;
+}
+
+function resolverList(source: Step) {
+  return iterable(source).items();
 }
