@@ -960,8 +960,22 @@ final `hasNext: false` once all pending work is accounted for.
 `PgStmtBaseStep` inherits from `MaterializableCollectionStep`, so both
 `PgSelectStep` and `PgUnionAllStep` yield a GMC for ordinary and incremental
 execution. PostgreSQL item selections retain their type-specific planning
-behaviour. A PostgreSQL helper that needs a value within the metadata's `m`
-property can select it with `access(super.getMeta(), ["m", key])`.
+behaviour. At plan time, `$pgSelect.setMeta(key, value)` sets an initial value
+and `$pgSelect.getMetaRaw(key)` reads it directly. At execution time, the query
+builder starts with a shallow copy of the plan-time metadata.
+`queryBuilder.setMeta(key, value)` can add or override a key in that copy, and
+`queryBuilder.getMetaRaw(key)` reads its current value. `$pgSelect.getMeta(key)`
+returns a step at plan time that yields the final value for that execution. The
+keyed helper uses `super.getMeta()` to select the whole synchronous GMC metadata
+object, then looks up the key in the query-builder namespace. For example, with
+the internal namespace named `m`, the following paths can coexist:
+
+```ts
+gmc.meta.m.cursorDetails; // Caller value, including any query-builder override
+gmc.meta.cursorDetails; // PostgreSQL descriptor requested by cursorForItem()
+```
+
+The property name `m` is internal to `@dataplan/pg`.
 
 `PgUnionAllStep` can materialize the union inside its GMC. It executes the
 batched query once, applies each parent's pagination bounds and ordering, and
