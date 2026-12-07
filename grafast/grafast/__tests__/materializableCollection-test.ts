@@ -1516,6 +1516,7 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
 
 it("projects a deferred full list while its streamed aliases are paused on the initial payload", async () => {
   const tail = Promise.withResolvers<void>();
+  let onTail: (() => void) | undefined;
   const projected = Promise.withResolvers<void>();
   const opened: (number | null)[][] = [];
   let readers: string | undefined;
@@ -1535,6 +1536,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
             results: [rows.slice(0, requiredPrefixLength)],
             next({ targetItemCount }) {
               hints.push(targetItemCount);
+              onTail?.();
               return tail.promise.then(() => ({
                 results: [rows.slice(requiredPrefixLength)],
                 next: false as const,
@@ -1567,11 +1569,12 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs:
-      "type Query { box: Box! } type Box { rows: [Int!]!, allRows: [Int!]! }",
+      "type Query { box: Box! } type Box { rows: [Int!]!, allRows: [Int!]!, fast: Int! }",
     objects: {
       Query: { plans: { box: () => new Box() } },
       Box: {
         plans: {
+          fast: () => constant(7),
           rows: ($box: Box) => $box.items(),
           allRows: ($box: Box) =>
             lambda($box.items(), (rows) => {
@@ -1632,6 +1635,31 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   assert.equal(readers, "materializeOnly");
   assert.deepEqual(opened, [[0, Infinity]]);
   assert.equal(destroyed, 2);
+
+  // Fill the result queue before the deferred full list becomes runnable.
+  const draining = Promise.withResolvers<void>();
+  onTail = draining.resolve;
+  const siblings = Array.from(
+    { length: 8 },
+    (_, i) => `... @defer { f${i}: fast }`,
+  );
+  const paused = await grafast({
+    schema,
+    source: `{ box { rows @stream(initialCount: 2) ${siblings.join(" ")} ... @defer { allRows } } }`,
+  });
+  assert.ok(Symbol.asyncIterator in paused);
+  try {
+    await draining.promise;
+    const composed = new IncrementalResult();
+    for await (const packet of paused) composed.apply(packet);
+    composed.assertComplete();
+    assert.deepEqual(composed.errors, []);
+    assert.deepEqual(composed.data.box.allRows, rows);
+    assert.deepEqual(composed.data.box.rows, rows);
+    assert.equal(destroyed, 3);
+  } finally {
+    await paused.return(undefined);
+  }
 });
 
 it("delivers an overlapping response key once and preserves independent deferred work", async () => {

@@ -191,6 +191,10 @@ export abstract class MaterializableCollectionStep<
         if (step.layerPlan.deferBoundaryDepth > this.layerPlan.depth) {
           initialRows.sharedRows = "stream";
           step.sharedRows = "full";
+          const layer = step.layerPlan;
+          if (layer.reason.type === "defer") {
+            (layer.materializeCollectionIds ??= []).push(this.id);
+          }
           readers--;
         }
       }
