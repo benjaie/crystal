@@ -113,7 +113,7 @@ graph TD
     PgClassExpression290{{"PgClassExpression[290∈4] ➊<br />ᐸ__single_t...ems__.”id”ᐳ<br />ᐳSingleTableDivider"}}:::plan
     PgClassExpression290 --> List291
     List394{{"List[394∈4] ➊<br />ᐸ393,36ᐳ<br />ᐳSingleTableDivider"}}:::plan
-    Access393{{"Access[393∈4] ➊^<br />ᐸ392.m.joinDetailsFor295ᐳ"}}:::plan
+    Access393{{"Access[393∈4] ➊<br />ᐸ392.m.joinDetailsFor295ᐳ<br />ᐳSingleTableDivider"}}:::plan
     PgSelectSingle36{{"PgSelectSingle[36∈4] ➊^<br />ᐸsingle_table_itemsᐳ"}}:::plan
     Access393 & PgSelectSingle36 --> List394
     First34{{"First[34∈4] ➊^"}}:::plan
@@ -135,7 +135,7 @@ graph TD
     PgInlineCollection396 --> PgSelectRows300
     PgSelectSingle301{{"PgSelectSingle[301∈4] ➊^<br />ᐸsingle_table_itemsᐳ"}}:::plan
     First299 --> PgSelectSingle301
-    __Meta392[["__Meta[392∈4] ➊<br />ᐳSingleTableDivider"]]:::plan
+    __Meta392[["__Meta[392∈4] ➊^"]]:::plan
     PgSelect30 --> __Meta392
     __Meta392 --> Access393
     Lambda395{{"Lambda[395∈4] ➊^<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan

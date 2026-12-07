@@ -1228,6 +1228,7 @@ export function stepsAreInSamePhase(ancestor: Step, descendent: Step) {
         // together (generally).
         return false;
       }
+      case "streamBranch":
       case "listItem": {
         // The parent delivers the list. Each batch runs its own item steps.
         continue;
@@ -1272,6 +1273,7 @@ export function isPhaseTransitionLayerPlan(
     case "polymorphicPartition":
     case "root":
     case "nullableBoundary":
+    case "streamBranch":
     case "subroutine":
     case "combined": // TODO: CHECK ME!
     case "mutationField": {

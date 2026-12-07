@@ -32,6 +32,7 @@ export type GrafastPlanBucketReasonJSONv1 =
   | GrafastPlanBucketReasonRootJSONv1
   | GrafastPlanBucketReasonNullableFieldJSONv1
   | GrafastPlanBucketReasonListItemJSONv1
+  | { type: "streamBranch" }
   | GrafastPlanBucketReasonSubscriptionJSONv1
   | GrafastPlanBucketReasonMutationFieldJSONv1
   | GrafastPlanBucketReasonDeferJSONv1

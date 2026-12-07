@@ -307,8 +307,12 @@ during implementation. Keeping a selection alongside its producer gives the
 executor a straightforward place to write its values and flags. For any other
 placement, establish how each destination receives the value for the correct
 producer invocation and input position, including when a deferred bucket does
-not yet exist. Preserve the advertised keyed-data schedule. Record the movement
-rules chosen for each selector and the cases that justify them.
+not yet exist. For example, if a deferred `endCursor` is the only use of
+`lastItem` and its advertised phase is `afterComplete`, moving its selector must
+preserve that floor. Calling `getData("lastItem")` in the initial phase could
+force the producer to fetch the entire collection before delivering the prefix.
+Record the movement rules chosen for each selector and the cases that justify
+them.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
@@ -788,7 +792,15 @@ Push work used by only 1 branch back into that branch wherever its dependencies
 allow. Include uses by output plans and descendant layers when determining
 placement. Preserve side-effect ordering, type conditions and defer timing. In
 particular, work used only by a delayed branch must not start early just because
-its inputs are available.
+its inputs are available. Test placement with an author lookup used by both
+aliases and a score calculated from that author in only the delayed alias. The
+lookup should execute once per item batch. Reading the author ID should be able
+to finish while the score is pending. The same test should hold when the score
+is reached through an ordinary child list. Also check a branch-exclusive
+asynchronous lookup whose inputs are unary, such as the unit used to display the
+score. Moving it above the streamed list could delay the initial payload even
+with an empty prefix. A `streamBranch` preserves the positions of its parent, so
+pushing that lookup into the branch preserves its unary execution.
 
 Finish the nested execution spawned by a streamed item batch before admitting
 the next batch for that stream. This includes nested streams and defers,

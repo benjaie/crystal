@@ -1308,46 +1308,24 @@ async function processStream(
           );
           const state = bucket.sharedState;
           let waiting = false;
-          let publishReady: (() => void) | undefined;
-          if (projections.size > 1) {
-            const ready = new Map<number, Set<number>>();
-            publishReady = () => {
-              for (const [plan, group] of projections) {
-                let complete = true;
-                for (const [id, steps] of plan.getStreamDependencies()) {
-                  // Includes empty child buckets skipped by this execution.
-                  if (state._doneBucketIds.has(id)) continue;
-                  const values = ready.get(id);
-                  if (values === undefined || !steps.isSubsetOf(values)) {
-                    complete = false;
-                    break;
-                  }
-                }
-                if (!complete) continue;
-                projections.delete(plan);
-                for (const spec of group) project(spec);
-              }
-              flush();
-            };
-            state.stepsCompleted = (layerId, ids) => {
-              let values = ready.get(layerId);
-              if (values === undefined)
-                ready.set(layerId, (values = new Set()));
-              for (const id of ids) values.add(id);
-              if (waiting) publishReady!();
-            };
+          for (const [plan, group] of projections) {
+            const branch = plan.layerPlan.ancestry[layer.depth + 1];
+            if (branch?.reason.type !== "streamBranch") continue;
+            (state.streamBranches ??= new Map()).set(branch.id, () => {
+              projections.delete(plan);
+              for (const spec of group) project(spec);
+              if (waiting) flush();
+            });
           }
           const execution = executeBucket(bucket, requestContext);
           if (isPromiseLike(execution)) {
             waiting = true;
-            publishReady?.();
             layerWork.push(Promise.resolve(execution).then(finish));
           } else {
             finish();
           }
           function finish() {
-            waiting = false;
-            state.stepsCompleted = undefined;
+            state.streamBranches = undefined;
             for (const group of projections.values()) {
               for (const spec of group) project(spec);
             }

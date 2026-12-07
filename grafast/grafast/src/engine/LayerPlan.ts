@@ -104,6 +104,12 @@ export interface LayerPlanReasonListItem {
   streamTail: boolean;
 }
 
+/** An independently scheduled selection over the shared list-item positions. */
+export interface LayerPlanReasonStreamBranch {
+  type: "streamBranch";
+  parentLayerPlan: LayerPlan;
+}
+
 /** Non-branching, deferred */
 export interface LayerPlanReasonSubscription {
   type: "subscription";
@@ -215,6 +221,7 @@ export type LayerPlanReason =
   | LayerPlanReasonRoot
   | LayerPlanReasonNullableField
   | LayerPlanReasonListItem
+  | LayerPlanReasonStreamBranch
   | LayerPlanReasonSubscription
   | LayerPlanReasonMutationField
   | LayerPlanReasonDefer
@@ -648,7 +655,8 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     const { copyStepIds } = this;
     const store: Bucket["store"] = new Map();
     const polymorphicPathList: (string | null)[] =
-      this.reason.type === "mutationField"
+      this.reason.type === "mutationField" ||
+      this.reason.type === "streamBranch"
         ? (parentBucket.polymorphicPathList as string[])
         : [];
     const polymorphicType =
@@ -882,6 +890,7 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
         break;
       }
+      case "streamBranch":
       case "mutationField": {
         // This is a 1-to-1 map, so we can mostly just copy from parent bucket
         size = parentBucket.size;

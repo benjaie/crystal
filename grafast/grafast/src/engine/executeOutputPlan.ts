@@ -108,9 +108,9 @@ export function executeOutputPlan(
   }
   if (isDev) {
     assert.strictEqual(
-      bucket.isComplete || bucket.sharedState.stepsCompleted !== undefined,
+      bucket.isComplete,
       true,
-      "Output requires a completed bucket or tracked stream dependencies",
+      "Output requires a completed bucket",
     );
   }
   // PERF: feels like this path could be done more efficiently

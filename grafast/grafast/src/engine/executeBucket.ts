@@ -140,8 +140,6 @@ export function executeBucket(
       keysets,
       options,
     );
-  const completed = bucket.sharedState.stepsCompleted;
-  completed?.(bucket.layerPlan.id, store.keys());
   const phaseCount = phases.length;
 
   // Like a `for(i = 0; i < phaseCount; i++)` loop with some `await`s in it, except it does promise
@@ -402,7 +400,6 @@ export function executeBucket(
         }
         const { flags, results } = internalResult;
         const count = step._isUnary ? 1 : size;
-        let stepPromises: PromiseLike<void>[] | undefined;
         for (let dataIndex = 0; dataIndex < count; dataIndex++) {
           const val = results[dataIndex];
           const valFlags = flags[dataIndex];
@@ -421,20 +418,7 @@ export function executeBucket(
                   (error) =>
                     bucket.setResult(step, dataIndex, error, FLAG_ERROR),
                 );
-          if (completion !== undefined) {
-            if (completed !== undefined) (stepPromises ??= []).push(completion);
-            else (promises ??= []).push(completion);
-          }
-        }
-        if (completed !== undefined) {
-          if (stepPromises === undefined)
-            completed(bucket.layerPlan.id, [step.id]);
-          else
-            (promises ??= []).push(
-              Promise.all(stepPromises).then(() =>
-                completed(bucket.layerPlan.id, [step.id]),
-              ),
-            );
+          if (completion !== undefined) (promises ??= []).push(completion);
         }
       }
 
@@ -650,10 +634,6 @@ export function executeBucket(
           }
         }
       }
-      completed?.(
-        bucket.layerPlan.id,
-        phase.unbatchedSyncAndSafeSteps.map(({ step }) => step.id),
-      );
       return next();
     };
 
@@ -1118,7 +1098,6 @@ function markLayerPlanAsDone(
     );
   }
   sharedState._doneBucketIds.add(layerPlan.id);
-  if (bucket === null) sharedState.stepsCompleted?.(layerPlan.id, []);
 
   const childPromises: PromiseLike<any>[] = [];
 
@@ -1147,6 +1126,7 @@ function markLayerPlanAsDone(
     )
       continue;
     switch (childLayerPlan.reason.type) {
+      case "streamBranch":
       case "nullableBoundary":
       case "listItem":
       case "polymorphic":
@@ -1163,8 +1143,13 @@ function markLayerPlanAsDone(
                 childLayerPlan,
                 null,
               );
+        const publish = sharedState.streamBranches?.get(childLayerPlan.id);
         if (isPromiseLike(result)) {
-          childPromises.push(result);
+          childPromises.push(
+            publish === undefined ? result : result.then(publish),
+          );
+        } else {
+          publish?.();
         }
         break;
       }
@@ -1268,7 +1253,7 @@ function makeSharedState(
 
   return {
     collectionScope,
-    stepsCompleted: undefined,
+    streamBranches: undefined,
     _doneBucketIds,
     _retainedBuckets: new Map(),
     retain(bucket) {
