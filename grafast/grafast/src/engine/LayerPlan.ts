@@ -346,6 +346,7 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
    */
   public copyStepIds: number[] = [];
   public collectionCopyIds: number[] = [];
+  public waitForCollectionIds: number[] | undefined;
   public collectionDataSteps: __DataStep<unknown>[] | undefined;
 
   /** @internal */

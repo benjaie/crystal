@@ -750,7 +750,10 @@ schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can
 have all its inputs, yet calling `getData("lastItem")` now could force the
 producer to fetch and retain the whole collection. With an `afterComplete`
 floor, wake that bucket when the sibling GMC finishes fetching or terminates. It
-occupies no execution slot while waiting. If the bucket itself is needed to
+occupies no execution slot while waiting. Its other fields also wait. Once the
+terminal page arrives, the defer can publish even if the last streamed item is
+still awaiting projection. A defer that can open a reader or start a full-list
+read of that GMC must remain runnable. If the bucket itself is needed to
 reach that milestone, account for the earlier call when assigning the key's
 floor before preparation. Once the bucket's output is ready, enqueue it
 alongside stream results. The `streamAndMaterialize` source still drains eagerly

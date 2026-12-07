@@ -102,7 +102,7 @@ export abstract class MaterializableCollectionStep<
       );
     }
     const dataKeys = new Map<CollectionDataKey<TData>, CollectionDataPhase>();
-    const deferredGroups = new Map<number, CollectionDataPhase>();
+    const deferredGroups = new Map<LayerPlan, CollectionDataPhase>();
     const dataUses = new Map<__DataStep<unknown>, Set<LayerPlan>>();
     let hasStream = false;
     let hasFull = false;
@@ -170,7 +170,7 @@ export abstract class MaterializableCollectionStep<
         dataUses.set(step, uses);
         for (const layer of uses) {
           if (!independentDataGroup(layer, this.layerPlan)) continue;
-          const group = layer.ancestry[layer.deferBoundaryDepth].id;
+          const group = layer.ancestry[layer.deferBoundaryDepth];
           if (step.hint === "complete")
             deferredGroups.set(group, "afterComplete");
           else if (step.hint === "firstItem" && !deferredGroups.has(group))
@@ -211,7 +211,7 @@ export abstract class MaterializableCollectionStep<
         let phase: CollectionDataPhase = "any";
         if (initialRows !== undefined || upfrontFull) {
           if (independentDataGroup(layer, this.layerPlan)) {
-            const group = layer.ancestry[layer.deferBoundaryDepth].id;
+            const group = layer.ancestry[layer.deferBoundaryDepth];
             phase = deferredGroups.get(group) ?? "any";
           } else if (step.hint === "firstItem") {
             phase = "afterFirstPage";
@@ -225,6 +225,27 @@ export abstract class MaterializableCollectionStep<
         )
           dataKeys.set(key, phase);
       }
+    }
+    // A defer can wait passively for an active sibling stream. Keep it runnable
+    // if it can open another reader or start materializing this collection.
+    if (initialRows !== undefined && deferredGroups.size > 0) {
+      const waiting = new Set<LayerPlan>();
+      for (const [step, uses] of dataUses) {
+        if (
+          dataKeys.get(step.key as CollectionDataKey<TData>) !== "afterComplete"
+        )
+          continue;
+        for (const layer of uses)
+          waiting.add(layer.ancestry[layer.deferBoundaryDepth]);
+      }
+      for (const { step } of this.dependents) {
+        if (step instanceof __RowsStep) {
+          for (const ancestor of step.layerPlan.ancestry)
+            waiting.delete(ancestor);
+        }
+      }
+      for (const group of waiting)
+        (group.waitForCollectionIds ??= []).push(this.id);
     }
     if (Array.from(dataKeys.values()).includes("afterFirstPage"))
       this.prefixLength = Math.max(this.prefixLength, 1);

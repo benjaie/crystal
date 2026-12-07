@@ -78,12 +78,16 @@ export class CollectionReader<TItem> {
     if (!this.started && !this.closed) return this.readPage(0, target);
   }
 
+  /** Wakes on the terminal page or when the stream relinquishes the reader. */
+  waitForStream() {
+    if (!this.closed)
+      return (this.complete ??= Promise.withResolvers<void>()).promise;
+  }
+
   completeForData(waitForItems: boolean): PromiseOrDirect<void> {
     if (this.closed) return;
     if (waitForItems)
-      return (this.complete ??= Promise.withResolvers<void>()).promise.then(
-        () => this.completeForData(false),
-      );
+      return this.waitForStream()!.then(() => this.completeForData(false));
     if (!this.collecting) {
       this.discardItems = true;
       this.rows = [];
