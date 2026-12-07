@@ -771,6 +771,13 @@ Bound work in flight and completed results awaiting delivery across the request.
 Leave room for work already admitted to enqueue its results. Resume admitting
 work as the client frees capacity, even with other results queued.
 
+For deferred buckets, start with a capacity of 4 per result iterator. Count each
+executing defer bucket and each queued payload towards that capacity. A bucket
+takes a slot once its collection milestones are met and releases it after
+publishing its own contribution. Its descendants can then use that slot. This
+bounds sibling I/O and gives a paused client a bounded backlog from defers,
+while preserving batching across positions of the same defer layer.
+
 Data dependencies determine when a bucket **can** run. Gra*fast* can also
 schedule it for a cheaper time. For example, a deferred `pageInfo` bucket can
 have all its inputs, yet calling `getData("lastItem")` now could force the
