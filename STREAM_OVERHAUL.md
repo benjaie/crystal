@@ -501,11 +501,11 @@ preserves its items. A flagged error at a parent index ends that list with a
 collection error. Ignore all subsequent entries for an already closed index.
 
 After accepting a page's entries, `next: false` closes every remaining list.
-Each read must contribute at least 1 item to a previously open list or leave
-**all** lists closed. The sole exception is the initial zero-prefix presence
-read. Closing a list while returning nothing for a still-open sibling is
-insufficient progress. Once every list is closed, deliver any buffered items
-without another fetch.
+Each read must add at least 1 item to an open list or close at least 1 open
+list. A page can therefore close Alice's list while returning an empty array for
+Bob's still-open list. Repeating that page would make no progress because
+Alice's list is already closed. The initial zero-prefix presence read is exempt.
+Once every list is closed, deliver any buffered items without another fetch.
 
 For example, following a presence read that established two present lists and a
 third null list:
