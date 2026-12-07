@@ -328,9 +328,9 @@ the surviving producer reuse the surviving selections.
 A keyed selection has the same step ID in every delivery group. When only
 deferred consumers use the key, their buckets populate that ID from the shared
 GMC read. A descendant can copy the result from an ancestor that already needs
-it. Include output-plan and bucket inputs when finding the consumers. Hoisting
-a synchronous calculation of `endCursor` across its defer would also bring
-forward its `lastItem` read, so keep that calculation behind the boundary.
+it. Include output-plan and bucket inputs when finding the consumers. Hoisting a
+synchronous calculation of `endCursor` across its defer would also bring forward
+its `lastItem` read, so keep that calculation behind the boundary.
 
 When `optimize()` replaces a `MaterializableCollectionStep`, its replacement
 must also be a `MaterializableCollectionStep`. Check this before rewiring
@@ -352,9 +352,9 @@ materializes it itself so Gra*fast* can index the array directly. Deprecate
 async iterables yielded by ordinary steps in list positions. Remove this option
 from the public TypeScript list result types immediately. For one release, warn
 the first time each step instance yields an async iterable and materialize it.
-Ask users who encounter the warning to report their use case. In the next release, report an execution error on every occurrence. In the
-following release, remove the experimental async iterable handling from this
-path.
+Ask users who encounter the warning to report their use case. In the next
+release, report an execution error on every occurrence. In the following
+release, remove the experimental async iterable handling from this path.
 
 An ordinary `execute()` completes the whole list up front, with or without
 `@stream`. Gra*fast* settles every promise in a list array. During the
@@ -363,8 +363,8 @@ the requested page boundary, including any requested lookahead, before yielding
 the page as an array. Its pagination parameters describe the page independently
 of stream delivery. Each iterator result must supply the item itself. Preserve
 an iterable object's identity in an ordinary object position. A streamed
-list-item layer can project and deliver the materialized items in batches. Only a
-GMC can fetch further source items between batches.
+list-item layer can project and deliver the materialized items in batches. Only
+a GMC can fetch further source items between batches.
 
 `IterableStep` is a public `MaterializableCollectionStep`. The plan helper
 `iterable($source)` takes a step that yields an array, a synchronous or async
@@ -798,15 +798,15 @@ checks of output readiness. A single projection can run directly on the item
 layer.
 
 Plan the list field in its enclosing layer, where its parent inputs are
-available. Record `@stream` delivery demand on the list field's output plan.
-The `listItem` layer introduces `__ItemStep`. Start planning each independently
+available. Record `@stream` delivery demand on the list field's output plan. The
+`listItem` layer introduces `__ItemStep`. Start planning each independently
 scheduled stream's item selection in its own `streamBranch`, using that shared
-item step. The branch marks the point at which that stream can publish its
-items independently. Eligible steps can hoist through it. For example, if both
-aliases select the same author lookup for a post, the lookups can hoist into
-`listItem`, deduplicate and execute once per item batch. A lookup that depends
-on the post must stay at or below the layer that introduces it. The branches
-keep their own output plans and pending IDs when their lookup steps deduplicate.
+item step. The branch marks the point at which that stream can publish its items
+independently. Eligible steps can hoist through it. For example, if both aliases
+select the same author lookup for a post, the lookups can hoist into `listItem`,
+deduplicate and execute once per item batch. A lookup that depends on the post
+must stay at or below the layer that introduces it. The branches keep their own
+output plans and pending IDs when their lookup steps deduplicate.
 
 Push work used by only 1 branch back into that branch wherever its dependencies
 allow. Include uses by output plans and descendant layers when determining
@@ -1095,7 +1095,12 @@ manages the rows it retains; the producer owns its internal buffers.
   second field has not started while the defer is pending, even after the first
   field's initial payload and final list item are available. Release the gate
   and assert that all incremental work for the first field completes before the
-  second field starts.
+  second field starts. The operation's initial payload includes the upfront
+  selections of both fields. This leaves a delivery choice for the earlier
+  field. Gra*fast* can retain its incremental patches until the initial payload
+  is ready, or include its completed result in the initial payload. Either
+  choice retains data while the next field executes. A producer that relies on
+  bounded retention must be able to detect this in `onPrepare`.
 - For the subscription executor, queue 2 events on the same subscription. Stream
   a list from the first event and hold a nested defer open on its final item.
   With the second event available and the client still pulling, verify that its
