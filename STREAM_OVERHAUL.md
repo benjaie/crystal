@@ -1359,8 +1359,11 @@ First request a selection from inside a delayed `streamBranch` and check that
 `withMyLayerPlan()` creates it in the producer's layer. Exercise a producer that
 actually hoists. After optimisation, verify that each surviving selection
 receives the correct values and flags, including through polymorphic filtering
-and delayed branch replay. Check that shared item work executes once per batch
-and that work used only by the delayed branch waits for activation.
+and delayed branch replay. Give both aliases the same producer instance and
+count source page reads and shared lookup executions separately. Repeat with
+the second alias inside a defer. Each source page should be read once, each
+shared lookup should execute once per item batch, and work used only by the
+delayed branch should wait for activation.
 
 Once GMC execution is in place, review the step checks and fast paths for
 assumptions that require an ordinary step result. Add plan-time assertions for
