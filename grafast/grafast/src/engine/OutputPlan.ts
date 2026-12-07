@@ -211,6 +211,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
    */
   public child: OutputPlan | null = null;
   public streamTail: OutputPlan<OutputPlanTypeArray> | null = null;
+  public deliveryItemLayer: LayerPlan | undefined;
   public childIsNonNull = false;
   public stream: LayerPlanReasonListItemStream | undefined;
 
@@ -1307,10 +1308,9 @@ function makeArrayExecutor<TAsString extends boolean>(
           prefixOwner: undefined,
           path: mutablePath.slice(1),
           inputs: bucket,
-          itemLayer: getDirectLayerPlanChild(
-            bucket.layerPlan,
-            outputPlan.layerPlan,
-          ),
+          itemLayer:
+            (this.streamTail ?? this).deliveryItemLayer ??
+            getDirectLayerPlanChild(bucket.layerPlan, outputPlan.layerPlan),
           bucketIndex,
           outputPlan,
           label:

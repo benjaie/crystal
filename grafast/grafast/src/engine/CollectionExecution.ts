@@ -8,7 +8,8 @@ import type {
 } from "../materializableCollection.ts";
 import type { Step } from "../step.ts";
 import { arrayOfLength, consume, isPromiseLike } from "../utils.ts";
-import { CollectionReader } from "./CollectionReader.ts";
+import { CollectionReader, DISCARDED_ITEMS } from "./CollectionReader.ts";
+import type { StreamItemReplay } from "./replayStreamItems.ts";
 
 export interface CollectionPosition {
   readonly execution: CollectionExecution;
@@ -21,11 +22,29 @@ const executionsBySignal = new WeakMap<AbortSignal, Set<CollectionExecution>>();
  * planning, only the announced stream and defer positions can still run. */
 export class CollectionScope {
   owned: Set<CollectionExecution> | undefined;
+  replayParents: StreamItemReplay[] | undefined;
+  private borrowed: Set<CollectionExecution> | undefined;
+
+  borrow(collection: CollectionExecution) {
+    const borrowed = (this.borrowed ??= new Set());
+    if (!borrowed.has(collection)) {
+      collection.retain();
+      borrowed.add(collection);
+    }
+  }
   readers: Set<CollectionReader<any>> | undefined;
 
   finish() {
+    if (this.replayParents !== undefined) {
+      for (const parent of this.replayParents) parent.finishScope();
+      this.replayParents = undefined;
+    }
     if (this.readers !== undefined) {
       for (const reader of this.readers) reader.close();
+    }
+    if (this.borrowed !== undefined) {
+      for (const collection of this.borrowed) collection.release();
+      this.borrowed = undefined;
     }
     if (this.owned !== undefined) {
       for (const execution of this.owned) execution.finishScope();
@@ -111,6 +130,8 @@ export class CollectionExecution {
   private sharedRows: CollectionReader<any> | undefined;
   private holds = 0;
   private pageHolds = 0;
+  private anonymousHolds = 0;
+  private readonly replayHolds: number[] | undefined;
   private readonly readerLayers: ReadonlySet<number> | undefined;
   private firstPage:
     | ((
@@ -136,6 +157,14 @@ export class CollectionExecution {
     readerLayers?: ReadonlySet<number>,
   ) {
     this.readerLayers = readerLayers;
+    this.replayHolds =
+      count > 1 &&
+      preparation.mode === "streamWithReplay" &&
+      readerLayers !== undefined &&
+      replayReaders > 1 &&
+      replayReaders !== Infinity
+        ? arrayOfLength(count, 0)
+        : undefined;
     this.scope = scope;
     this.synchronousProducer = synchronousProducer;
     this.count = count;
@@ -363,6 +392,9 @@ export class CollectionExecution {
       this.preparation.maxPrefixLength,
       (result) => this.observe(result, "getFirstPage"),
       target === undefined ? undefined : () => replay!.requestNext(target),
+      this.primary === undefined && this.replayHolds !== undefined
+        ? (page) => this.discardSkippedItems(page)
+        : undefined,
     );
     if (this.primary === undefined) {
       this.primary = reader;
@@ -387,16 +419,51 @@ export class CollectionExecution {
     this.checkFinished();
   }
 
-  retain(layerId?: number) {
-    this.holds++;
-    if (layerId !== undefined && this.readerLayers?.has(layerId))
-      this.pageHolds++;
+  /** The primary has its own references to the accepted items. A delayed
+   * target at another input position only needs its part of this replay page. */
+  private discardSkippedItems(page: {
+    results: CollectionPage<any>["results"];
+  }) {
+    if (
+      this.firstPage === undefined ||
+      this.anonymousHolds > 0 ||
+      this.readers.size !== 1 ||
+      !this.readers.has(this.primary!) ||
+      this.scope.owned?.has(this)
+    )
+      return;
+    const { results } = page;
+    let kept: (typeof results)[number][] | undefined;
+    for (let i = 0; i < results.length; i++) {
+      const entry = results[i];
+      if (
+        this.replayHolds![i] === 0 &&
+        Array.isArray(entry) &&
+        entry.length > 0
+      ) {
+        (kept ??= results.slice())[i] = DISCARDED_ITEMS;
+      }
+    }
+    // sharePage owns the wrapper. The producer retains ownership of its arrays.
+    if (kept !== undefined) page.results = kept;
   }
 
-  release(layerId?: number) {
+  retain(layerId?: number, index?: number) {
+    this.holds++;
+    if (layerId === undefined) this.anonymousHolds++;
+    else if (this.readerLayers?.has(layerId)) {
+      this.pageHolds++;
+      if (this.replayHolds !== undefined) this.replayHolds[index!]++;
+    }
+  }
+
+  release(layerId?: number, index?: number) {
     this.holds--;
-    if (layerId !== undefined && this.readerLayers?.has(layerId))
+    if (layerId === undefined) this.anonymousHolds--;
+    else if (this.readerLayers?.has(layerId)) {
       this.pageHolds--;
+      if (this.replayHolds !== undefined) this.replayHolds[index!]--;
+    }
     this.checkFinished();
   }
 

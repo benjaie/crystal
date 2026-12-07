@@ -9,6 +9,9 @@ import type {
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
 import { EMPTY_ROWS, STREAM_BATCH_TARGET } from "./ListDelivery.ts";
 
+/** A replayed source page made progress at a position this target skips. */
+export const DISCARDED_ITEMS: readonly never[] = Object.freeze([]);
+
 const OPEN = 0;
 const CLOSED = 1;
 type ListState = typeof OPEN | typeof CLOSED | null | FlaggedValue<Error>;
@@ -24,6 +27,9 @@ export class CollectionReader<TItem> {
   > | null;
   private closed = false;
   private continuation: CollectionPage<TItem>["next"] = false;
+  private readonly acceptedTail:
+    | ((page: CollectionPage<TItem>) => void)
+    | undefined;
   private readonly minimumPrefix: number;
   private readonly beforeNext: (() => Promise<void> | undefined) | undefined;
   private readonly observe:
@@ -57,7 +63,9 @@ export class CollectionReader<TItem> {
     minimumPrefix = 0,
     observe?: <T>(result: PromiseOrDirect<T>) => PromiseOrDirect<T>,
     beforeNext?: () => Promise<void> | undefined,
+    acceptedTail?: (page: CollectionPage<TItem>) => void,
   ) {
+    this.acceptedTail = acceptedTail;
     this.minimumPrefix = minimumPrefix;
     this.observe = observe;
     this.beforeNext = beforeNext;
@@ -178,7 +186,10 @@ export class CollectionReader<TItem> {
         this.rows[i] = EMPTY_ROWS;
         this.offsets[i] = 0;
       }
-      if (Array.isArray(entry)) {
+      if (entry === DISCARDED_ITEMS) {
+        progressed = true;
+        if (done) this.states[i] = CLOSED;
+      } else if (Array.isArray(entry)) {
         if (entry.length > 0) progressed = true;
         if (!this.discardItems && entry.length === 0 && !this.started && done)
           this.rows[i] = entry;
@@ -212,6 +223,7 @@ export class CollectionReader<TItem> {
     this.continuation = next;
     this.buffered = this.started = true;
     if (this.open === 0) this.closeSource();
+    if (prefix === null) this.acceptedTail?.(page);
   }
 
   private fail(error: Error) {

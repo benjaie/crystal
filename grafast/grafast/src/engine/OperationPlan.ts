@@ -2633,7 +2633,106 @@ export class OperationPlan {
     }
   }
 
-  /** @internal */
+  private streamItemsByProducer:
+    | Map<Step, Map<LayerPlan, __ItemStep<any>>>
+    | undefined;
+
+  private mightReplayItems: boolean | undefined;
+
+  /** A later planning depth can introduce a second stream over this producer. */
+  private needsReplayCandidate(): boolean {
+    if (this.mightReplayItems !== undefined) return this.mightReplayItems;
+    let streams = 0;
+    let deferred = false;
+    const reachable: (OperationDefinitionNode | FragmentDefinitionNode)[] = [
+      this.operation,
+    ];
+    const visited = new Set<string>();
+    for (const node of reachable) {
+      graphql.visit(node, {
+        Argument: () => false,
+        VariableDefinition: () => false,
+        FragmentSpread: (spread) => {
+          const name = spread.name.value;
+          if (!visited.has(name)) {
+            visited.add(name);
+            const fragment = this.fragments[name];
+            if (fragment !== undefined) reachable.push(fragment);
+          }
+        },
+        Directive(directive) {
+          if (directive.name.value === "defer") deferred = true;
+          // A fragment can be spread at several delivery positions.
+          else if (directive.name.value === "stream")
+            streams += node.kind === "FragmentDefinition" ? 2 : 1;
+          if (deferred && streams >= 2) return graphql.BREAK;
+          return false;
+        },
+      });
+      if (deferred && streams >= 2) break;
+    }
+    return (this.mightReplayItems = deferred && streams >= 2);
+  }
+
+  private replayItem<T>(
+    $localItem: __ItemStep<T>,
+    delivery: Step,
+    planningPath: string,
+  ): __ItemStep<T> | undefined {
+    if (!(delivery instanceof __ListDeliveryStep)) return;
+    const rows = sudo(delivery).dependencies[0];
+    if (!(rows instanceof __RowsStep) || !this.needsReplayCandidate()) return;
+    const producer = sudo(rows).dependencies[0];
+    const reason = $localItem.layerPlan.reason;
+    if (reason.type !== "listItem") return;
+    const owner = reason.parentLayerPlan;
+    // Nullable and deferred layers preserve the originating parent's identity.
+    // A list expansion, type partition or phase with side effects starts a
+    // distinct group, even when a unary producer is visible on both sides.
+    let parentLayer = owner;
+    while (
+      parentLayer !== producer.layerPlan &&
+      (parentLayer.reason.type === "nullableBoundary" ||
+        parentLayer.reason.type === "defer")
+    ) {
+      parentLayer = parentLayer.reason.parentLayerPlan;
+    }
+    const producers = (this.streamItemsByProducer ??= new Map());
+    let items = producers.get(producer);
+    if (items === undefined) producers.set(producer, (items = new Map()));
+    const existing = items.get(parentLayer);
+    if (existing === undefined) {
+      items.set(parentLayer, $localItem);
+      return $localItem;
+    }
+    if (existing === $localItem) return $localItem;
+    const common = existing.layerPlan;
+    let shared = common.sharedStreamItems;
+    if (shared === undefined) {
+      const parentStep = withGlobalLayerPlan(
+        parentLayer,
+        polymorphicPathsForLayer(parentLayer),
+        planningPath,
+        null,
+        () => new __ValueStep(false),
+      );
+      this.stepTracker.setNonUnary(parentStep, []);
+      parentStep.streamItemTargets = new Map();
+      (parentLayer.replayParentSteps ??= []).push(parentStep);
+      this.stepTracker.addStepDependency(existing, { step: parentStep });
+      shared = common.sharedStreamItems = {
+        itemLayer: common,
+        parentStep,
+        targets: new Map(),
+        collectionIds: new Set(),
+        copyStepIds: [],
+      };
+    }
+    $localItem.layerPlan.sharedStreamItems = shared;
+    this.stepTracker.addStepDependency($localItem, { step: shared.parentStep });
+    return existing;
+  }
+
   private planListItem(details: PlanListItemDetails) {
     const {
       outputPlan: listOutputPlan,
@@ -2650,7 +2749,7 @@ export class OperationPlan {
       resolverEmulation,
     } = details;
 
-    const $__item = this.itemStepForListStep(
+    const $localItem = this.itemStepForListStep(
       parentLayerPlan,
       listItemPlanningPath,
       listOutputPlan.rootStep,
@@ -2658,12 +2757,32 @@ export class OperationPlan {
       stream,
       details.streamTail,
     );
+    const delivery = listOutputPlan.rootStep;
+    const replayItem =
+      stream === undefined || details.streamTail
+        ? undefined
+        : this.replayItem($localItem, delivery, listItemPlanningPath);
+    const $__item = replayItem ?? $localItem;
     const $sideEffect = $__item.layerPlan.latestSideEffectStep;
     try {
+      const needsBranch =
+        stream !== undefined &&
+        delivery instanceof __ListDeliveryStep &&
+        (replayItem !== undefined || delivery.demands.length > 1);
+      const branch = needsBranch
+        ? new LayerPlan(this, {
+            type: "streamBranch",
+            parentLayerPlan: $__item.layerPlan,
+          })
+        : undefined;
+      if (replayItem !== undefined && branch !== undefined) {
+        branch.streamItemHost = $localItem.layerPlan;
+        listOutputPlan.deliveryItemLayer = $localItem.layerPlan;
+      }
       let $item: Step;
       if (isListCapableStep($list)) {
         $item = withGlobalLayerPlan(
-          $__item.layerPlan,
+          replayItem !== undefined ? branch! : $__item.layerPlan,
           $__item.polymorphicPaths,
           listItemPlanningPath,
           null,
@@ -2679,16 +2798,6 @@ export class OperationPlan {
         polymorphicPaths,
       );
 
-      const delivery = listOutputPlan.rootStep;
-      const itemLayer =
-        stream !== undefined &&
-        delivery instanceof __ListDeliveryStep &&
-        delivery.demands.length > 1
-          ? new LayerPlan(this, {
-              type: "streamBranch",
-              parentLayerPlan: $__item.layerPlan,
-            })
-          : $item.layerPlan;
       this.queueNextLayer(this.planIntoOutputPlan, {
         outputPlan: listOutputPlan,
         path,
@@ -2696,7 +2805,7 @@ export class OperationPlan {
         polymorphicPaths: newPolymorphicPaths,
         parentStep: $item,
         positionType: nullableFieldType.ofType,
-        layerPlan: itemLayer,
+        layerPlan: branch ?? $item.layerPlan,
         selections,
         parentObjectType: null,
         responseKey: null,
@@ -3942,6 +4051,18 @@ export class OperationPlan {
       return;
     }
 
+    // An input supplied by a defer exists only in the activated branch.
+    const shared = step.layerPlan.streamItemHost?.sharedStreamItems;
+    if (
+      shared !== undefined &&
+      deps.some(
+        (dep) =>
+          dep.layerPlan !== shared.itemLayer &&
+          !shared.parentStep.layerPlan.canReadFrom(dep.layerPlan),
+      )
+    )
+      return;
+
     // All our checks passed, hoist it.
 
     // 1: adjust polymorphicPaths to fit new layerPlan
@@ -4606,6 +4727,15 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         }
         void targetStep.getAndFreezeIsUnary();
         currentLayerPlan.copyStepIds.push(dep.id);
+        if (
+          currentLayerPlan.streamItemHost !== undefined &&
+          currentLayerPlan.reason.type === "streamBranch" &&
+          dep.layerPlan !== currentLayerPlan.reason.parentLayerPlan &&
+          currentLayerPlan.streamItemHost.canReadFrom(dep.layerPlan)
+        ) {
+          currentLayerPlan = currentLayerPlan.streamItemHost;
+          continue;
+        }
         if (currentLayerPlan.reason.type === "combined") {
           const prev = currentLayerPlan as LayerPlan<LayerPlanReasonCombined>;
           currentLayerPlan = null;
@@ -5192,6 +5322,72 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
         isDev ? () => `${outputPlan} output plan root step` : null,
       );
     });
+
+    for (const host of this.stepTracker.layerPlans) {
+      const shared = host?.sharedStreamItems;
+      if (host == null || shared === undefined) continue;
+      const { itemLayer: source, parentStep } = shared;
+      ensurePlanAvailableInLayer(parentStep, host, null);
+      const targets = parentStep.streamItemTargets!;
+      for (const ancestor of host.ancestry.slice(
+        parentStep.layerPlan.depth + 1,
+      )) {
+        let list = targets.get(ancestor.id);
+        if (list === undefined) targets.set(ancestor.id, (list = []));
+        list.push(host);
+      }
+      if (source === host) {
+        for (const branch of source.children) {
+          const target = branch.streamItemHost;
+          if (target === undefined) continue;
+          let inputs = shared.targets.get(target);
+          if (inputs === undefined)
+            shared.targets.set(
+              target,
+              (inputs = { branches: [], copyStepIds: [] }),
+            );
+          inputs.branches.push(branch);
+          for (const id of branch.copyStepIds) {
+            const step = this.stepTracker.getStepById(id);
+            if (
+              step.layerPlan === source &&
+              step !== source.rootStep &&
+              !inputs.copyStepIds.includes(id)
+            ) {
+              inputs.copyStepIds.push(id);
+              if (step instanceof MaterializableCollectionStep)
+                shared.collectionIds.add(id);
+            }
+          }
+        }
+      }
+      // The first host can itself be inside a defer. Copy its branch-local
+      // inputs only there; any host can supply the shared calculation.
+      if (source === host) {
+        shared.copyStepIds.push(source.rootStep!.id);
+        for (const id of source.copyStepIds) {
+          if (
+            parentStep.layerPlan.canReadFrom(
+              this.stepTracker.getStepById(id).layerPlan,
+            )
+          )
+            shared.copyStepIds.push(id);
+        }
+      }
+    }
+
+    for (const host of this.stepTracker.layerPlans) {
+      const shared = host?.sharedStreamItems;
+      if (host == null || shared === undefined || host === shared.itemLayer)
+        continue;
+      for (const id of shared.copyStepIds)
+        if (id !== shared.itemLayer.rootStep!.id)
+          ensurePlanAvailableInLayer(
+            this.stepTracker.getStepById(id),
+            host,
+            null,
+          );
+    }
 
     for (const layerPlan of this.stepTracker.layerPlans) {
       if (layerPlan !== null) {

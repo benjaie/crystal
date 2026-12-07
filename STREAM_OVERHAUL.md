@@ -311,24 +311,26 @@ producer's layer plan even when a deferred field is the first caller. Repeated
 calls to the same accessor on that producer return the same step immediately,
 including across aliases and delivery groups.
 
-Explore hoisting and pushdown of `__DataStep`, `__MetaStep` and `__RowsStep`
-during implementation. Keeping a selection alongside its producer gives the
-executor a straightforward place to write its values and flags. If the producer
-hoists, try keeping its selectors with it and verify when each selected value is
-populated. `withMyLayerPlan()` establishes only the initial placement. Use the
-implementation and tests to decide which selectors can move independently,
-including whether pushdown helps a deferred consumer. For any other placement,
-establish how each destination receives the value for the correct producer
-invocation and input position, including when a deferred bucket does not yet
-exist. For example, if a deferred `endCursor` is the only use of `lastItem` and
-its advertised phase is `afterComplete`, moving its selector must preserve that
-floor. Calling `getData("lastItem")` in the initial phase could force the
-producer to fetch the entire collection before delivering the prefix. A producer
-and its keyed selection can hoist together when sibling `streamBranch` layers
-both need that key at the same time. For example, an author ID used directly by
-1 branch and as input to a score in the other can use a single batched data
-read. The score can still run in its own branch. Record the movement rules
-chosen for each selector and the cases that justify them.
+Choose hoisting and pushdown rules for `__DataStep`, `__MetaStep` and
+`__RowsStep` during implementation. A selector's placement and the phase in
+which Gra*fast* populates it are separate decisions. Keeping a selection
+alongside its producer gives the executor a straightforward place to write its
+values and flags. If the producer hoists, try keeping its selectors with it and
+verify when each selected value is populated. `withMyLayerPlan()` establishes
+only the initial placement. Use the implementation and tests to decide which
+selectors can move independently, including whether pushdown helps a deferred
+consumer. For any other placement, establish how each destination receives the
+value for the correct producer invocation and input position, including when a
+deferred bucket does not yet exist. For example, if a deferred `endCursor` is
+the only use of `lastItem` and its advertised phase is `afterComplete`, moving
+its selector must preserve that floor. Calling `getData("lastItem")` in the
+initial phase could force the producer to fetch the entire collection before
+delivering the prefix. A producer and its keyed selection can hoist together
+when sibling `streamBranch` layers both need that key at the same time. For
+example, an author ID used directly by 1 branch and as input to a score in the
+other can use a single batched data read. The score can still run in its own
+branch. Record the movement rules chosen for each selector and the cases that
+justify them.
 
 Two distinct producer steps can each have created selections before
 `OperationPlan` deduplicates the producers. Once both sets of selections depend
@@ -954,14 +956,22 @@ Before the defer starts, run the shared layer and the `posts` child. Each
 execution of `listItem` produces a separate bucket. While that bucket is live,
 append a `BucketInputs` entry to the delayed `streamBranch`'s queue. Use the
 branch's planned copy list and map each saved position to its parent list and
-absolute item index. Keep that mapping with the execution values for its source
-batch. Retain unary values by reference. If the branch takes the entire batch in
-order, it can reuse both the position mapping and the required batch execution
-values. When copying selected positions, assign each destination index once. In
-the same pass, use that index for the mapping, polymorphic path and every copied
-value and flag. Preserve the original parent and absolute item index even when
-the destination indexes change. Only the mapping needed by the delayed branch
-survives the handoff.
+absolute item index. Identify the parent by its position before the delivery
+groups diverge. A unary GMC can supply the same list to several parents whose
+other inputs differ. Each parent therefore needs its own replay position. Either
+delivery group can encounter an item first, including when the deferred prefix
+is larger. Share the in-flight calculation in that case. A saved input that
+refers to a nested GMC keeps it alive until the branch takes ownership or the
+target is skipped. Keep the item mapping with the execution values for its
+source batch. Retain unary values by reference. If the branch takes the entire
+batch in order, it can reuse both the position mapping and the required batch
+execution values. When copying selected positions, assign each destination index
+once. In the same pass, use that index for the mapping, polymorphic path and
+every copied value and flag. Preserve the original parent and absolute item
+index even when the destination indexes change. Only the mapping needed by the
+delayed branch survives the handoff. When a parent skips the branch, release
+both the computed inputs and the source items held for replay at that position.
+Other parents in the same source page can still need their items.
 
 For example, if 3 listItem buckets (all for the same listItem layer plan) finish
 before the defer starts, the delayed branch has 3 `BucketInputs` entries. At

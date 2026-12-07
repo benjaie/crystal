@@ -3,6 +3,7 @@
 import type { CollectionScope } from "./engine/CollectionExecution.ts";
 import type { LayerPlan } from "./engine/LayerPlan.ts";
 import type { MetaByMetaKey } from "./engine/OperationPlan.ts";
+import type { StreamItemRange } from "./engine/replayStreamItems.ts";
 import type { ErrorBehavior, Step } from "./index.ts";
 import type {
   ExecutionEntryFlags,
@@ -142,6 +143,7 @@ export interface Bucket {
    * Initialize it to false.
    */
   isComplete: boolean;
+  streamItemRanges: StreamItemRange[] | undefined;
 
   /**
    * A union of all the ExecutionEntryStates in this bucket. Generally, if it's

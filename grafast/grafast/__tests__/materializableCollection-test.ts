@@ -19,6 +19,7 @@ import type {
 import {
   access,
   constant,
+  each,
   execute,
   flagError,
   grafast,
@@ -2172,6 +2173,166 @@ it("deduplicates a lookup across stream branches and executes branch-exclusive w
     await iterator.return?.();
   }
 });
+
+for (const [early, delayed, bothDeferred, failLookup = false] of [
+  [0, 0, false],
+  [0, 2, false],
+  [2, 1, false],
+  [2, 4, false],
+  [1, 3, true],
+  [1, 4, false, true],
+] as const) {
+  it(`reuses shared item computations for streamed prefixes ${early} and deferred ${delayed}${failLookup ? " with a flagged author" : ""}`, async () => {
+    const pageReads: number[] = [];
+    const lookedUp: number[] = [];
+    const deferredWork: number[] = [];
+    const destroyed: number[] = [];
+    class Posts extends MaterializableCollectionStep<number> {
+      execute(): MaterializableCollectionSpec<number> {
+        let id = 0;
+        function next(): CollectionPage<number> {
+          pageReads.push(++id);
+          return { results: [[id]], next: id < 5 ? next : false };
+        }
+        return {
+          getFirstPage({ requiredPrefixLength }) {
+            assert.equal(requiredPrefixLength, Math.max(early, delayed));
+            const items = Array.from(
+              { length: requiredPrefixLength },
+              () => ++id,
+            );
+            pageReads.push(...items);
+            return { results: [items], next };
+          },
+        };
+      }
+    }
+    class Box extends Step<boolean> {
+      isSyncAndSafe = true;
+      private readonly postsRef: number | null;
+      constructor() {
+        super();
+        this.postsRef = this.addRef(
+          new Posts(),
+          "Both fields select the same posts",
+        );
+      }
+      posts() {
+        return (this.getRef(this.postsRef) as Posts).items();
+      }
+      execute() {
+        return [true];
+      }
+    }
+    class Author extends MaterializableCollectionStep<
+      never,
+      { id: number; adjustment: number }
+    > {
+      constructor(post: Step<number>) {
+        super();
+        this.addDependency(post);
+      }
+      deduplicate(peers: this[]) {
+        return peers;
+      }
+      execute({
+        indexMap,
+        values,
+      }: ExecutionDetails<[number]>): MaterializableCollectionSpec<
+        never,
+        { id: number; adjustment: number }
+      > {
+        const ids = indexMap((i) => values[0].at(i));
+        lookedUp.push(...ids);
+        return {
+          getFirstPage() {
+            throw new Error("Only keyed author data was selected");
+          },
+          getData(key) {
+            return Promise.resolve(
+              ids.map((id) => {
+                if (key !== "id") return 1;
+                return failLookup && id === 3
+                  ? flagError(new Error("Unknown author"))
+                  : id * 10;
+              }),
+            );
+          },
+          onDestroy() {
+            destroyed.push(...ids);
+          },
+        };
+      }
+    }
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs:
+        "type Query { box: Box! } type Box { posts: [Post!]!, scores: [Int]! } type Post { authorId: Int }",
+      objects: {
+        Query: { plans: { box: () => new Box() } },
+        Box: {
+          plans: {
+            posts: (box: Box) => box.posts(),
+            scores: (box: Box) => {
+              const factor = lambda(box, () => Promise.resolve(2));
+              return each(box.posts(), (post) => {
+                const author = new Author(post);
+                return lambda(
+                  [author.get("id"), author.get("adjustment"), factor],
+                  ([id, adjustment, scale]) => {
+                    deferredWork.push(id);
+                    return scale * id + adjustment;
+                  },
+                );
+              });
+            },
+          },
+        },
+        Post: {
+          plans: {
+            authorId: (post: Step<number>) => new Author(post).get("id"),
+          },
+        },
+      },
+    });
+    const earlyField = `a: posts @stream(initialCount:${early}) { authorId }`;
+    const result = await grafast({
+      schema,
+      source: `{ box { ${bothDeferred ? `... @defer { ${earlyField} }` : earlyField} ... @defer { b: scores @stream(initialCount:${delayed}) } } }`,
+    });
+    assert.ok(Symbol.asyncIterator in result);
+    const composed = new IncrementalResult();
+    for await (const payload of result) composed.apply(payload);
+    composed.assertComplete();
+    if (failLookup) {
+      assert.deepEqual(composed.errors.map((error) => error.path).sort(), [
+        ["box", "a", 2, "authorId"],
+        ["box", "b", 2],
+      ]);
+      assert.ok(
+        composed.errors.every((error) => error.message === "Unknown author"),
+      );
+    } else {
+      assert.deepEqual(composed.errors, []);
+    }
+    assert.deepEqual(pageReads, [1, 2, 3, 4, 5]);
+    assert.deepEqual(composed.data.box, {
+      a: pageReads.map((id) => ({
+        authorId: failLookup && id === 3 ? null : id * 10,
+      })),
+      b: pageReads.map((id) => (failLookup && id === 3 ? null : id * 20 + 1)),
+    });
+    assert.deepEqual(
+      deferredWork,
+      failLookup ? [10, 20, 40, 50] : [10, 20, 30, 40, 50],
+    );
+    assert.deepEqual(lookedUp, pageReads);
+    assert.deepEqual(
+      destroyed.sort((a, z) => a - z),
+      pageReads,
+    );
+  });
+}
 
 for (const nested of [false, true]) {
   it(`publishes ready IDs before counts and finishes both projections before the next stream batch (child list: ${nested})`, async () => {

@@ -365,7 +365,7 @@ export class StepTracker {
     }
     if (isDev) {
       // Check that we can actually add this as a dependency
-      if (!$dependent.layerPlan.ancestry.includes($dependency.layerPlan)) {
+      if (!$dependent.layerPlan.canReadFrom($dependency.layerPlan)) {
         throw new Error(
           //console.error(
           // This is not a GrafastInternalError

@@ -19,11 +19,11 @@ import type {
   UnaryExecutionValue,
 } from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
+import { __ValueStep } from "../steps/__value.ts";
 import {
   type __DataStep,
   MaterializableCollectionStep,
 } from "../steps/collection.ts";
-import type { __ValueStep } from "../steps/index.ts";
 import { arrayOfLength, arraysMatch, setsMatch } from "../utils.ts";
 import { batchExecutionValue, newBucket } from "./executeBucket.ts";
 import type { OperationPlan } from "./OperationPlan.ts";
@@ -291,6 +291,17 @@ export interface LayerPlanPhase {
   _allSteps: Step[];
 }
 
+export interface SharedStreamItems {
+  readonly itemLayer: LayerPlan;
+  readonly parentStep: __ValueStep<unknown>;
+  readonly targets: Map<
+    LayerPlan,
+    { branches: LayerPlan[]; copyStepIds: number[] }
+  >;
+  readonly collectionIds: Set<number>;
+  readonly copyStepIds: number[];
+}
+
 /**
  * A LayerPlan represents (via "reason") either the root (root), when something
  * happens at a later time (mutationField, defer), when plurality changes
@@ -352,6 +363,13 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
   /** @internal */
   public children: LayerPlan[] = [];
+
+  /** The host supplies positions at its delivery phase. The shared list-item
+   * layer supplies values computed once across those deliveries. */
+  sharedStreamItems: SharedStreamItems | undefined;
+  streamItemHost: LayerPlan | undefined;
+  replayParentSteps: __ValueStep<unknown>[] | undefined;
+  replayCopyIds: number[] | undefined;
 
   /** @internal */
   steps: Step[] = [];
@@ -572,6 +590,14 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     return true;
   }
 
+  /** A delayed stream branch can also use inputs supplied by its defer. */
+  canReadFrom(ancestor: LayerPlan): boolean {
+    if (this.ancestry[ancestor.depth] === ancestor) return true;
+    return this.ancestry.some(
+      (layer) => layer.streamItemHost?.ancestry[ancestor.depth] === ancestor,
+    );
+  }
+
   toString() {
     let chain = "";
     // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -633,11 +659,17 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   }
 
   public finalize(): void {
-    this.collectionCopyIds = this.copyStepIds.filter(
-      (id) =>
-        this.operationPlan.stepTracker.getStepById(id) instanceof
-        MaterializableCollectionStep,
-    );
+    for (const id of this.copyStepIds) {
+      const step = this.operationPlan.stepTracker.getStepById(id);
+      if (step instanceof MaterializableCollectionStep) {
+        this.collectionCopyIds.push(id);
+      } else if (
+        step instanceof __ValueStep &&
+        step.streamItemTargets !== undefined
+      ) {
+        (this.replayCopyIds ??= []).push(id);
+      }
+    }
     this.finalCombinations = this.combinations.map((c) => {
       const { targetStepId, sources } = c;
       const sourceStepsByLayerPlanId = Object.create(null) as Record<
@@ -1067,6 +1099,22 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         polymorphicPathList,
         polymorphicType,
       });
+      if (this.sharedStreamItems !== undefined) {
+        const positions = parentBucket.store.get(
+          this.sharedStreamItems.parentStep.id,
+        )!;
+        const ranges: NonNullable<Bucket["streamItemRanges"]> = [];
+        childBucket.streamItemRanges = ranges;
+        for (const [index, items] of map) {
+          if (Array.isArray(items) && items.length > 0)
+            ranges.push({
+              position: positions.at(index),
+              first: 0,
+              offset: items[0],
+              length: items.length,
+            });
+        }
+      }
       parentBucket.children[this.id] = {
         bucket: childBucket,
         map,

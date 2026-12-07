@@ -1046,7 +1046,7 @@ export function stepAMayDependOnStepB($a: Step, $b: Step): boolean {
   if ($a._isUnaryLocked && $a._isUnary && !$b._isUnary) {
     return false;
   }
-  if (!$a.layerPlan.ancestry.includes($b.layerPlan)) {
+  if (!$a.layerPlan.canReadFrom($b.layerPlan)) {
     return false;
   }
   return !stepADependsOnStepB($b, $a);
@@ -1108,6 +1108,12 @@ export function pathsFromAncestorToTargetLayerPlan(
     return [[]];
   }
 
+  const host = lp.streamItemHost;
+  if (host !== undefined && host.ancestry[ancestor.depth] === ancestor) {
+    const paths = pathsFromAncestorToTargetLayerPlan(ancestor, host);
+    for (const path of paths) path.push(lp);
+    return paths;
+  }
   if (lp.reason.type === "root") {
     // No paths found - lp doesn't inherit from ancestor.
     return [];
