@@ -1236,6 +1236,11 @@ offending member. Cover these cases with focused tests:
 
 ## Out of scope tasks
 
+- Investigate starting ordinary child buckets earlier when their inputs are
+  ready. Ordinary children read from the live parent bucket. Gra*fast* uses
+  `BucketInputs` for delayed handoffs. Compare scheduling at a phase boundary
+  with selective notifications from completed steps. Measure I/O latency and
+  synchronous execution overhead before changing the scheduler.
 - Consider merging sibling `streamBranch` layers after pushdown when all their
   steps and descendant steps are `isSyncAndSafe`. If all branches coalesce,
   consider folding them into `listItem`. Synchronous work can still be
