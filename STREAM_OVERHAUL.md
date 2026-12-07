@@ -423,15 +423,15 @@ counts across all reachable streams on the same GMC, including streams in later
 delivery groups. Use the directive values for this request. Include `1` in the
 maximum when a reachable selection, including a deferred one, uses the
 `"firstItem"` hint. While that requirement applies, both `maxPrefixLength` and
-the actual `requiredPrefixLength` are at least one, even when every stream has
+the actual `requiredPrefixLength` are at least 1, even when every stream has
 `initialCount: 0`. A deferred whole-list selection still drains in its own
 phase. A stream on a different GMC contributes to that GMC's own first read.
 
-This gives the producer one opportunity to fetch a prefix per parent before
+This gives the producer an opportunity to fetch a prefix per parent before
 switching to tail pages of any distribution. Otherwise, even a deferred prefix
-of two could require reading the entire tail to discover that one parent has
-only one item. The cost of hoisting is that the first payload can wait for a
-larger source read. Each group still projects only the items due in that group.
+of two could require reading the entire tail to discover that a parent has only
+1 item. The cost of hoisting is that the first payload can wait for a larger
+source read. Each group still projects only the items due in that group.
 
 For example, suppose both aliases below select the same GMC and `someSlowField`
 is independent of its items:
@@ -451,8 +451,8 @@ is independent of its items:
 ```
 
 Here `onPrepare` receives `maxPrefixLength: 2` and the first source read
-requests `requiredPrefixLength: 2`. A parent with one edge yields that edge and
-is complete. A parent with more supplies at least two. For a present list the
+requests `requiredPrefixLength: 2`. A parent with 1 edge yields that edge and is
+complete. A parent with more supplies at least two. For a present list the
 initial payload can still contain `edges: []`. Once the defer can run, it can
 project the `foo` prefix from those items and start `someSlowField`
 independently. The deferred fragment publishes the prefix with `someSlowField`.
@@ -480,9 +480,9 @@ preserves its items. A flagged error at a parent index ends that list with a
 collection error. Ignore all subsequent entries for an already closed index.
 
 After accepting a page's entries, `next: false` closes every remaining list.
-Each read must contribute at least one item to a previously open list or leave
+Each read must contribute at least 1 item to a previously open list or leave
 **all** lists closed. The sole exception is the initial zero-prefix presence
-read. Closing one list while returning nothing for a still-open sibling is
+read. Closing a list while returning nothing for a still-open sibling is
 insufficient progress. Once every list is closed, deliver any buffered items
 without another fetch.
 
@@ -509,7 +509,7 @@ The producer's bucket owns the batch-wide GMC. The operation plan identifies
 every position that can use it, including buckets that do not exist yet. The
 executor tracks which targets for each original parent are waiting to start,
 which can receive items, and which have finished or been skipped. Multiple
-targets can refer to one copy of the raw items.
+targets can refer to the same copy of the raw items.
 
 - In `streamWithReplay`, keep each parent's prefix while a reachable target
   still awaits its handoff, including a future bucket for the same layer plan.
@@ -526,7 +526,7 @@ targets can refer to one copy of the raw items.
 - Only a GMC prepared as `streamOnly` is eligible for an unbounded export.
   Eligibility is decided before fetching. A delayed target in `streamWithReplay`
   can require the full result to be retained before handoff. A trusted export
-  with one streamed list and deferred boundary data has no second item consumer.
+  with 1 streamed list and deferred boundary data has no second item consumer.
   With bounded source pages and bounded projection work, the executor can
   release consumed items throughout a multi-gigabyte export. Two streams
   separated by the entire export can require that much replay storage. Normal
@@ -630,24 +630,24 @@ Consumers replaying an item see the same item the executor originally received.
 
 ### Client backpressure and scheduling
 
-After the initial payload, the client pulls from one result iterator for the
-whole operation. A call to `next()` asks for the next publishable payload from
-any stream or defer. If results are already queued, return them promptly in a
-legal envelope. If none are ready, let independent runnable branches advance
+After the initial payload, the client pulls from a single result iterator for
+the whole operation. A call to `next()` asks for the next publishable payload
+from any stream or defer. If results are already queued, return them promptly in
+a legal envelope. If none are ready, let independent runnable branches advance
 concurrently within the request's capacity. The first publishable result
 satisfies the pull. Other work already in flight can finish and enqueue its
 results for later pulls. Preserve list order and announce pending work before
 publishing results that refer to it.
 
-Schedule work by branch of the execution tree. For example, suppose one
-list-item bucket contains 100 posts and each post selects
-`... @defer { commentCount }`. Those posts occupy 100 positions in one parent
-bucket. As a starting policy, put the ready positions for that defer layer into
-one child bucket so its steps can compute the counts in a batch. If more
-positions in that parent bucket become ready for the same defer layer, let the
-running batch finish before starting the next. Independent branches can use
-available capacity while the count lookup waits on I/O. The useful degree of
-sibling concurrency needs measurement.
+Schedule work by branch of the execution tree. For example, suppose a list-item
+bucket contains 100 posts and each post selects `... @defer { commentCount }`.
+Those posts occupy 100 positions in the same parent bucket. As a starting
+policy, put the ready positions for that defer layer into a single child bucket
+so its steps can compute the counts in a batch. If more positions in that parent
+bucket become ready for the same defer layer, let the running batch finish
+before starting the next. Independent branches can use available capacity while
+the count lookup waits on I/O. The useful degree of sibling concurrency needs
+measurement.
 
 Bound work in flight and completed results awaiting delivery across the request.
 Leave room for work already admitted to enqueue its results. Resume admitting
@@ -672,9 +672,9 @@ Gra*fast* executes list items breadth-first across parents. Execute all items
 due in the initial payload together. For a subsequent streamed item bucket,
 target 1,000 ready items in total. In parent-index order take as many buffered
 items as fit, skipping parents without ready items. With 750 ready for each of
-two parents, one bucket takes 750 and 250. The next can start with the second
-parent's remaining 500. A ready slice can run immediately. Compatible aliases
-share these item positions.
+two parents, the first bucket takes 750 and 250. The next can start with the
+second parent's remaining 500. A ready slice can run immediately. Compatible
+aliases share these item positions.
 
 The target applies to streamed tails. An ordinary nested list executes all its
 items together: 1,000 streamed posts each with 20 ordinary comments yield a
@@ -805,11 +805,11 @@ property can select it with `access(super.getMeta(), ["m", key])`.
 
 `PgUnionAllStep` can materialize the union inside its GMC. It executes the
 batched query once, applies each parent's pagination bounds and ordering, and
-shares the result between page and keyed-data reads. It returns one terminal
-page with `next: false` and one entry per input. Cursor construction, page flags
-and per-parent errors retain their connection semantics. Streamed item execution
-can then proceed in bounded batches over those results. The union itself must
-fit in memory.
+shares the result between page and keyed-data reads. It returns a single
+terminal page with `next: false` and 1 entry per input. Cursor construction,
+page flags and per-parent errors retain their connection semantics. Streamed
+item execution can then proceed in bounded batches over those results. The union
+itself must fit in memory.
 
 `PgSelectStep` can also fetch incrementally from PostgreSQL. `@dataplan/pg` owns
 the SQL, pagination strategy and client lifetime. Each page fetch releases its
@@ -834,13 +834,13 @@ When a child select is inlined as a join or subquery, the parent statement
 fetches the child rows. `PgInlineCollectionStep` extends
 `MaterializableCollectionStep` and wraps those already-fetched values. Its spec
 exposes the child's cursor and group metadata, derives keyed data such as page
-flags from each parent's child result, and returns the child lists in one
+flags from each parent's child result, and returns the child lists in a single
 terminal page aligned to the child execution batch. For example,
 `{ results: [null, [], [child]], next: false }` represents a null list, an empty
-list and a singleton list in one synchronous read. This wrapper can opt into
-`isSyncAndSafe` so its plan diagram shows that only the parent does the database
-work. Use this strategy only where materializing the child in the parent query
-is acceptable.
+list and a singleton list in a single synchronous read. This wrapper can opt
+into `isSyncAndSafe` so its plan diagram shows that only the parent does the
+database work. Use this strategy only where materializing the child in the
+parent query is acceptable.
 
 The connection can depend on synchronous meta so pagination errors reach the
 connection field. Edge projections can use the cursor descriptor in that meta
@@ -852,8 +852,8 @@ alongside their item tuples. Named collection data supplies page info:
   prefix fetch using `maxPrefixLength`. If the first page requests a smaller
   prefix, the GMC can return the surplus it already fetched. Share the fetch and
   its continuation keys irrespective of field selection order. If a data read
-  needs first rows still unknown, fetch them for the unresolved parents in one
-  bounded query.
+  needs first rows still unknown, fetch them for the unresolved parents in a
+  single bounded query.
 - `lastItem` supplies `endCursor` and has the `complete` hint. Keep the most
   recent visible row per parent. It becomes authoritative when that list ends.
   An urgent data request can finish the bounded collection before the initial
@@ -878,18 +878,18 @@ manages the rows it retains; the producer owns its internal buffers.
   field's initial payload and final list item are available. Release the gate
   and assert that all incremental work for the first field completes before the
   second field starts.
-- Queue two events on one subscription. Stream a list from the first event and
-  hold a nested defer open on its final item. With the second event available
-  and the client still pulling, verify that its first execution step has not
-  run. Release the defer and check that all incremental work for the first event
-  completes before execution begins for the second event.
+- Queue two events on the same subscription. Stream a list from the first event
+  and hold a nested defer open on its final item. With the second event
+  available and the client still pulling, verify that its first execution step
+  has not run. Release the defer and check that all incremental work for the
+  first event completes before execution begins for the second event.
 - Exercise GMC selections through at least two nested abstract types. Mix
   concrete types at both levels in the same result and give each parent
   distinguishable items and keyed data. Run the same operation with a producer
   step shared across concrete types, then with a separate producer step per
   type. Stream the items and defer a keyed-data selection. Check that every item
   and keyed value reaches its original parent and response path as buckets split
-  and combine. Consumers of one GMC invocation must share its traversal;
+  and combine. Consumers of the same GMC invocation must share its traversal;
   separate invocations must keep their items and data isolated. Compare the
   composed result with ordinary execution in both configurations.
 - Compare wire results with GraphQL.js v17, including pending IDs, labels,
@@ -902,8 +902,8 @@ manages the rows it retains; the producer owns its internal buffers.
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
   second is gated. Without streaming, verify that completion waits for both. Mix
   arrays, synchronous iterables, async iterables and null lists across parents
-  in one batch. Exercise cancellation with an open iterator and a later iterator
-  failure for one parent while another parent's list succeeds.
+  in the same batch. Exercise cancellation with an open iterator and a later
+  iterator failure for a parent while another parent's list succeeds.
 - For an emulated `[[Int]]` field without `@stream`, return a synchronous
   iterable whose entries are async iterables. Verify that both list levels use
   the adapter and the response contains the complete nested arrays in order.
@@ -913,7 +913,7 @@ manages the rows it retains; the producer owns its internal buffers.
   after exhaustion, repeated bucket uses, and runtime directive conditions. Gate
   reads and projections to check initial latency, backpressure, early
   publication and independent full-list fetching.
-- Gate a stream read and an independent defer. With one client pull pending,
+- Gate a stream read and an independent defer. With 1 client pull pending,
   release either gate and verify its result is delivered while the other stays
   blocked. Let the second finish between pulls and check that the next pull can
   return its queued result immediately. Pause pulls to check that incremental
@@ -939,7 +939,7 @@ manages the rows it retains; the producer owns its internal buffers.
 - Gate a slow field beside a deferred stream with an initial count of two. Give
   the upfront alias an initial count of zero. Check that preparation and the
   first read both request two per list and the initial payload has empty lists.
-  Include a parent with one item and a parent with a long tail. The defer must
+  Include a parent with 1 item and a parent with a long tail. The defer must
   have its prefix available before any tail read. Let the upfront stream finish
   while the slow field is pending. Check that the deferred payload includes its
   prefix and the slow field and its stream delivers each remaining item once.
@@ -952,8 +952,8 @@ manages the rows it retains; the producer owns its internal buffers.
   together. Verify that a producer requiring `afterComplete` for `lastItem` can
   reject the early call before fetching. Include a data-only path. For a
   deferred key with an `afterFirstPage` floor and a stream with
-  `initialCount: 0`, check that the first read requests one item per list, the
-  key waits while that read is pending, and no continuation is needed to make it
+  `initialCount: 0`, check that the first read requests 1 item per list, the key
+  waits while that read is pending, and no continuation is needed to make it
   eligible.
 - Exercise a spec that supplies only `getFirstPage()`. Check that items are
   delivered and that metadata and requested keyed data yield `undefined` for
@@ -1001,7 +1001,7 @@ manages the rows it retains; the producer owns its internal buffers.
 - Exercise ordinary and incremental PostGraphile queries, including forward
   keysets with repeated leading values, null ordering, offsets and
   materialization fallback. Check SQL read counts and result equality. Pause
-  delivery and run an unrelated query on a one-client pool. Run the 100,001-row
+  delivery and run an unrelated query on a 1-client pool. Run the 100,001-row
   export in CI with default execution settings. To run it locally:
 
   ```sh
@@ -1027,9 +1027,9 @@ change set must contain no added, modified or deleted JSON5 fixtures.
 
 Verify both plan-time identities. Select metadata and keyed data on two distinct
 producers that later deduplicate. Check immediate identity on repeated calls to
-each producer, then check that producer deduplication leaves one metadata step
-and one data step per distinct key, including a key selected only on the
-replaced producer.
+each producer, then check that producer deduplication leaves 1 metadata step and
+1 data step per distinct key, including a key selected only on the replaced
+producer.
 
 Once the end-to-end cases pass with fixed selection placement, revisit hoisting
 and pushdown separately for each of the three selection steps. For a proposed
@@ -1047,8 +1047,8 @@ offending member. Cover these cases with focused tests:
   ordinary step, even when the original has no remaining selection steps.
   Include the original and replacement step in the planning error.
 - Reject a `MaterializableCollectionStep` that defines or inherits
-  `unbatchedExecute()`. Its `execute(details)` yields one spec for the whole
-  batch, including when the batch has only one input.
+  `unbatchedExecute()`. Its `execute(details)` yields a single spec for the
+  whole batch, including when the batch has only 1 input.
 - Allow a `MaterializableCollectionStep` to opt into `isSyncAndSafe` when its
   results depend only on its inputs, `execute()` returns the spec directly, and
   all spec methods run synchronously and yield their values directly. Reject a
@@ -1063,8 +1063,8 @@ offending member. Cover these cases with focused tests:
 - A general memory or item budget applicable to ordinary and incremental
   materialization, and telemetry-based tuning of the streamed item-bucket
   target.
-- Combining nested `each()` mappings into one item layer when their source items
-  and delivery groups are compatible.
+- Combining nested `each()` mappings into a single item layer when their source
+  items and delivery groups are compatible.
 - A globally limited PostgreSQL tail query across parents for collections
   without per-list `first`, `last` or `offset`. Such a query needs an ordering
   unique across the combined result and must exclude every parent's prefix.
@@ -1077,28 +1077,28 @@ offending member. Cover these cases with focused tests:
 
 ## Rejected approaches
 
-- **Distributing one iterator per batch entry.** The [distributor lifetime
-  logic][distributor-plan] illustrates how a plan can identify future consumers
-  and release their claims when bucket positions are skipped. A GMC applies this
-  accounting to one batch-wide traversal. One page can advance many parents with
-  a single asynchronous operation.
+- **Distributing a separate iterator per batch entry.** The [distributor
+  lifetime logic][distributor-plan] illustrates how a plan can identify future
+  consumers and release their claims when bucket positions are skipped. A GMC
+  applies this accounting to a single batch-wide traversal. A page can advance
+  many parents with a single asynchronous operation.
 - **Inferring exhaustion from a shared page size.** A globally limited page can
   contain 1,000 posts for Alice and none for Bob even though Bob has later
   posts. A short array proves exhaustion only for a required per-list prefix. An
   advisory initial size alone could also make the executor retain many pages for
   Alice while waiting for Bob's first item.
-- **One source traversal per delivery group.** Reopening for deferred nodes can
-  repeat database work and observe a different sequence. A single traversal with
-  a prefix handoff for delayed targets preserves the identity of items shared by
-  those projections.
+- **A separate source traversal per delivery group.** Reopening for deferred
+  nodes can repeat database work and observe a different sequence. A single
+  traversal with a prefix handoff for delayed targets preserves the identity of
+  items shared by those projections.
 - **Holding a PostgreSQL cursor across payloads.** A slow client can pin a
   transaction and exhaust the pool. Separate keyset page statements release the
   client between reads. Increasing the SQL offset for every page would
   repeatedly scan the prefix.
-- **Moving an entire overlapping selection into one phase.** Delivering the list
-  twice duplicates a response key. Moving its deferred children up front delays
-  the initial payload. Preserve the phase of each subfield while sharing the
-  work that produces the list.
+- **Moving an entire overlapping selection into a single phase.** Delivering the
+  list twice duplicates a response key. Moving its deferred children up front
+  delays the initial payload. Preserve the phase of each subfield while sharing
+  the work that produces the list.
 
 [distributor-plan]:
   https://github.com/graphile/crystal/blob/eb6e56d5a79367dcfbdeb4b02ae78311cce86bc3/grafast/grafast/src/engine/OperationPlan.ts#L5153-L5206
