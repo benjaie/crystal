@@ -7,7 +7,13 @@ import { resolvePreset } from "graphile-config";
 import { it } from "mocha";
 
 import type { AsyncExecutionResult } from "../dist/index.js";
-import { constant, grafast, makeGrafastSchema } from "../dist/index.js";
+import {
+  constant,
+  grafast,
+  listen,
+  makeGrafastSchema,
+  Step,
+} from "../dist/index.js";
 
 const resolvedPreset = resolvePreset({});
 const requestContext = {};
@@ -89,6 +95,48 @@ it("subscriptions apply the field resolver to each payload", async () => {
     .filter((value): value is number => typeof value === "number");
 
   expect(counters).to.deep.equal([101, 102, 103]);
+});
+
+it("preserves the subscription event source when its step is replaced", async () => {
+  const topics: string[] = [];
+  class Subscribe extends Step {
+    optimize() {
+      return listen<{ counter: number }, "counter", Step<number>>(
+        {
+          async *subscribe(topic: string) {
+            topics.push(topic);
+            yield 3;
+            yield 5;
+          },
+        },
+        "counter",
+      );
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { dummy: Boolean } type Subscription { counter: Int }",
+    objects: {
+      Subscription: {
+        plans: {
+          counter: {
+            subscribePlan: () => new Subscribe(),
+            plan: ($event) => $event,
+          },
+        },
+      },
+    },
+  });
+  const result = await grafast({ schema, source: "subscription { counter }" });
+  if (!(Symbol.asyncIterator in result))
+    throw new Error("Expected subscription");
+  const values = [];
+  for await (const packet of result) {
+    expect(packet.errors).to.equal(undefined);
+    values.push(packet.data?.counter);
+  }
+  expect(topics).to.deep.equal(["counter"]);
+  expect(values).to.deep.equal([3, 5]);
 });
 
 it("subscriptions surface resolver errors", async () => {
