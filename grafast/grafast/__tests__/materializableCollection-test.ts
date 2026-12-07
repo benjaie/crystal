@@ -1514,12 +1514,31 @@ it("executes the streamed projection in batches when another alias needs every i
 });
 
 it("deduplicates a lookup across stream branches and executes branch-exclusive work in its branch", async () => {
-  const posts = [10, 20];
+  const pageReads: string[] = [];
   const lookups: number[] = [];
   const branchSizes: number[] = [];
   const gate = Promise.withResolvers<void>();
-  class Author extends Step<number> {
-    isSyncAndSafe = true;
+  class Posts extends MaterializableCollectionStep<number> {
+    deduplicate(peers: this[]) {
+      return peers;
+    }
+    execute(): MaterializableCollectionSpec<number> {
+      return {
+        getFirstPage({ requiredPrefixLength }) {
+          assert.equal(requiredPrefixLength, 0);
+          pageReads.push("prefix");
+          return {
+            results: [[]],
+            next() {
+              pageReads.push("tail");
+              return { results: [[10, 20]], next: false };
+            },
+          };
+        },
+      };
+    }
+  }
+  class Author extends MaterializableCollectionStep<never, { id: number }> {
     constructor(post: Step) {
       super();
       this.addDependency(post);
@@ -1529,8 +1548,18 @@ it("deduplicates a lookup across stream branches and executes branch-exclusive w
     }
     execute({ count, indexMap, values }: ExecutionDetails<[number]>) {
       assert.equal(this.layerPlan.reason.type, "listItem");
-      lookups.push(count);
-      return indexMap((i) => values[0].at(i) + 1);
+      assert.equal(this.dependents.length, 1);
+      assert.equal(this.dependents[0].step.layerPlan, this.layerPlan);
+      return {
+        getFirstPage() {
+          throw new Error("Only the author ID was selected");
+        },
+        getData(key) {
+          assert.equal(key, "id");
+          lookups.push(count);
+          return Promise.resolve(indexMap((i) => values[0].at(i) + 1));
+        },
+      } satisfies MaterializableCollectionSpec<never, { id: number }>;
     }
   }
   class Score extends Step<number> {
@@ -1557,11 +1586,11 @@ it("deduplicates a lookup across stream branches and executes branch-exclusive w
     typeDefs:
       "type Query { posts: [Post!]! } type Post { authorId: Int!, authorScore: Int!, unit: String! }",
     objects: {
-      Query: { plans: { posts: () => constant(posts) } },
+      Query: { plans: { posts: () => new Posts().items() } },
       Post: {
         plans: {
-          authorId: ($post) => new Author($post),
-          authorScore: ($post) => new Score(new Author($post)),
+          authorId: ($post) => new Author($post).get("id"),
+          authorScore: ($post) => new Score(new Author($post).get("id")),
           unit: () => new Unit(),
         },
       },
@@ -1582,6 +1611,7 @@ it("deduplicates a lookup across stream branches and executes branch-exclusive w
       ids: [{ authorId: 11 }, { authorId: 21 }],
       scores: [],
     });
+    assert.deepEqual(pageReads, ["prefix", "tail"]);
     assert.deepEqual(lookups, [2]);
     assert.deepEqual(branchSizes, [2]);
     gate.resolve();
