@@ -8,10 +8,10 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/refs/posts-author-singular-ref"
-    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[30]<br />ᐳ: Access[9], Access[10], Object[11]<br />2: PgSelect[8]<br />3: __Meta[13]<br />ᐳ: Access[32]<br />4: Connection[12]"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 8, 12, 32<br /><br />ROOT Connectionᐸ13ᐳ[12]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br />Deps: 32<br /><br />ROOT __Item{3}ᐸ15ᐳ[19]"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 32, 20<br /><br />ROOT PgSelectSingle{3}ᐸpostsᐳ[20]<br />1: <br />ᐳ: List[33], Lambda[34]<br />2: PgInlineCollection[35]<br />3: PgSelectRows[27]<br />ᐳ: First[26], PgSelectSingle[28]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[30]<br />ᐳ: Access[9], Access[10], Object[11]<br />2: PgSelect[8]<br />3: __Meta[13]<br />ᐳ: Access[31]<br />4: Connection[12]"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 8, 12, 31<br /><br />ROOT Connectionᐸ13ᐳ[12]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br />Deps: 31<br /><br />ROOT __Item{3}ᐸ15ᐳ[19]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 31, 20<br /><br />ROOT PgSelectSingle{3}ᐸpostsᐳ[20]<br />1: <br />ᐳ: List[32], Lambda[33]<br />2: PgInlineCollection[34]<br />3: PgSelectRows[27]<br />ᐳ: First[26], PgSelectSingle[28]"):::bucket
     Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 28<br /><br />ROOT PgSelectSingle{4}ᐸpeopleᐳ[28]"):::bucket
     end
     Bucket0 --> Bucket1
@@ -33,37 +33,37 @@ graph TD
     Connection12[["Connection[12∈0] ➊<br />ᐸ13ᐳ"]]:::plan
     __Meta13[["__Meta[13∈0] ➊<br />More deps:<br />- PgSelect[8]"]]:::plan
     __Meta13 --> Connection12
-    Access32{{"Access[32∈0] ➊<br />ᐸ13.m.joinDetailsFor22ᐳ"}}:::plan
-    __Meta13 --> Access32
+    Access31{{"Access[31∈0] ➊<br />ᐸ13.m.joinDetailsFor22ᐳ"}}:::plan
+    __Meta13 --> Access31
     __Rows15[["__Rows[15∈1] ➊<br />More deps:<br />- PgSelect[8]"]]:::plan
     __Item19[/"__Item[19∈3]<br />ᐸ15ᐳ"\]:::itemplan
     __Rows15 ==> __Item19
     PgSelectSingle20{{"PgSelectSingle[20∈3]<br />ᐸpostsᐳ"}}:::plan
     __Item19 --> PgSelectSingle20
-    List33{{"List[33∈4]<br />ᐸ32,20ᐳ"}}:::plan
-    Access32 & PgSelectSingle20 --> List33
+    List32{{"List[32∈4]<br />ᐸ31,20ᐳ"}}:::plan
+    Access31 & PgSelectSingle20 --> List32
     First26{{"First[26∈4]"}}:::plan
     PgSelectRows27[["PgSelectRows[27∈4]"]]:::plan
     PgSelectRows27 --> First26
-    PgInlineCollection35["PgInlineCollection[35∈4]"]:::plan
-    PgInlineCollection35 --> PgSelectRows27
+    PgInlineCollection34["PgInlineCollection[34∈4]"]:::plan
+    PgInlineCollection34 --> PgSelectRows27
     PgSelectSingle28{{"PgSelectSingle[28∈4]<br />ᐸpeopleᐳ"}}:::plan
     First26 --> PgSelectSingle28
-    Lambda34{{"Lambda[34∈4]<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    List33 --> Lambda34
-    Lambda34 --> PgInlineCollection35
+    Lambda33{{"Lambda[33∈4]<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
+    List32 --> Lambda33
+    Lambda33 --> PgInlineCollection34
     PgClassExpression29{{"PgClassExpression[29∈5]<br />ᐸ__people__.”name”ᐳ"}}:::plan
     PgSelectSingle28 --> PgClassExpression29
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Connection12,__Meta13,PgSelectInlineApply30,Access32 bucket0
+    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Connection12,__Meta13,PgSelectInlineApply30,Access31 bucket0
     classDef bucket1 stroke:#00bfff
     class Bucket1,__Rows15 bucket1
     classDef bucket3 stroke:#ffa500
     class Bucket3,__Item19,PgSelectSingle20 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,First26,PgSelectRows27,PgSelectSingle28,List33,Lambda34,PgInlineCollection35 bucket4
+    class Bucket4,First26,PgSelectRows27,PgSelectSingle28,List32,Lambda33,PgInlineCollection34 bucket4
     classDef bucket5 stroke:#7fff00
     class Bucket5,PgClassExpression29 bucket5
 

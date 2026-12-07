@@ -12,7 +12,7 @@ graph TD
     Bucket1("Bucket 1 (listItem)<br />Deps: 11, 30, 31, 32, 6<br /><br />ROOT __Item{1}ᐸ14ᐳ[16]"):::bucket
     Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 11, 30, 31, 32, 6<br /><br />ROOT PgSelectSingle{1}ᐸforumsᐳ[17]<br />1: <br />ᐳ: 18, 20, 27<br />2: PgSelect[21]<br />3: __Meta[26]<br />4: Connection[25]"):::bucket
     Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 21, 26, 25, 11, 20, 27, 30, 31, 32, 6<br /><br />ROOT Connection{2}ᐸ26ᐳ[25]<br />1: __Rows[35]<br />ᐳ: Access[55]<br />2: __ListDelivery[40]"):::bucket
-    Bucket6("Bucket 6 (defer)<br />Deps: 25, 11, 20, 27, 30, 21<br /><br />1: PgSelect[43], __Data[52], __Data[53]<br />ᐳ: PageInfo[42]<br />2: PgSelectRows[45]<br />ᐳ: 44, 46, 47"):::bucket
+    Bucket6("Bucket 6 (defer)<br />Deps: 21, 25, 11, 20, 27, 30<br /><br />1: PgSelect[43], __Data[52], __Data[53]<br />ᐳ: PageInfo[42]<br />2: PgSelectRows[45]<br />ᐳ: 44, 46, 47"):::bucket
     Bucket7("Bucket 7 (listItem)<br />Deps: 11<br /><br />ROOT __Item{7}ᐸ40ᐳ[48]"):::bucket
     Bucket8("Bucket 8 (listItem)<br />Deps: 55, 11<br /><br />ROOT __Item{8}ᐸ35ᐳ[50]"):::bucket
     Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 49, 11<br /><br />ROOT PgSelectSingle{7}ᐸmessagesᐳ[49]<br />1: <br />ᐳ: 54, 57<br />2: PgSelect[58]<br />3: PgSelectRows[63]<br />ᐳ: First[62], PgSelectSingle[64]"):::bucket
@@ -65,6 +65,10 @@ graph TD
     PgSelect21 --> __Rows35
     __ListDelivery40[["__ListDelivery[40∈3]"]]:::plan
     __Rows35 --> __ListDelivery40
+    __Data52[["__Data[52∈3]<br />ᐸhasNextPageᐳ"]]:::plan
+    PgSelect21 --> __Data52
+    __Data53[["__Data[53∈3]<br />ᐸhasPreviousPageᐳ"]]:::plan
+    __Data52 o--o __Data53
     Access55{{"Access[55∈3]<br />ᐸ26.cursorDetailsᐳ"}}:::plan
     __Meta26 --> Access55
     PgSelect43[["PgSelect[43∈6]<br />ᐸmessages(aggregate)ᐳ<br />More deps:<br />- Object[11]<br />- Lambda[30]"]]:::plan
@@ -79,10 +83,6 @@ graph TD
     First44 --> PgSelectSingle46
     PgClassExpression47{{"PgClassExpression[47∈6]<br />ᐸcount(*)ᐳ"}}:::plan
     PgSelectSingle46 --> PgClassExpression47
-    __Data52[["__Data[52∈6]<br />ᐸhasNextPageᐳ"]]:::plan
-    PgSelect21 --> __Data52
-    __Data53[["__Data[53∈6]<br />ᐸhasPreviousPageᐳ"]]:::plan
-    __Data52 o--o __Data53
     __Item48[/"__Item[48∈7]<br />ᐸ40ᐳ"\]:::itemplan
     __ListDelivery40 ==> __Item48
     PgSelectSingle49{{"PgSelectSingle[49∈7]<br />ᐸmessagesᐳ"}}:::plan
@@ -132,9 +132,9 @@ graph TD
     classDef bucket2 stroke:#7f007f
     class Bucket2,PgClassExpression18,PgClassExpression20,PgSelect21,Connection25,__Meta26,PgClassExpression27 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,__Rows35,__ListDelivery40,Access55 bucket3
+    class Bucket3,__Rows35,__ListDelivery40,__Data52,__Data53,Access55 bucket3
     classDef bucket6 stroke:#ff1493
-    class Bucket6,PageInfo42,PgSelect43,First44,PgSelectRows45,PgSelectSingle46,PgClassExpression47,__Data52,__Data53 bucket6
+    class Bucket6,PageInfo42,PgSelect43,First44,PgSelectRows45,PgSelectSingle46,PgClassExpression47 bucket6
     classDef bucket7 stroke:#808000
     class Bucket7,__Item48,PgSelectSingle49 bucket7
     classDef bucket8 stroke:#dda0dd

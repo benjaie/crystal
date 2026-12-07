@@ -8,12 +8,12 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/v4/posts"
-    Bucket0("Bucket 0 (root)<br /><br />1: 90, 102, 107<br />ᐳ: 6, 9, 10, 45, 51, 11, 27, 65<br />2: PgSelectInlineApply[96]<br />3: PgSelectInlineApply[112]<br />4: PgSelect[8]<br />5: __Meta[13]<br />ᐳ: Access[21], Access[114]<br />6: Connection[12]"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 8, 12, 21, 114<br /><br />ROOT Connectionᐸ13ᐳ[12]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br />Deps: 21, 114<br /><br />ROOT __Item{3}ᐸ15ᐳ[19]"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 19, 114, 20, 22<br /><br />ROOT Edge{3}[20]<br />1: <br />ᐳ: 23, 115, 116<br />2: PgInlineCollection[117]"):::bucket
-    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 23, 117<br /><br />ROOT PgSelectSingle{4}ᐸpostᐳ[23]"):::bucket
-    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 36, 117, 34<br /><br />ROOT PgSelectSingle{5}ᐸpersonᐳ[36]<br />1: __Meta[97]<br />ᐳ: 37, 38, 40, 98, 99, 100, 103, 104, 105, 108, 109, 110<br />2: 101, 106, 111<br />3: 47, 53, 55, 61, 79<br />ᐳ: 46, 48, 60, 62, 63, 80, 81<br />4: Connection[52]<br />ᐳ: PageInfo[67]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: 90, 102, 107<br />ᐳ: 6, 9, 10, 45, 51, 11, 27, 65<br />2: PgSelectInlineApply[96]<br />3: PgSelectInlineApply[112]<br />4: PgSelect[8]<br />5: __Meta[13]<br />ᐳ: Access[21], Access[113]<br />6: Connection[12]"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 8, 12, 21, 113<br /><br />ROOT Connectionᐸ13ᐳ[12]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br />Deps: 21, 113<br /><br />ROOT __Item{3}ᐸ15ᐳ[19]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 19, 113, 20, 22<br /><br />ROOT Edge{3}[20]<br />1: <br />ᐳ: 23, 114, 115<br />2: PgInlineCollection[116]"):::bucket
+    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 23, 116<br /><br />ROOT PgSelectSingle{4}ᐸpostᐳ[23]"):::bucket
+    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 36, 116, 34<br /><br />ROOT PgSelectSingle{5}ᐸpersonᐳ[36]<br />1: __Meta[97]<br />ᐳ: 37, 38, 40, 98, 99, 100, 103, 104, 105, 108, 109, 110<br />2: 101, 106, 111<br />3: 47, 53, 55, 61, 79<br />ᐳ: 46, 48, 60, 62, 63, 80, 81<br />4: Connection[52]<br />ᐳ: PageInfo[67]"):::bucket
     Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 48, 101<br /><br />ROOT PgSelectSingle{6}ᐸperson_first_postᐳ[48]<br />1: __Meta[91]<br />ᐳ: 54, 58, 66, 92, 93, 94<br />2: PgInlineCollection[95]<br />3: PgSelectRows[74]<br />ᐳ: First[73], PgSelectSingle[75]"):::bucket
     Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 75<br /><br />ROOT PgSelectSingle{7}ᐸpersonᐳ[75]"):::bucket
     Bucket10("Bucket 10 (listItem)<br /><br />ROOT __Item{10}ᐸ55ᐳ[77]"):::bucket
@@ -54,8 +54,8 @@ graph TD
     __Meta13 --> Access21
     PgSelectInlineApply90["PgSelectInlineApply[90∈0] ➊"]:::plan
     PgSelectInlineApply90 --> PgSelectInlineApply96
-    Access114{{"Access[114∈0] ➊<br />ᐸ13.m.subqueryDetailsFor30ᐳ"}}:::plan
-    __Meta13 --> Access114
+    Access113{{"Access[113∈0] ➊<br />ᐸ13.m.subqueryDetailsFor30ᐳ"}}:::plan
+    __Meta13 --> Access113
     __Rows15[["__Rows[15∈1] ➊<br />More deps:<br />- PgSelect[8]"]]:::plan
     Edge20{{"Edge[20∈3]"}}:::plan
     __Item19[/"__Item[19∈3]<br />ᐸ15ᐳ"\]:::itemplan
@@ -63,14 +63,14 @@ graph TD
     __Item19 & PgCursor22 --> Edge20
     __Item19 & Access21 --> PgCursor22
     __Rows15 ==> __Item19
-    List115{{"List[115∈4]<br />ᐸ114,19ᐳ"}}:::plan
-    Access114 & __Item19 --> List115
+    List114{{"List[114∈4]<br />ᐸ113,19ᐳ"}}:::plan
+    Access113 & __Item19 --> List114
     PgSelectSingle23{{"PgSelectSingle[23∈4]<br />ᐸpostᐳ"}}:::plan
     __Item19 --> PgSelectSingle23
-    Lambda116{{"Lambda[116∈4]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
-    List115 --> Lambda116
-    PgInlineCollection117["PgInlineCollection[117∈4]"]:::plan
-    Lambda116 --> PgInlineCollection117
+    Lambda115{{"Lambda[115∈4]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
+    List114 --> Lambda115
+    PgInlineCollection116["PgInlineCollection[116∈4]"]:::plan
+    Lambda115 --> PgInlineCollection116
     PgClassExpression24{{"PgClassExpression[24∈5]<br />ᐸ__post__.”id”ᐳ"}}:::plan
     PgSelectSingle23 --> PgClassExpression24
     PgClassExpression25{{"PgClassExpression[25∈5]<br />ᐸ__post__.”headline”ᐳ"}}:::plan
@@ -80,7 +80,7 @@ graph TD
     First34{{"First[34∈5]"}}:::plan
     PgSelectRows35[["PgSelectRows[35∈5]"]]:::plan
     PgSelectRows35 --> First34
-    PgInlineCollection117 --> PgSelectRows35
+    PgInlineCollection116 --> PgSelectRows35
     PgSelectSingle36{{"PgSelectSingle[36∈5]<br />ᐸpersonᐳ"}}:::plan
     First34 --> PgSelectSingle36
     PgCursor81{{"PgCursor[81∈6]"}}:::plan
@@ -130,7 +130,7 @@ graph TD
     PgInlineCollection106 --> __Data79
     __Meta53 --> Access80
     __Meta97[["__Meta[97∈6]"]]:::plan
-    PgInlineCollection117 --> __Meta97
+    PgInlineCollection116 --> __Meta97
     __Meta97 --> Access98
     Lambda100{{"Lambda[100∈6]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
     List99 --> Lambda100
@@ -184,13 +184,13 @@ graph TD
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Connection12,__Meta13,Access21,PgFromExpression27,PgFromExpression45,PgFromExpression51,PgFromExpression65,PgSelectInlineApply90,PgSelectInlineApply96,PgSelectInlineApply102,PgSelectInlineApply107,PgSelectInlineApply112,Access114 bucket0
+    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Connection12,__Meta13,Access21,PgFromExpression27,PgFromExpression45,PgFromExpression51,PgFromExpression65,PgSelectInlineApply90,PgSelectInlineApply96,PgSelectInlineApply102,PgSelectInlineApply107,PgSelectInlineApply112,Access113 bucket0
     classDef bucket1 stroke:#00bfff
     class Bucket1,__Rows15 bucket1
     classDef bucket3 stroke:#ffa500
     class Bucket3,__Item19,Edge20,PgCursor22 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4,PgSelectSingle23,List115,Lambda116,PgInlineCollection117 bucket4
+    class Bucket4,PgSelectSingle23,List114,Lambda115,PgInlineCollection116 bucket4
     classDef bucket5 stroke:#7fff00
     class Bucket5,PgClassExpression24,PgClassExpression25,PgClassExpression28,First34,PgSelectRows35,PgSelectSingle36 bucket5
     classDef bucket6 stroke:#ff1493
