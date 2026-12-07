@@ -915,13 +915,13 @@ including later streamed items.
 
 Sibling deferred fragments can share a list or object. The first successful
 fragment that needs its shape publishes it once. Gather each fragment's
-contributions across paths. If a non-null error fails that fragment, discard its
-partial data and complete its ID with errors. Announce nested pending work
-relative to its parent. Several ready results can share an envelope. Subsequent
-payloads carry ordinary data objects even when the initial payload is directly
-serialized to JSON. Count an ID as completed when its completion notice is
-published. Send the final `hasNext: false` once all pending work is accounted
-for.
+contributions across paths. If the output plan's error policy propagates an
+error to the fragment boundary, discard that fragment's partial output and
+complete its ID with errors. Announce nested pending work relative to its
+parent. Several ready results can share an envelope. Subsequent payloads carry
+ordinary data objects even when the initial payload is directly serialized to
+JSON. Count an ID as completed when its completion notice is published. Send the
+final `hasNext: false` once all pending work is accounted for.
 
 ### Failures and validation
 
@@ -935,11 +935,16 @@ for.
   A collection failure on a pending stream produces a `completed` entry with its
   ID and `errors`, and contributes no `items` for the failure. Attribute the
   error to the list's response path.
-- An error **inside** a item array occupies that item's absolute index.
-  Projection and scalar serialization errors also retain their field path and
-  item index. A nullable item can carry an error with an items patch. A non-null
-  failure that terminates a pending stream carries its errors on the completion.
-  Apply null propagation in the output plan for each target.
+- Execution preserves an item error at its absolute list index and continues
+  executing sibling items and fields. Only the output plan interprets GraphQL
+  result nullability. Under the baseline `onError: "NULL"` policy, a null at a
+  non-null response position yields a null and an error at that path. Sibling
+  results remain available for delivery. Execution does no cancellation on
+  account of a non-null violation.
+- The output plan attributes item and scalar serialization errors to their
+  response paths. An item delivered as null can carry its error in the same
+  items patch. If the applicable output policy propagates an error to a pending
+  stream's boundary, the publisher reports it on that stream's completion.
 - A data-key result can carry a flagged error per parent. If `getData` throws or
   rejects, all parents for that key receive the error. Data requests can still
   arrive after a page failure. Return known boundaries and errors for boundaries
