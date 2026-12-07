@@ -8,6 +8,7 @@ import type {
 } from "../interfaces.ts";
 import { Step } from "../step.ts";
 import { __FlagStep } from "../steps/__flag.ts";
+import { MaterializableCollectionStep } from "../steps/collection.ts";
 import {
   stepADependsOnStepB,
   stepAMayDependOnStepB,
@@ -585,6 +586,12 @@ export class StepTracker {
       return;
     }
 
+    if (
+      $original instanceof MaterializableCollectionStep &&
+      $replacement instanceof MaterializableCollectionStep
+    )
+      $replacement._adoptSelections($original);
+
     // Replace all references to $original with $replacement
     const oldAliases = this.aliasesById[$original.id];
     const newAliases = this.aliasesById[$replacement.id] ?? [$replacement.id];
@@ -870,6 +877,53 @@ export class StepTracker {
 
     // Referencing $original after this will likely cause errors.
     $original.destroy();
+  }
+
+  /** Where step values are consumed, including bucket population and output. */
+  consumerLayers(step: Step, stopAtHome: true): Set<LayerPlan> | null;
+  consumerLayers(step: Step, stopAtHome?: false): Set<LayerPlan>;
+  consumerLayers(step: Step, stopAtHome = false): Set<LayerPlan> | null {
+    const layers = new Set<LayerPlan>();
+    for (const { step: consumer } of step.dependents) {
+      if (stopAtHome && consumer.layerPlan === step.layerPlan) return null;
+      layers.add(consumer.layerPlan);
+    }
+    const outputs = this.outputPlansByRootStep.get(step);
+    if (outputs !== undefined) {
+      for (const output of outputs) {
+        if (stopAtHome && output.layerPlan === step.layerPlan) return null;
+        layers.add(output.layerPlan);
+      }
+    }
+    const children = this.layerPlansByParentStep.get(step);
+    if (children !== undefined) {
+      for (const child of children) {
+        const layer = child.reason.parentLayerPlan;
+        if (stopAtHome && layer === step.layerPlan) return null;
+        layers.add(layer);
+      }
+    }
+    const combinations = this.layerPlansByDependentStep.get(step);
+    if (combinations !== undefined) {
+      for (const layer of combinations) {
+        for (const combination of layer.combinations) {
+          for (const source of combination.sources) {
+            if (source.stepId !== step.id) continue;
+            const parent = this.layerPlans[source.layerPlanId]!;
+            if (stopAtHome && parent === step.layerPlan) return null;
+            layers.add(parent);
+          }
+        }
+      }
+    }
+    const roots = this.layerPlansByRootStep.get(step);
+    if (roots !== undefined) {
+      for (const layer of roots) {
+        if (stopAtHome && layer === step.layerPlan) return null;
+        layers.add(layer);
+      }
+    }
+    return layers;
   }
 
   moveStepToLayerPlan(step: Step, targetLayerPlan: LayerPlan) {

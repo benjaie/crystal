@@ -1,5 +1,6 @@
 import type { CollectionPosition } from "../engine/CollectionExecution.ts";
 import { CollectionExecution } from "../engine/CollectionExecution.ts";
+import type { LayerPlan } from "../engine/LayerPlan.ts";
 import {
   $$listContinuation,
   type InitialList,
@@ -40,6 +41,7 @@ export abstract class MaterializableCollectionStep<
     details: ExecutionDetails,
   ): PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>;
   private preparation!: CollectionPreparation<TData>;
+  private selectionIds: Map<string | null, number> | undefined;
   private prefixLength = 0;
   private prefixVariables: Set<string> | undefined;
   private readers = 0;
@@ -50,23 +52,43 @@ export abstract class MaterializableCollectionStep<
   }
 
   get<TKey extends CollectionDataKey<TData>>(key: TKey): Step<TData[TKey]> {
-    return this.operationPlan.cacheStep(
-      this,
-      "collection.data",
-      key,
-      () => new __DataStep<TData[TKey]>(this, key),
-    );
+    return this.selection(key);
   }
 
   getMeta(): Step<TMeta> {
-    return this.withMyLayerPlan(() =>
-      this.operationPlan.cacheStep(
-        this,
-        "collection.meta",
-        null,
-        () => new __MetaStep<TMeta>(this),
-      ),
+    return this.selection(null);
+  }
+
+  private selection(key: string | null): Step {
+    const ids = (this.selectionIds ??= new Map());
+    const id = ids.get(key);
+    const existing =
+      id === undefined
+        ? null
+        : this.operationPlan.stepTracker.getStepById(id, true);
+    if (existing !== null) return existing;
+    const step = this.withMyLayerPlan(() =>
+      key === null ? new __MetaStep<TMeta>(this) : new __DataStep(this, key),
     );
+    ids.set(key, step.id);
+    return step;
+  }
+
+  /** @internal Preserve accessor identity when the planner rewires a producer. */
+  _adoptSelections(original: MaterializableCollectionStep<any, any, any>) {
+    if (original.selectionIds === undefined) return;
+    if (this.selectionIds === undefined) {
+      this.selectionIds = original.selectionIds;
+    } else {
+      for (const [key, id] of original.selectionIds) {
+        const current = this.selectionIds.get(key);
+        if (
+          current === undefined ||
+          this.operationPlan.stepTracker.stepById[current] == null
+        )
+          this.selectionIds.set(key, id);
+      }
+    }
   }
 
   /** @internal */
@@ -81,6 +103,7 @@ export abstract class MaterializableCollectionStep<
     }
     const dataKeys = new Map<CollectionDataKey<TData>, CollectionDataPhase>();
     const deferredGroups = new Map<number, CollectionDataPhase>();
+    const dataUses = new Map<__DataStep<unknown>, Set<LayerPlan>>();
     let hasStream = false;
     let hasFull = false;
     let upfrontFull = false;
@@ -143,19 +166,11 @@ export abstract class MaterializableCollectionStep<
       } else if (step instanceof __DataStep) {
         const key = step.key as CollectionDataKey<TData>;
         step.hint = this.dataHint?.(key) ?? "complete";
-        const producerLayer = this.layerPlan;
-        step.independentDefer =
-          step.layerPlan.deferBoundaryDepth > producerLayer.depth &&
-          step.layerPlan.ancestry
-            .slice(producerLayer.depth + 1)
-            .every(
-              (layer) =>
-                layer.reason.type !== "listItem" ||
-                layer.reason.stream === undefined,
-            );
-        if (step.independentDefer) {
-          const group =
-            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth].id;
+        const uses = step.planReads();
+        dataUses.set(step, uses);
+        for (const layer of uses) {
+          if (!independentDataGroup(layer, this.layerPlan)) continue;
+          const group = layer.ancestry[layer.deferBoundaryDepth].id;
           if (step.hint === "complete")
             deferredGroups.set(group, "afterComplete");
           else if (step.hint === "firstItem" && !deferredGroups.has(group))
@@ -190,26 +205,26 @@ export abstract class MaterializableCollectionStep<
 
     // Schedule each delivery group, then keep the earliest use of each key.
     // A defer inside an item cannot wait for the stream that spawned the item.
-    for (const { step } of this.dependents) {
-      if (!(step instanceof __DataStep)) continue;
+    for (const [step, uses] of dataUses) {
       const key = step.key as CollectionDataKey<TData>;
-      let phase: CollectionDataPhase = "any";
-      if (initialRows !== undefined || upfrontFull) {
-        if (step.independentDefer) {
-          const group =
-            step.layerPlan.ancestry[step.layerPlan.deferBoundaryDepth].id;
-          phase = deferredGroups.get(group) ?? "any";
-        } else if (step.hint === "firstItem") {
-          phase = "afterFirstPage";
+      for (const layer of uses) {
+        let phase: CollectionDataPhase = "any";
+        if (initialRows !== undefined || upfrontFull) {
+          if (independentDataGroup(layer, this.layerPlan)) {
+            const group = layer.ancestry[layer.deferBoundaryDepth].id;
+            phase = deferredGroups.get(group) ?? "any";
+          } else if (step.hint === "firstItem") {
+            phase = "afterFirstPage";
+          }
         }
+        const previous = dataKeys.get(key);
+        if (
+          previous === undefined ||
+          phase === "any" ||
+          previous === "afterComplete"
+        )
+          dataKeys.set(key, phase);
       }
-      const previous = dataKeys.get(key);
-      if (
-        previous === undefined ||
-        phase === "any" ||
-        previous === "afterComplete"
-      )
-        dataKeys.set(key, phase);
     }
     if (Array.from(dataKeys.values()).includes("afterFirstPage"))
       this.prefixLength = Math.max(this.prefixLength, 1);
@@ -282,7 +297,8 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
   execute(details: ExecutionDetails<[CollectionPosition]>) {
     const positions = details.values[0];
     const first = positions.at(0).execution;
-    const finishHere = this.layerPlan === this.getDepOptions(0).step.layerPlan;
+    const finishHere =
+      details.extra._bucket.layerPlan === this.getDepOptions(0).step.layerPlan;
     const read = (execution: CollectionExecution) => {
       try {
         const values = this.select(execution, details);
@@ -351,9 +367,45 @@ export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
   }
 }
 
+function independentDataGroup(layer: LayerPlan, producer: LayerPlan) {
+  return (
+    layer.deferBoundaryDepth > producer.depth &&
+    layer.ancestry[layer.deferBoundaryDepth].reason.type === "defer" &&
+    !layer.ancestry
+      .slice(producer.depth + 1)
+      .some(
+        (ancestor) =>
+          ancestor.reason.type === "listItem" &&
+          ancestor.reason.stream !== undefined,
+      )
+  );
+}
+
 export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
   hint: CollectionDataHint = "complete";
-  independentDefer = false;
+  /** Populate this selector in these buckets when its uses are all delayed. */
+  readLayers: Set<LayerPlan> | undefined;
+  planReads() {
+    const layers = this.operationPlan.stepTracker.consumerLayers(this);
+    if (layers.size === 0) layers.add(this.layerPlan);
+    for (const layer of layers) {
+      if (layer.deferBoundaryDepth <= this.layerPlan.depth) return layers;
+    }
+    const reads = (this.readLayers = new Set<LayerPlan>());
+    for (const layer of layers) {
+      // A descendant can copy its ancestor’s result. Other consumers populate
+      // the selector locally, after their own bucket’s positions are known.
+      if (
+        layer.ancestry.some(
+          (ancestor) => ancestor !== layer && layers.has(ancestor),
+        )
+      )
+        continue;
+      reads.add(layer);
+      (layer.collectionDataSteps ??= []).push(this);
+    }
+    return layers;
+  }
   readonly key: string;
   constructor(producer: Step, key: string) {
     super(producer);

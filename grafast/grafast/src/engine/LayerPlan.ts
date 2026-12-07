@@ -19,7 +19,10 @@ import type {
   UnaryExecutionValue,
 } from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
-import { MaterializableCollectionStep } from "../steps/collection.ts";
+import {
+  type __DataStep,
+  MaterializableCollectionStep,
+} from "../steps/collection.ts";
 import type { __ValueStep } from "../steps/index.ts";
 import { arrayOfLength, arraysMatch, setsMatch } from "../utils.ts";
 import { batchExecutionValue, newBucket } from "./executeBucket.ts";
@@ -343,6 +346,7 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
    */
   public copyStepIds: number[] = [];
   public collectionCopyIds: number[] = [];
+  public collectionDataSteps: __DataStep<unknown>[] | undefined;
 
   /** @internal */
   public children: LayerPlan[] = [];

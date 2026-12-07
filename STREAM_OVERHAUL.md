@@ -325,6 +325,13 @@ on the surviving producer, their `__MetaStep`s must deduplicate too. Their
 `__DataStep`s deduplicate when their keys match. Subsequent accessor calls on
 the surviving producer reuse the surviving selections.
 
+A keyed selection has the same step ID in every delivery group. When only
+deferred consumers use the key, their buckets populate that ID from the shared
+GMC read. A descendant can copy the result from an ancestor that already needs
+it. Include output-plan and bucket inputs when finding the consumers. Hoisting
+a synchronous calculation of `endCursor` across its defer would also bring
+forward its `lastItem` read, so keep that calculation behind the boundary.
+
 When `optimize()` replaces a `MaterializableCollectionStep`, its replacement
 must also be a `MaterializableCollectionStep`. Check this before rewiring
 dependents. The replacement must supply the items, keyed data and metadata
