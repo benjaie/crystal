@@ -2,14 +2,24 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import type { PgSelectQueryBuilder } from "@dataplan/pg";
 import { PgSelectStep } from "@dataplan/pg";
 import { makePgService } from "@dataplan/pg/adaptors/pg";
 import { IncrementalResult } from "@localrepo/test-helpers";
-import { execute, hookArgs, isAsyncIterable } from "grafast";
+import type { ConnectionStep, FieldArgs } from "grafast";
+import {
+  connection,
+  constant,
+  execute,
+  hookArgs,
+  isAsyncIterable,
+  lambda,
+} from "grafast";
 import type { DocumentNode } from "grafast/graphql";
 import { parse, validate, visit } from "grafast/graphql";
 import { StreamDeferPlugin } from "graphile-build";
 import type { PoolClient } from "pg";
+import { extendSchema, gql } from "postgraphile/utils";
 
 import { makeSchema } from "../../dist/index.js";
 import AmberPreset from "../../dist/presets/amber.js";
@@ -23,6 +33,46 @@ const querySpies: ReturnType<typeof observe>[] = [];
 let api: Awaited<ReturnType<typeof makeSchema>>;
 let document: DocumentNode;
 let ordinary: DocumentNode;
+
+const callerMetadata = extendSchema((build) => {
+  const { post: posts } = build.input.pgRegistry.pgResources;
+  return {
+    typeDefs: gql`
+      extend type Query {
+        metadataPosts(override: Boolean!): PostsConnection!
+      }
+      extend type PostsConnection {
+        callerMetadata: String!
+      }
+    `,
+    plans: {
+      Query: {
+        metadataPosts(
+          _$root: unknown,
+          { $override }: FieldArgs<{ override: boolean }>,
+        ) {
+          const $posts = posts.find();
+          $posts.setFirst(constant(3));
+          $posts.setMeta("cursorDetails", "planned");
+          $posts.apply(
+            lambda($override, (override) => (query: PgSelectQueryBuilder) => {
+              if (override) query.setMeta("cursorDetails", "execution");
+            }),
+          );
+          return connection($posts);
+        },
+      },
+      PostsConnection: {
+        callerMetadata($connection: ConnectionStep<unknown>) {
+          const $posts = $connection.getSubplan();
+          if (!($posts instanceof PgSelectStep))
+            throw new Error("Expected a PostgreSQL select");
+          return $posts.getMeta("cursorDetails");
+        },
+      },
+    },
+  };
+});
 
 beforeAll(async () => {
   const db = getTestDb();
@@ -45,7 +95,7 @@ beforeAll(async () => {
   `);
   api = await makeSchema({
     extends: [AmberPreset, makeV4Preset({ simpleCollections: "both" })],
-    plugins: [StreamDeferPlugin],
+    plugins: [StreamDeferPlugin, callerMetadata],
     pgServices: [makePgService({ pool: db.pgPool, schemas: ["a", "b", "c"] })],
     schema: { muteWarnings: true },
     gather: { muteWarnings: true },
@@ -164,6 +214,26 @@ it.each([1, 2])(
     }
   },
 );
+
+it("keeps caller metadata named cursorDetails separate from cursor construction across executions", async () => {
+  const fields =
+    "edges @stream(initialCount: 1) { cursor } pageInfo { startCursor endCursor }";
+  const reference = await run(
+    parse(`{ allPosts(first: 3) { ${fields} } }`),
+    {},
+  );
+  const doc = parse(`query ($override: Boolean!) {
+    allPosts: metadataPosts(override: $override) { callerMetadata ${fields} }
+  }`);
+  expect(validate(api.schema, doc)).toEqual([]);
+  for (const override of [true, false]) {
+    const { data } = await run(doc, { override });
+    expect(data.allPosts).toEqual({
+      ...reference.data.allPosts,
+      callerMetadata: override ? "execution" : "planned",
+    });
+  }
+});
 
 it("materializes a non-unique order inside the PostgreSQL collection", async () => {
   const selection = `allEdgeCases(first: 4, orderBy: NOT_NULL_HAS_DEFAULT_ASC) {
