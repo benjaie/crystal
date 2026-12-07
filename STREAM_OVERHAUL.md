@@ -813,11 +813,13 @@ available. Record `@stream` delivery demand on the list field's output plan. The
 `listItem` layer introduces `__ItemStep`. Start planning each independently
 scheduled stream's item selection in its own `streamBranch`, using that shared
 item step. The branch marks the point at which that stream can publish its items
-independently. Eligible steps can hoist through it. For example, if both aliases
-select the same author lookup for a post, the lookups can hoist into `listItem`,
-deduplicate and execute once per item batch. A lookup that depends on the post
-must stay at or below the layer that introduces it. The branches keep their own
-output plans and pending IDs when their lookup steps deduplicate.
+independently. Hoisting through a `streamBranch` preserves the item's identity
+because the branch and its parent have the same item positions. For example, if
+both aliases select the same author lookup for a post, the lookups can hoist
+into `listItem`, deduplicate and execute once per item batch. A lookup that
+depends on the post must stay at or below the layer that introduces it. The
+branches keep their own output plans and pending IDs when their lookup steps
+deduplicate.
 
 Push work used by only 1 branch back into that branch wherever its dependencies
 allow. Include uses by output plans and descendant layers when determining
