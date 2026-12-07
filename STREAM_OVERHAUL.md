@@ -410,6 +410,8 @@ items can stay open.
 - Zero requests presence. Each parent contributes an array for a present list,
   `null` for a null list, or a flagged error. The array can contain any number
   of items. An empty array on a non-final page leaves that present list open.
+- Infinity is not used to indicate that `@stream` is not in use. Instead, rely
+  on `targetItemCount: Infinity`
 
 Subsequent reads take only `targetItemCount`.
 
