@@ -994,7 +994,6 @@ export class OperationPlan {
         },
       );
       subscribeStep._stepOptions.subscriptionSource = true;
-      subscribeStep._stepOptions.walkIterable = true;
 
       this.rootLayerPlan.setRootStep(subscribeStep);
 
@@ -3172,7 +3171,6 @@ export class OperationPlan {
 
       if (streamDetails === true) {
         step._stepOptions.subscriptionSource = true;
-        step._stepOptions.walkIterable = true;
       }
       return {
         step,
@@ -5647,7 +5645,7 @@ type QueueTuple<T extends CommonPlanningDetails> = [
 ];
 
 function isSafeForUnbatched(step: UnbatchedExecutableStep): boolean {
-  // List completion and subscription setup run in the normal execution phase.
+  // List completion runs in the normal execution phase.
   if (step._stepOptions.walkIterable) return false;
   // Non-unary steps are safe for unbatched execution
   if (step._isUnary === false) return true;
