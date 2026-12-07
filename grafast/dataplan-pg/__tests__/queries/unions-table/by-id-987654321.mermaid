@@ -8,7 +8,7 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/unions-table/by-id-987654321"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 8, 9, 68, 142, 10<br />2: PgSelect[7], PgUnionAll[19]<br />ᐳ: 141, 21, 66, 67, 69, 70, 72, 73<br />3: PgSelectRows[12]<br />ᐳ: 11, 13, 14, 16, 17, 18, 25, 26"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 8, 9, 68, 141, 10<br />2: PgSelect[7], PgUnionAll[19]<br />3: PgSelectRows[12], PgUnionAllRows[21]<br />ᐳ: 11, 13, 14, 16, 17, 18, 22, 25, 26, 66, 67, 69, 70, 72, 73"):::bucket
     Bucket1("Bucket 1 (polymorphic)<br />__typename: Access[25]<br />Deps: 25, 10, 26"):::bucket
     Bucket2("Bucket 2 (polymorphic)<br />__typename: Access[72]<br />Deps: 72, 10, 73"):::bucket
     Bucket3("Bucket 3 (polymorphicPartition)<br />|UnionTopic<br />Deps: 10, 26<br />ᐳUnionTopic<br /><br />1: PgSelect[27]<br />2: PgSelectRows[32]<br />ᐳ: 31, 33, 113, 123"):::bucket
@@ -28,10 +28,10 @@ graph TD
 
     %% plan dependencies
     List69{{"List[69∈0] ➊<br />ᐸ66,67,68ᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[68]"}}:::plan
-    Access66{{"Access[66∈0] ➊<br />ᐸ21.0ᐳ"}}:::plan
-    Access67{{"Access[67∈0] ➊<br />ᐸ21.1ᐳ"}}:::plan
+    Access66{{"Access[66∈0] ➊<br />ᐸ22.0ᐳ"}}:::plan
+    Access67{{"Access[67∈0] ➊<br />ᐸ22.1ᐳ"}}:::plan
     Access66 & Access67 --> List69
-    PgSelect7[["PgSelect[7∈0] ➊<br />ᐸunion_itemsᐳ<br />More deps:<br />- Object[10]<br />- Constantᐸ987654321ᐳ[142]"]]:::plan
+    PgSelect7[["PgSelect[7∈0] ➊<br />ᐸunion_itemsᐳ<br />More deps:<br />- Object[10]<br />- Constantᐸ987654321ᐳ[141]"]]:::plan
     Object10{{"Object[10∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ<br />Dependents: 12"}}:::plan
     Access8{{"Access[8∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access9{{"Access[9∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
@@ -40,7 +40,7 @@ graph TD
     Lambda16{{"Lambda[16∈0] ➊<br />ᐸunionItemTypeNameFromTypeᐳ"}}:::plan
     PgClassExpression17{{"PgClassExpression[17∈0] ➊<br />ᐸ__union_items__.”id”ᐳ"}}:::plan
     Lambda16 & PgClassExpression17 --> Object18
-    PgUnionAll19[["PgUnionAll[19∈0] ➊<br />ᐸUnionTopic,UnionPost,UnionDivider,UnionChecklist,UnionChecklistItemᐳ<br />More deps:<br />- Object[10]<br />- Constantᐸ987654321ᐳ[142]"]]:::plan
+    PgUnionAll19[["PgUnionAll[19∈0] ➊<br />ᐸUnionTopic,UnionPost,UnionDivider,UnionChecklist,UnionChecklistItemᐳ<br />More deps:<br />- Object[10]<br />- Constantᐸ987654321ᐳ[141]"]]:::plan
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ"]:::plan
     __Value2 --> Access8
     __Value2 --> Access9
@@ -54,18 +54,18 @@ graph TD
     PgSelectSingle13 --> PgClassExpression14
     PgClassExpression14 -->|rejectNull| Lambda16
     PgSelectSingle13 --> PgClassExpression17
-    First21{{"First[21∈0] ➊"}}:::plan
-    Access141{{"Access[141∈0] ➊<br />ᐸ19.itemsᐳ"}}:::plan
-    Access141 --> First21
+    PgUnionAllRows21[["PgUnionAllRows[21∈0] ➊"]]:::plan
+    PgUnionAll19 --> PgUnionAllRows21
+    First22{{"First[22∈0] ➊"}}:::plan
+    PgUnionAllRows21 --> First22
     Access26{{"Access[26∈0] ➊<br />ᐸ18.idᐳ"}}:::plan
     Object18 -->|rejectNull| Access26
-    First21 --> Access66
-    First21 --> Access67
+    First22 --> Access66
+    First22 --> Access67
     Lambda70{{"Lambda[70∈0] ➊<br />ᐸtoSpecifierᐳ"}}:::plan
     List69 --> Lambda70
     Access73{{"Access[73∈0] ➊<br />ᐸ70.idᐳ"}}:::plan
     Lambda70 -->|rejectNull| Access73
-    PgUnionAll19 --> Access141
     PgSelect27[["PgSelect[27∈3] ➊<br />ᐸunion_topicsᐳ<br />ᐳUnionTopic<br />More deps:<br />- Object[10]"]]:::plan
     Access26 --> PgSelect27
     First31{{"First[31∈3] ➊^"}}:::plan
@@ -205,7 +205,7 @@ graph TD
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect7,Access8,Access9,Object10,First11,PgSelectRows12,PgSelectSingle13,PgClassExpression14,Lambda16,PgClassExpression17,Object18,PgUnionAll19,First21,Access26,Access66,Access67,List69,Lambda70,Access73,Access141 bucket0
+    class Bucket0,__Value2,PgSelect7,Access8,Access9,Object10,First11,PgSelectRows12,PgSelectSingle13,PgClassExpression14,Lambda16,PgClassExpression17,Object18,PgUnionAll19,PgUnionAllRows21,First22,Access26,Access66,Access67,List69,Lambda70,Access73 bucket0
     classDef bucket1 stroke:#00bfff
     class Bucket1 bucket1
     classDef bucket2 stroke:#7f007f

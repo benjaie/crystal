@@ -599,8 +599,7 @@ export {
   __DataStep,
   __MetaStep,
   __RowsStep,
-  CollectionPlan,
-  CollectionStep,
+  MaterializableCollectionStep,
 } from "./steps/collection.ts";
 
 exportAsMany("grafast", {

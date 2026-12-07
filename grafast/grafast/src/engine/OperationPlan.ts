@@ -86,7 +86,10 @@ import {
 } from "../step.ts";
 import { __ListDeliveryStep } from "../steps/__listDelivery.ts";
 import type { __TrackedValueStepWithDollars } from "../steps/__trackedValue.ts";
-import { __RowsStep } from "../steps/collection.ts";
+import {
+  __RowsStep,
+  MaterializableCollectionStep,
+} from "../steps/collection.ts";
 import { itemsOrStep } from "../steps/connection.ts";
 import { constant, ConstantStep } from "../steps/constant.ts";
 import { isSkippableEach } from "../steps/each.ts";
@@ -4485,8 +4488,8 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     }
     if (
       replacementStep !== step &&
-      step.collectionPlan !== undefined &&
-      replacementStep.collectionPlan === undefined
+      step instanceof MaterializableCollectionStep &&
+      !(replacementStep instanceof MaterializableCollectionStep)
     ) {
       throw new Error(
         `${step}.optimize() returned ${replacementStep}; a collection producer must return a collection producer`,

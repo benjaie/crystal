@@ -28,6 +28,7 @@ import {
 } from "../utils.ts";
 import { __FlagStep } from "./__flag.ts";
 import { access } from "./access.ts";
+import { collectionRows, MaterializableCollectionStep } from "./collection.ts";
 import { constant, ConstantStep } from "./constant.ts";
 import { each } from "./each.ts";
 import { first } from "./first.ts";
@@ -469,22 +470,19 @@ export class ConnectionStep<
         this.paramsDepId = this.addUnaryDependency($params);
         subplan.applyPagination($params);
       }
-      if (
-        subplan.collectionPlan !== undefined &&
-        this.collectionPaginationSupport.full
-      ) {
-        this.collectionDepId = this.addDependency(
-          subplan.collectionPlan.getMeta(),
-        );
-        this.collectionRef = this.addRef(subplan);
-      } else {
-        this.collectionDepId = this.addDependency(subplan);
-      }
     } else {
       const $params = new ConnectionParamsStep<TCursorValue>(null);
       this.paramsDepId = this.addUnaryDependency($params);
       this.collectionPaginationSupport = null;
-      // It's pure, don't change it!
+    }
+    if (subplan instanceof MaterializableCollectionStep) {
+      this.collectionDepId = this.addDependency(
+        this.collectionPaginationSupport?.full
+          ? subplan.getMeta()
+          : collectionRows(subplan),
+      );
+      this.collectionRef = this.addRef(subplan);
+    } else {
       this.collectionDepId = this.addDependency(subplan);
     }
   }
@@ -499,6 +497,22 @@ export class ConnectionStep<
         ? this.getDepOptions(this.collectionDepId).step
         : this.getRef(this.collectionRef)
     ) as TCollectionStep;
+  }
+
+  /** @internal A collection handling its own pagination supplies keyed page data. */
+  public _nativeCollection(): MaterializableCollectionStep<
+    any,
+    any,
+    any
+  > | null {
+    return this.collectionRef !== null &&
+      this.collectionPaginationSupport?.full === true
+      ? (this.getRef(this.collectionRef) as MaterializableCollectionStep<
+          any,
+          any,
+          any
+        >)
+      : null;
   }
 
   private _getSubplan() {
@@ -820,9 +834,8 @@ export class ConnectionStep<
 
   /** @internal */
   public _items(): Step {
-    const collection = this.getSubplan().collectionPlan;
-    if (collection !== undefined && this.collectionRef !== null)
-      return collection.items();
+    const collection = this._nativeCollection();
+    if (collection !== null) return collectionRows(collection);
     return this.withMyLayerPlan(() =>
       this.operationPlan.cacheStep(
         this,
@@ -925,7 +938,7 @@ export class ConnectionStep<
       // example.
       return indexMap(() => EMPTY_CONNECTION_RESULT);
     }
-    if (this.collectionRef !== null) {
+    if (this.collectionRef !== null && this.collectionPaginationSupport?.full) {
       // Preparing a native collection validates its pagination arguments.
       // Its rows and page information each have their own delivery group.
       return indexMap(() => EMPTY_CONNECTION_RESULT);
@@ -1178,7 +1191,7 @@ export class EdgeStep<
     );
     this.connectionRefId = this.addRef(
       $connection,
-      $connection.getSubplan().collectionPlan === undefined
+      $connection._nativeCollection() === null
         ? null
         : "A native collection supplies edge rows independently of the connection object",
     );
@@ -1683,15 +1696,15 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
       any,
       any
     >;
-    const native = $connection.getSubplan().collectionPlan;
-    if (native !== undefined) {
+    const native = $connection._nativeCollection();
+    if (native !== null) {
       if (key === "hasNextPage" || key === "hasPreviousPage") {
         $connection.setNeedsHasMore(key);
-        return native.getData(key);
+        return native.get(key);
       } else if (key === "startCursor" || key === "endCursor") {
         $connection.requireItems(key);
         return $connection.cursorPlan(
-          native.getData(key === "startCursor" ? "firstItem" : "lastItem"),
+          native.get(key === "startCursor" ? "firstItem" : "lastItem"),
         );
       }
     }

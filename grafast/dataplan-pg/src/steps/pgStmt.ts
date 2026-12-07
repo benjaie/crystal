@@ -3,13 +3,15 @@ import type {
   ConnectionHandlingStep,
   ExecutionDetails,
   Maybe,
+  Step,
 } from "grafast";
 import {
+  access,
   applyTransforms,
   lambda,
   markSyncAndSafe,
+  MaterializableCollectionStep,
   SafeError,
-  Step,
 } from "grafast";
 import { type SQL, sql } from "pg-sql2";
 
@@ -56,8 +58,45 @@ export type PgStmtDeferredSQL = {
 const UNHANDLED_PLACEHOLDER = sql`(1/0) /* ERROR! Unhandled placeholder! */`;
 const UNHANDLED_DEFERRED = sql`(1/0) /* ERROR! Unhandled deferred! */`;
 
-export abstract class PgStmtBaseStep<T = any>
-  extends Step<T>
+export interface PgCollectionData {
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+  firstItem: readonly unknown[] | null;
+  lastItem: readonly unknown[] | null;
+}
+interface MaterializedPgPage {
+  items: readonly (readonly unknown[])[];
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+}
+export function pgDataValue<TKey extends keyof PgCollectionData>(
+  result: MaterializedPgPage,
+  key: TKey,
+): PgCollectionData[TKey];
+export function pgDataValue(
+  result: MaterializedPgPage,
+  key: keyof PgCollectionData,
+) {
+  if (result == null || !Array.isArray(result.items)) return result;
+  switch (key) {
+    case "firstItem":
+      return result.items[0] ?? null;
+    case "lastItem":
+      return result.items.at(-1) ?? null;
+    case "hasNextPage":
+    case "hasPreviousPage":
+      return result[key];
+    default: {
+      const never: never = key;
+      throw new Error(`Unknown collection data key ${never}`);
+    }
+  }
+}
+
+export abstract class PgStmtBaseStep<
+    TMeta extends { m: Record<string, unknown> } = any,
+  >
+  extends MaterializableCollectionStep<unknown[], PgCollectionData, TMeta>
   implements
     PgQueryRootStep,
     ConnectionHandlingStep<
@@ -71,6 +110,13 @@ export abstract class PgStmtBaseStep<T = any>
     moduleName: "@dataplan/pg",
     exportName: "PgStmtBaseStep",
   };
+
+  getMeta(): Step<TMeta>;
+  getMeta(key: string): Step;
+  getMeta(key?: string) {
+    const $meta = super.getMeta();
+    return key === undefined ? $meta : access($meta, ["m", key]);
+  }
 
   public abstract alias: SQL;
 

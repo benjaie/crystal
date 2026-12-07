@@ -16,7 +16,6 @@ import type {
   MaterializableCollectionSpec,
 } from "../dist/index.js";
 import {
-  CollectionStep,
   constant,
   execute,
   flagError,
@@ -24,6 +23,7 @@ import {
   grafastSync,
   lambda,
   makeGrafastSchema,
+  MaterializableCollectionStep,
   Step,
 } from "../dist/index.js";
 
@@ -464,7 +464,7 @@ it("executes one synchronous collection for a batch of parents", () => {
       Parent: {
         plans: {
           rows($parent: Step<number>) {
-            class Rows extends CollectionStep<number> {
+            class Rows extends MaterializableCollectionStep<number> {
               constructor() {
                 super();
                 this.addDependency($parent);
@@ -513,7 +513,7 @@ it("executes one synchronous collection for a batch of parents", () => {
 });
 
 it("reports invalid collection producer definitions during planning", () => {
-  class Rows extends CollectionStep<number> {
+  class Rows extends MaterializableCollectionStep<number> {
     execute() {
       return { getFirstPage: () => ({ results: [[1]], next: false as const }) };
     }
@@ -554,7 +554,7 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
       Parent: {
         plans: {
           rows($parent: Step<number>) {
-            class Rows extends CollectionStep<number> {
+            class Rows extends MaterializableCollectionStep<number> {
               constructor() {
                 super();
                 this.addDependency($parent);
@@ -625,7 +625,11 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
 it("keeps only the announced collection consumers alive across defer and stream", async () => {
   const release = Promise.withResolvers<number>();
   const events: string[] = [];
-  class Rows extends CollectionStep<number, { last: number }, string> {
+  class Rows extends MaterializableCollectionStep<
+    number,
+    { last: number },
+    string
+  > {
     execute() {
       return {
         meta: "posts",
@@ -688,7 +692,7 @@ it("keeps only the announced collection consumers alive across defer and stream"
             assert.equal(meta.layerPlan, producer.layerPlan);
             return meta;
           },
-          last: ($box: Box) => $box.rows.getData("last"),
+          last: ($box: Box) => $box.rows.get("last"),
         },
       },
     },
@@ -868,7 +872,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   const opened: (number | null)[][] = [];
   let readers: string | undefined;
   let destroyed = 0;
-  class Rows extends CollectionStep<number> {
+  class Rows extends MaterializableCollectionStep<number> {
     execute() {
       return {
         meta: undefined,
@@ -1405,7 +1409,7 @@ it("destroys a collection returned after its GraphQL request was aborted", async
   const created = Promise.withResolvers<MaterializableCollectionSpec<number>>();
   const destroyed = Promise.withResolvers<void>();
   const calls: string[] = [];
-  class Rows extends CollectionStep<number> {
+  class Rows extends MaterializableCollectionStep<number> {
     execute({ abortSignal }: ExecutionDetails) {
       started.resolve();
       abortSignal.addEventListener("abort", () => calls.push("abort"));
@@ -1451,7 +1455,7 @@ it("executes the streamed projection in batches when another alias needs every i
   let fetches = 0;
   const batches: number[] = [];
   const posts = Array.from({ length: 1001 }, (_, i) => i);
-  class Posts extends CollectionStep<number> {
+  class Posts extends MaterializableCollectionStep<number> {
     deduplicate(peers: this[]) {
       return peers;
     }

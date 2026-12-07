@@ -35,6 +35,7 @@ import type {
 import type { Step, UnbatchedStep } from "../step.ts";
 import { __ItemStep } from "../steps/__item.ts";
 import { __ValueStep } from "../steps/__value.ts";
+import { MaterializableCollectionStep } from "../steps/collection.ts";
 import { ConnectionItemsStep } from "../steps/connection.ts";
 import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
@@ -716,9 +717,9 @@ export function executeBucket(
             executeStepFromEvent,
           )
         : step.execute(executeDetails);
-    const plan = step.collectionPlan;
-    if (plan === undefined) return result;
-    const receive = (source: any) => plan.receive(source, executeDetails);
+    if (!(step instanceof MaterializableCollectionStep)) return result;
+    const receive = (source: any) =>
+      step._receiveCollection(source, executeDetails);
     return isPromiseLike(result) ? result.then(receive) : receive(result);
   }
 

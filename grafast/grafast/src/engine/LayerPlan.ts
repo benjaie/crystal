@@ -19,6 +19,7 @@ import type {
   UnaryExecutionValue,
 } from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
+import { MaterializableCollectionStep } from "../steps/collection.ts";
 import type { __ValueStep } from "../steps/index.ts";
 import { arrayOfLength, arraysMatch, setsMatch } from "../utils.ts";
 import { batchExecutionValue, newBucket } from "./executeBucket.ts";
@@ -628,8 +629,8 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   public finalize(): void {
     this.collectionCopyIds = this.copyStepIds.filter(
       (id) =>
-        this.operationPlan.stepTracker.getStepById(id)?.collectionPlan !==
-        undefined,
+        this.operationPlan.stepTracker.getStepById(id) instanceof
+        MaterializableCollectionStep,
     );
     this.finalCombinations = this.combinations.map((c) => {
       const { targetStepId, sources } = c;
