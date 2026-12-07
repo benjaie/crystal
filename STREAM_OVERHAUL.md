@@ -971,7 +971,8 @@ every copied value and flag. Preserve the original parent and absolute item
 index even when the destination indexes change. Only the mapping needed by the
 delayed branch survives the handoff. When a parent skips the branch, release
 both the computed inputs and the source items held for replay at that position.
-Other parents in the same source page can still need their items.
+This includes items fetched before the skip. Keep the other parents' entries
+when modifying a cached page, and leave producer-owned arrays intact.
 
 For example, if 3 listItem buckets (all for the same listItem layer plan) finish
 before the defer starts, the delayed branch has 3 `BucketInputs` entries. At
@@ -1464,6 +1465,12 @@ offending member. Cover these cases with focused tests:
   nodes can repeat database work and observe a different sequence. A single
   traversal with a prefix handoff for delayed targets preserves the identity of
   items shared by those projections.
+- **Making a source wait for its own nested traversal.** In
+  `{ posts @stream { related @stream } }`, a plan resolver can explicitly select
+  the same GMC for both fields. After the first post, `related` needs a later
+  page from that GMC. Making that read wait for the first post's descendants to
+  finish creates a cycle. Separate GMC invocations for each post's related list
+  have no such dependency.
 - **Keeping the parent bucket in a deferred output callback.** Copy the planned
   inputs when constructing the deferred bucket. A callback retained by pending
   I/O can otherwise keep the parent alive through its lexical environment, even

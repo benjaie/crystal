@@ -5,6 +5,10 @@ import { queryObjects } from "node:v8";
 import { IncrementalResult } from "@localrepo/test-helpers";
 import { it } from "mocha";
 
+import {
+  CollectionExecution,
+  CollectionScope,
+} from "../dist/engine/CollectionExecution.js";
 import type {
   CollectionPage,
   ExecutionDetails,
@@ -565,4 +569,53 @@ it("retains computed inputs only for the parents that can replay a stream", asyn
     composed.data.parents[1].visible.b,
     Array.from({ length: total }, (_, i) => ({ score: total + i + 1 })),
   );
+});
+
+it("drops prior pages for a parent skipped after another stream has started", async () => {
+  class SkippedItem {}
+  const scope = new CollectionScope();
+  const controller = new AbortController();
+  const layer = 17;
+  let page = 0;
+  function next(): CollectionPage<SkippedItem | number> {
+    return {
+      results: [[new SkippedItem()], [++page]],
+      next: page === 10 ? false : next,
+    };
+  }
+  const execution = new CollectionExecution(
+    { getFirstPage: () => ({ results: [[], []], next }) },
+    2,
+    controller.signal,
+    { mode: "streamWithReplay", maxPrefixLength: 0, dataKeys: new Map() },
+    [1],
+    scope,
+    2,
+    undefined,
+    new Set([layer]),
+  );
+  const active = execution.openReader(scope);
+  try {
+    assert.deepEqual(active.take(0), [[], []]);
+    active.claim!();
+    execution.retain(layer, 0);
+    execution.retain(layer, 1);
+    scope.finish();
+    for (let i = 1; i <= 10; i++)
+      assert.deepEqual((await active.nextBatch())[1], [i]);
+    active.close();
+    execution.release(layer, 0);
+    await nextTurn();
+    assert.equal(queryObjects(SkippedItem, { format: "count" }), 0);
+    const late = execution.openReader(scope);
+    const lists = await late.fullRows();
+    assert.deepEqual(
+      lists[1],
+      Array.from({ length: 10 }, (_, i) => i + 1),
+    );
+    execution.release(layer, 1);
+  } finally {
+    controller.abort();
+    scope.finish();
+  }
 });
