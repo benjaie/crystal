@@ -245,21 +245,37 @@ it.each(["ABOUT_ASC", "ABOUT_DESC"])(
   },
 );
 
-it("uses the sole client for bounded page reads between payloads", async () => {
+it("releases the sole client between continuation page reads", async () => {
   const pool = getTestDb().pgPool;
-  pool.options.max = 1;
-  try {
-    const result = await run(document, {
-      ...exportVariables,
-      parents: 1,
-      first: 201,
-      initialCount1: 1,
-    });
-    expect(result.data.myOrganizations[0].members.nodes).toHaveLength(201);
-    expect((await pool.query("select 1 as n")).rows).toEqual([{ n: 1 }]);
-  } finally {
-    pool.options.max = 1;
+  expect(pool.options.max).toBe(1);
+  const first = 1001;
+  const result = await start(document, {
+    ...exportVariables,
+    parents: 1,
+    first,
+    initialCount1: 1,
+  });
+  if (!isAsyncIterable(result)) throw new Error("Expected streamed rows");
+  const composed = new IncrementalResult();
+  const probe = "select 1 as n";
+  let probed = false;
+  for await (const payload of result) {
+    composed.apply(payload);
+    if (composed.errors.length > 0) throw composed.errors[0];
+    if (!probed && composed.data.myOrganizations[0].members.nodes.length > 1) {
+      expect((await pool.query(probe)).rows).toEqual([{ n: 1 }]);
+      probed = true;
+    }
   }
+  composed.assertComplete();
+  expect(composed.data.myOrganizations[0].members.nodes).toHaveLength(first);
+  const sql = executedSql();
+  const index = sql.indexOf(probe);
+  expect(index).toBeGreaterThan(-1);
+  const isPage = (q: string) =>
+    q.includes("as page limit") && q.includes('"headline"');
+  expect(sql.slice(0, index).filter(isPage).length).toBeGreaterThanOrEqual(2);
+  expect(sql.slice(index + 1).some(isPage)).toBe(true);
 });
 
 it.each([
