@@ -587,9 +587,10 @@ export type {
 export type {
   CollectionDataHint,
   CollectionDataKey,
+  CollectionFirstPageDemand,
   CollectionPage,
+  CollectionPageDemand,
   CollectionPageEntry,
-  CollectionPages,
   CollectionPreparation,
   MaterializableCollectionSpec,
 } from "./materializableCollection.ts";

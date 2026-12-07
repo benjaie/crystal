@@ -284,6 +284,7 @@ class RequestAbortController {
 
 class ExecutionRequestTools implements RequestTools {
   readonly args: GrafastInternalExecutionArgs;
+  readonly variableValues: RequestTools["variableValues"];
   readonly onError: ErrorBehavior;
   readonly startTime: number;
   readonly stopTime: number | null;
@@ -293,12 +294,14 @@ class ExecutionRequestTools implements RequestTools {
 
   constructor(
     args: GrafastInternalExecutionArgs,
+    variableValues: RequestTools["variableValues"],
     onError: ErrorBehavior,
     startTime: number,
     stopTime: number | null,
     abortController: RequestAbortController,
   ) {
     this.args = args;
+    this.variableValues = variableValues;
     this.onError = onError;
     this.startTime = startTime;
     this.stopTime = stopTime;
@@ -360,6 +363,7 @@ function executePreemptive(
     executionTimeout !== null ? startTime + executionTimeout : null;
   const requestContext = new ExecutionRequestTools(
     args,
+    variableValues,
     onError,
     startTime,
     stopTime,

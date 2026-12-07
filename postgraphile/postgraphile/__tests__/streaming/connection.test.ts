@@ -285,101 +285,66 @@ it.each([
   },
 );
 
-it.each([false, true])(
-  "keeps PostgreSQL traversals independent when the first reader closes early: %s",
-  async (closeEarly) => {
-    // Observe the producer while the initial payload is queued, so the test
-    // controls exactly when a second consumer opens and when the first resumes.
-    const original = PgSelectStep.prototype.execute;
-    type Collection = Awaited<ReturnType<typeof original>>;
-    let collection!: Collection;
-    let owner!: ReturnType<Collection["pages"]>;
-    const spy = jest
-      .spyOn(PgSelectStep.prototype, "execute")
-      .mockImplementation(function (this: PgSelectStep<any>, details) {
-        const result = original.call(this, details);
-        if ("pages" in result) {
-          collection = result;
-          const pages = result.pages;
-          jest
-            .spyOn(result, "pages")
-            .mockImplementationOnce(() => (owner = pages()));
-        }
-        return result;
-      });
-    const pool = getTestDb().pgPool;
+it("shares a PostgreSQL traversal across an initial stream and a deferred stream", async () => {
+  const original = PgSelectStep.prototype.execute;
+  const prefixes: number[] = [];
+  const spy = jest
+    .spyOn(PgSelectStep.prototype, "execute")
+    .mockImplementation(function (this: PgSelectStep<any>, details) {
+      const result = original.call(this, details);
+      if ("getFirstPage" in result) {
+        const read = result.getFirstPage.bind(result);
+        jest.spyOn(result, "getFirstPage").mockImplementation((options) => {
+          prefixes.push(options.requiredPrefixLength);
+          return read(options);
+        });
+      }
+      return result;
+    });
+  const pool = getTestDb().pgPool;
+  try {
     const result = await start(
-      parse(`{ allPeople(first: 3) {
+      parse(`query($n: Int! = 2) { allPeople(first: 3) {
       nodes @stream(initialCount: 1) { id }
-      ... @defer { pageInfo { startCursor endCursor hasNextPage } }
+      ... @defer {
+        later: nodes @stream(initialCount: $n) { id }
+        pageInfo { startCursor endCursor hasNextPage }
+      }
     } }`),
       {},
-    ).finally(() => spy.mockRestore());
+    );
     if (!isAsyncIterable(result)) throw new Error("Expected streamed people");
     const iterator = result[Symbol.asyncIterator]();
     try {
+      const composed = new IncrementalResult();
+      const initial = await iterator.next();
+      if (initial.done) throw new Error("Expected initial payload");
+      composed.apply(initial.value);
+      expect(composed.data.allPeople.nodes).toEqual([{ id: 1 }]);
       await pool.query(`insert into c.person(id, person_full_name, email)
         values (-1, 'Earlier person', 'earlier@example.test')`);
-      const replay = collection.pages();
-      const { results } = await replay.getNextPage({
-        requiredPrefixLength: null,
-        targetItemCount: Infinity,
-      });
-      replay.close?.();
-      expect(results[0]).toEqual(
-        [-1, 1, 2].map((id) => expect.arrayContaining([String(id)])),
-      );
-      if (closeEarly) {
-        // Hold the only client while a page and an urgent end cursor wait.
-        const client = await pool.connect();
-        let latePage, lastItem;
-        try {
-          latePage = owner.getNextPage({
-            requiredPrefixLength: null,
-            targetItemCount: null,
-          });
-          lastItem = collection.getData!("lastItem");
-          owner.close?.();
-        } finally {
-          client.release();
-        }
-        await latePage;
-        expect(await lastItem).toEqual(await collection.getData!("lastItem"));
-        expect(await collection.getData!("firstItem")).toEqual([
-          expect.arrayContaining(["1"]),
-        ]);
-        for (const key of ["lastItem", "hasNextPage"] as const) {
-          expect(await collection.getData!(key)).toEqual([
-            expect.objectContaining({
-              value: expect.objectContaining({
-                message: expect.stringContaining("closed before completion"),
-              }),
-            }),
-          ]);
-        }
-      } else {
-        // An urgent read drives the original traversal from its own boundary.
-        expect(await collection.getData!("lastItem")).toEqual([
-          expect.arrayContaining(["3"]),
-        ]);
-        const readsBeforeDelivery = executedSql().length;
-        const composed = new IncrementalResult();
-        for await (const payload of result) composed.apply(payload);
-        expect(executedSql()).toHaveLength(readsBeforeDelivery);
-        composed.assertComplete();
-        expect(composed.errors).toEqual([]);
-        expect(composed.data.allPeople.nodes).toEqual([
-          { id: 1 },
-          { id: 2 },
-          { id: 3 },
-        ]);
+      for (;;) {
+        const packet = await iterator.next();
+        if (packet.done) break;
+        composed.apply(packet.value);
       }
+      composed.assertComplete();
+      expect(composed.errors).toEqual([]);
+      const { nodes, later, pageInfo } = composed.data.allPeople;
+      expect(nodes).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      expect(later).toEqual(nodes);
+      expect(pageInfo.hasNextPage).toBe(true);
+      expect(pageInfo.startCursor).toEqual(expect.any(String));
+      expect(pageInfo.endCursor).toEqual(expect.any(String));
+      expect(prefixes).toEqual([2]);
     } finally {
       await iterator.return?.();
       await pool.query("delete from c.person where id = -1");
     }
-  },
-);
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 it("fetches the shared page once when edges are required upfront", async () => {
   const vars = { stream1: true, skip4: true, first: 100000 };

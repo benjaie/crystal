@@ -9,6 +9,7 @@ import { it } from "mocha";
 
 import type {
   AsyncExecutionResult,
+  CollectionPage,
   ExecutionDetails,
   ExecutionResults,
   MaterializableCollectionSpec,
@@ -618,25 +619,23 @@ async function streamRowsWithDeferredDetail(
           rows() {
             class Rows extends CollectionStep<number> {
               execute() {
+                let iterator: Iterator<number> | undefined;
+                function read(size: number): CollectionPage<number> {
+                  const items: number[] = [];
+                  while (items.length < size) {
+                    const entry = iterator!.next();
+                    if (entry.done) return { results: [items], next: false };
+                    items.push(entry.value);
+                  }
+                  return { results: [items], next: () => read(100) };
+                }
                 return {
-                  meta: undefined,
-                  pages() {
-                    const iterator = rows();
-                    return {
-                      getNextPage({ requiredPrefixLength }) {
-                        const size = requiredPrefixLength ?? 100;
-                        const items: number[] = [];
-                        while (items.length < size) {
-                          const entry = iterator.next();
-                          if (entry.done) break;
-                          items.push(entry.value);
-                        }
-                        return { done: items.length < size, results: [items] };
-                      },
-                      close() {
-                        iterator.return?.();
-                      },
-                    };
+                  getFirstPage({ requiredPrefixLength }) {
+                    iterator = rows();
+                    return read(requiredPrefixLength);
+                  },
+                  onDestroy() {
+                    iterator?.return?.();
                   },
                   getData() {
                     throw new Error("Unexpected data request");

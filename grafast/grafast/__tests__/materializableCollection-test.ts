@@ -11,6 +11,7 @@ import {
 import { CollectionReader } from "../dist/engine/CollectionReader.js";
 import type {
   CollectionPage,
+  CollectionPageDemand,
   ExecutionDetails,
   MaterializableCollectionSpec,
 } from "../dist/index.js";
@@ -29,28 +30,37 @@ import {
 it("reads presence, uneven pages and buffered terminal results batch-wide", () => {
   const alice = Array.from({ length: 750 }, (_, i) => i);
   const bob = alice.map((id) => id + 1000);
-  const pages: CollectionPage<number>[] = [
-    { done: false, results: [[], [], null] },
-    { done: false, results: [alice, bob, [99]] },
-    { done: false, results: [null, [], null] },
-    { done: false, results: [null, [2000], null] },
-    { done: true, results: [[99], [2001], null] },
+  const remaining = [
+    [[], [], null],
+    [alice, bob, [99]],
+    [null, [], null],
+    [null, [2000], null],
+    [[99], [2001], null],
   ];
+  function next(
+    this: void,
+    options: CollectionPageDemand,
+  ): CollectionPage<number> {
+    assert.equal(this, undefined);
+    assert.deepEqual(options, { targetItemCount: null });
+    const results = remaining.shift()!;
+    return { results, next: remaining.length === 0 ? false : next };
+  }
   let closed = 0;
-  const reader = new CollectionReader(
+  const reader = new CollectionReader<number>(
     {
-      getNextPage(options) {
+      getFirstPage(options) {
         assert.deepEqual(options, {
-          requiredPrefixLength: pages.length === 5 ? 0 : null,
+          requiredPrefixLength: 0,
           targetItemCount: null,
         });
-        return pages.shift()!;
-      },
-      close() {
-        closed++;
+        return { results: remaining.shift()!, next };
       },
     },
     3,
+    () => {
+      closed++;
+    },
   );
   assert.deepEqual(reader.take(0), [[], [], null]);
   assert.deepEqual(reader.nextBatch(), [alice, bob.slice(0, 250), []]);
@@ -68,19 +78,35 @@ it("requires tail progress and preserves closed parents if a later read fails", 
   let reads = 0;
   const reader = new CollectionReader(
     {
-      getNextPage({ targetItemCount }) {
+      getFirstPage({ targetItemCount }) {
         assert.equal(targetItemCount, Infinity);
-        if (reads++ === 0) return { done: false, results: [[1], []] };
-        if (reads === 2) return { done: false, results: [null, [2, 3]] };
-        return Promise.reject(error);
+        reads++;
+        return {
+          results: [[1], []],
+          next(options) {
+            assert.deepEqual(options, { targetItemCount: Infinity });
+            reads++;
+            return {
+              results: [null, [2, 3]],
+              next() {
+                reads++;
+                return Promise.reject(error);
+              },
+            };
+          },
+        };
       },
     },
     2,
   );
   assert.deepEqual(await reader.take(Infinity), [[1], flagError(error)]);
+  assert.equal(reads, 3);
   const invalid = new CollectionReader(
     {
-      getNextPage: () => ({ done: false, results: [null, []] }),
+      getFirstPage: () => ({
+        results: [null, []],
+        next: () => ({ results: [null, []], next: () => assert.fail() }),
+      }),
     },
     2,
   );
@@ -96,14 +122,17 @@ it("keeps the delivery count independent of the required prefix and closes short
   let reads = 0;
   const reader = new CollectionReader<number>(
     {
-      getNextPage({ requiredPrefixLength, targetItemCount }) {
+      getFirstPage({ requiredPrefixLength, targetItemCount }) {
+        reads++;
         assert.equal(targetItemCount, null);
-        if (reads++ === 0) {
-          assert.equal(requiredPrefixLength, 1);
-          return { done: false, results: [[], [10, 11]] };
-        }
-        assert.equal(requiredPrefixLength, null);
-        return { done: true, results: [[999], [12]] };
+        assert.equal(requiredPrefixLength, 1);
+        return {
+          results: [[], [10, 11]],
+          next(options) {
+            assert.deepEqual(options, { targetItemCount: null });
+            return { results: [[999], [12]], next: false };
+          },
+        };
       },
     },
     2,
@@ -120,9 +149,9 @@ it("delivers the required prefix for each parent even when the total exceeds the
   const rows = Array.from({ length: 601 }, (_, i) => i);
   const reader = new CollectionReader<number>(
     {
-      getNextPage({ requiredPrefixLength }) {
+      getFirstPage({ requiredPrefixLength }) {
         assert.equal(requiredPrefixLength, 600);
-        return { done: true, results: [rows, rows, null] };
+        return { next: false, results: [rows, rows, null] };
       },
     },
     3,
@@ -135,6 +164,74 @@ it("delivers the required prefix for each parent even when the total exceeds the
   assert.deepEqual(reader.nextBatch(), [[600], [600], []]);
 });
 
+it("reuses each terminal array when the collection is materialized in a single read", () => {
+  const lists = [Object.freeze([]), Object.freeze([1, 2])];
+  const reader = new CollectionReader<number>(
+    {
+      getFirstPage(options) {
+        assert.deepEqual(options, {
+          requiredPrefixLength: 0,
+          targetItemCount: Infinity,
+        });
+        return { results: lists, next: false };
+      },
+    },
+    2,
+  );
+  const result = reader.fullRows();
+  assert.ok(Array.isArray(result));
+  assert.equal(result[0], lists[0]);
+  assert.equal(result[1], lists[1]);
+});
+
+it("shares an in-flight first page and a rejecting continuation across delivery groups", async () => {
+  const scope = new CollectionScope();
+  const initial = Promise.withResolvers<CollectionPage<number>>();
+  const tail = Promise.withResolvers<CollectionPage<number>>();
+  const failure = new Error("page failed");
+  let calls = 0;
+  const execution = new CollectionExecution(
+    {
+      getFirstPage(options) {
+        calls++;
+        assert.equal(options.requiredPrefixLength, 2);
+        return initial.promise;
+      },
+    },
+    1,
+    new AbortController().signal,
+    { pageReaders: "many", dataKeys: new Set() },
+    [1, 2],
+    scope,
+    2,
+    2,
+  );
+  const a = execution.openReader(scope);
+  const b = execution.openReader(scope);
+  const prefixA = a.take(1);
+  const prefixB = b.take(2);
+  assert.equal(calls, 1);
+  initial.resolve({
+    results: [[1, 2]],
+    next(this: void, options) {
+      assert.equal(this, undefined);
+      assert.deepEqual(options, { targetItemCount: null });
+      calls++;
+      return tail.promise;
+    },
+  });
+  assert.deepEqual(await prefixA, [[1]]);
+  assert.deepEqual(await prefixB, [[1, 2]]);
+  assert.deepEqual(a.nextBatch(), [[2]]);
+  const tailA = a.nextBatch();
+  const tailB = b.nextBatch();
+  assert.equal(calls, 2);
+  tail.reject(failure);
+  assert.deepEqual(await tailA, [flagError(failure)]);
+  assert.deepEqual(await tailB, [flagError(failure)]);
+  scope.finish();
+});
+
 it("waits for every parent's first item before scheduling deferred collection data", async () => {
   let n = 0;
   let dataReads = 0;
@@ -142,16 +239,21 @@ it("waits for every parent's first item before scheduling deferred collection da
   const execution = new CollectionExecution(
     {
       meta: undefined,
-      pages: () => ({
-        getNextPage() {
-          return [
-            { done: false, results: [[], []] },
-            { done: false, results: [[1], []] },
-            { done: false, results: [[], [2]] },
-            { done: true, results: [[], []] },
-          ][n++];
-        },
-      }),
+      getFirstPage() {
+        const results = [
+          [[], []],
+          [[1], []],
+          [[], [2]],
+          [[], []],
+        ];
+        function read(): CollectionPage<number> {
+          return {
+            results: results[n++],
+            next: n < results.length ? read : false,
+          };
+        }
+        return read();
+      },
       getData: () => {
         dataReads++;
         return [1, 2];
@@ -179,19 +281,19 @@ it("waits for every parent's first item before scheduling deferred collection da
 
 it("finishes the sibling's lists on the same reader after stream projection stops", async () => {
   const failure = flagError(new Error("late source failure"));
-  const pages: CollectionPage<number>[] = [
-    { done: false, results: [[1, 2], null, [3], []] },
-    { done: true, results: [[4], [999], failure, [999]] },
-  ];
-  let closed = 0;
+  let tailReads = 0;
   const reader = new CollectionReader<number>(
     {
-      getNextPage() {
-        return Promise.resolve(pages.shift()!);
-      },
-      close() {
-        closed++;
-      },
+      getFirstPage: () => ({
+        results: [[1, 2], null, [3], []],
+        next() {
+          tailReads++;
+          return Promise.resolve({
+            results: [[4], [999], failure, [999]],
+            next: false as const,
+          });
+        },
+      }),
     },
     4,
   );
@@ -199,29 +301,30 @@ it("finishes the sibling's lists on the same reader after stream projection stop
   assert.deepEqual(await reader.take(1), [[1], null, [3], []]);
   const full = reader.fullRows();
   assert.equal(reader.fullRows(), full);
-  assert.equal(pages.length, 0);
+  assert.equal(tailReads, 1);
   reader.close();
-  assert.equal(closed, 0);
   assert.deepEqual(await full, [[1, 2, 4], null, failure, []]);
-  assert.equal(closed, 1);
 });
 
 it("streams cached rows during a full read and joins its in-flight page when caught up", async () => {
   const second = Promise.withResolvers<CollectionPage<number>>();
   const third = Promise.withResolvers<CollectionPage<number>>();
   const failure = flagError(new Error("failed after four rows"));
-  const pages = [
-    { done: false, results: [[1, 2], [10]] },
+  const targets: (number | null)[] = [];
+  const remaining = [
     second.promise,
     third.promise,
-    { done: true, results: [failure, [14]] },
+    { results: [failure, [14]], next: false as const },
   ];
-  const targets: (number | null)[] = [];
+  const next = ({ targetItemCount }: CollectionPageDemand) => {
+    targets.push(targetItemCount);
+    return remaining.shift()!;
+  };
   const reader = new CollectionReader<number>(
     {
-      getNextPage({ targetItemCount }) {
+      getFirstPage({ targetItemCount }) {
         targets.push(targetItemCount);
-        return pages.shift()!;
+        return { results: [[1, 2], [10]], next };
       },
     },
     2,
@@ -232,9 +335,9 @@ it("streams cached rows during a full read and joins its in-flight page when cau
   assert.deepEqual(reader.nextBatch(), [[2], []]);
   const caughtUp = reader.nextBatch();
   assert.deepEqual(targets, [null, Infinity]);
-  second.resolve({ done: false, results: [[3], [11, 12]] });
+  second.resolve({ next, results: [[3], [11, 12]] });
   assert.deepEqual(await caughtUp, [[3], [11, 12]]);
-  third.resolve({ done: false, results: [[4], [13]] });
+  third.resolve({ next, results: [[4], [13]] });
   assert.deepEqual(await full, [failure, [10, 11, 12, 13, 14]]);
   assert.deepEqual(reader.nextBatch(), [[4], [13, 14]]);
   assert.equal(reader.hasMore(0), true);
@@ -251,7 +354,7 @@ it("shares a failure to open the stream with the deferred full list", () => {
   const execution = new CollectionExecution(
     {
       meta: undefined,
-      pages() {
+      getFirstPage() {
         opened++;
         throw error;
       },
@@ -279,15 +382,18 @@ it("cancels a shared traversal while the deferred rows step waits", async () => 
   const execution = new CollectionExecution(
     {
       meta: undefined,
-      pages: () => ({
-        getNextPage() {
-          events.push("page");
-          return events.length === 1
-            ? { done: false, results: [[1]] }
-            : tail.promise;
-        },
-        close: () => events.push("close"),
-      }),
+      onPrepare() {},
+      onClose: () => events.push("close"),
+      getFirstPage() {
+        events.push("page");
+        return {
+          results: [[1]],
+          next() {
+            events.push("page");
+            return tail.promise;
+          },
+        };
+      },
       getData: () => [],
       onDestroy: () => events.push("destroy"),
     } satisfies MaterializableCollectionSpec<unknown>,
@@ -378,14 +484,10 @@ it("executes one synchronous collection for a batch of parents", () => {
                     assert.equal(pageReaders, "one");
                     assert.equal(dataKeys.size, 0);
                   },
-                  pages() {
-                    return {
-                      getNextPage: () => ({
-                        done: true,
-                        results: indexMap((i) => [values[0].at(i)]),
-                      }),
-                    };
-                  },
+                  getFirstPage: () => ({
+                    results: indexMap((i) => [values[0].at(i)]),
+                    next: false,
+                  }),
                   getData() {
                     throw new Error("Unexpected data request");
                   },
@@ -430,19 +532,17 @@ it("pulls a shared page for parents and publishes their independent pending IDs"
               execute({ indexMap, values }: ExecutionDetails<[number]>) {
                 return {
                   meta: undefined,
-                  pages() {
-                    let n = 0;
+                  getFirstPage({ requiredPrefixLength }) {
+                    hints.push(requiredPrefixLength);
                     return {
-                      getNextPage({ requiredPrefixLength }) {
-                        hints.push(requiredPrefixLength);
-                        const offset = n++;
+                      results: indexMap((i) => [values[0].at(i)]),
+                      next({ targetItemCount }) {
+                        hints.push(targetItemCount);
                         return {
-                          done: offset > 0,
                           results: indexMap((i) =>
-                            offset === 0
-                              ? [values[0].at(i)]
-                              : tail.map((n) => values[0].at(i) + n),
+                            tail.map((n) => values[0].at(i) + n),
                           ),
+                          next: false,
                         };
                       },
                     };
@@ -502,13 +602,11 @@ it("keeps only the announced collection consumers alive across defer and stream"
         onPrepare({ pageReaders, dataKeys }) {
           events.push(`prepare ${pageReaders} ${[...dataKeys]}`);
         },
-        pages() {
+        getFirstPage({ requiredPrefixLength }) {
+          assert.equal(requiredPrefixLength, 0);
           return {
-            getNextPage({ requiredPrefixLength }) {
-              return requiredPrefixLength === 0
-                ? { done: false, results: [[]] }
-                : { done: true, results: [[1, 2]] };
-            },
+            results: [[]],
+            next: () => ({ results: [[1, 2]], next: false }),
           };
         },
         getData() {
@@ -608,7 +706,7 @@ it("closes after the last request and lets outstanding data finish before destru
   const scope = new CollectionScope();
   const execution = new CollectionExecution(
     {
-      pages() {
+      getFirstPage() {
         throw new Error("Unexpected page request");
       },
       onPrepare() {
@@ -651,7 +749,7 @@ it("closes after entering a failing prepare and skips close if prepare was absen
     );
   const events: string[] = [];
   const spec = {
-    pages() {
+    getFirstPage() {
       throw new Error("Unexpected page request");
     },
     onClose() {
@@ -689,10 +787,8 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
     onDestroy() {
       events.push("destroy");
     },
-    pages: () => ({
-      getNextPage: () => pages.promise,
-      close: () => events.push("close"),
-    }),
+    getFirstPage: () => pages.promise,
+    onClose: () => events.push("close"),
     getData() {
       events.push("total");
       return data.promise;
@@ -718,7 +814,7 @@ it("destroys once on abort and observes late page and keyed data failures", asyn
   const failure = new Error("cancelled");
   pages.reject(failure);
   data.reject(failure);
-  assert.deepEqual(await pendingRows, [flagError(failure)]);
+  assert.deepEqual(await pendingRows, [[]]);
   assert.deepEqual(await pendingData, [flagError(failure)]);
   scope.finish();
   assert.deepEqual(events, ["prepare", "total", "close", "destroy"]);
@@ -749,20 +845,18 @@ it("projects a deferred full list while its streamed aliases are paused on the i
         onPrepare(options) {
           readers = options.pageReaders;
         },
-        pages() {
-          const hints: (number | null)[] = [];
+        getFirstPage({ requiredPrefixLength }) {
+          const hints: (number | null)[] = [requiredPrefixLength];
           opened.push(hints);
-          let offset = 0;
+          const rows = [10, 20, 30, 40];
           return {
-            getNextPage({ requiredPrefixLength, targetItemCount }) {
-              hints.push(requiredPrefixLength ?? targetItemCount);
-              const size = requiredPrefixLength ?? 4;
-              const page = [10, 20, 30, 40].slice(offset, offset + size);
-              offset += page.length;
-              const result = { done: offset === 4, results: [page] };
-              return requiredPrefixLength === null
-                ? tail.promise.then(() => result)
-                : result;
+            results: [rows.slice(0, requiredPrefixLength)],
+            next({ targetItemCount }) {
+              hints.push(targetItemCount);
+              return tail.promise.then(() => ({
+                results: [rows.slice(requiredPrefixLength)],
+                next: false as const,
+              }));
             },
           };
         },
@@ -854,7 +948,7 @@ it("projects a deferred full list while its streamed aliases are paused on the i
   full.assertComplete();
   assert.deepEqual(full.data, { box: { a: rows, c: rows } });
   assert.equal(readers, "one");
-  assert.deepEqual(opened, [[Infinity]]);
+  assert.deepEqual(opened, [[0, Infinity]]);
   assert.equal(destroyed, 2);
 });
 
@@ -1307,7 +1401,7 @@ it("destroys a collection returned after its GraphQL request was aborted", async
   created.resolve({
     meta: undefined,
     onPrepare: () => calls.push("prepare"),
-    pages() {
+    getFirstPage() {
       throw new Error("Unexpected reader");
     },
     getData() {
@@ -1333,12 +1427,10 @@ it("executes the streamed projection in batches when another alias needs every i
     }
     execute() {
       return {
-        pages: () => ({
-          getNextPage: () => {
-            fetches++;
-            return { done: true, results: [posts] };
-          },
-        }),
+        getFirstPage() {
+          fetches++;
+          return { results: [posts], next: false as const };
+        },
       };
     }
   }

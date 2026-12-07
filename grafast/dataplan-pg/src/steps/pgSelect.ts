@@ -521,7 +521,6 @@ export class PgSelectStep<
   protected firstStepId: number | null = null;
   protected lastStepId: number | null = null;
   protected fetchOneExtra = false;
-  private hasDeferredRows = false;
   /** When using natural pagination, this index is the lower bound (and should be excluded) */
   protected lowerIndexStepId: number | null = null;
   /** When using natural pagination, this index is the upper bound (and should be excluded) */
@@ -1336,12 +1335,10 @@ export class PgSelectStep<
       pageOffset,
       sliceSize,
       keys,
-      independent = false,
     }: {
       pageOffset?: number;
       sliceSize?: number;
       keys?: (readonly unknown[] | null)[];
-      independent?: boolean;
     }) => {
       executionDetails.abortSignal.throwIfAborted();
       if (
@@ -1390,7 +1387,7 @@ export class PgSelectStep<
         useTransaction: isMutation,
       };
       const values =
-        isMutation || independent || pageOffset !== undefined
+        isMutation || pageOffset !== undefined
           ? (await this.resource.executeWithoutCache(inputs, common)).values
           : await executionDetails.batch(
               pgStepBatchExecutor,
@@ -1430,8 +1427,8 @@ export class PgSelectStep<
 
     const metadata = { m: meta, cursorDetails, groupDetails };
     let all: Promise<PgSelectStepResult[]> | undefined;
-    const readAll = (independent: boolean) =>
-      fetch({ independent }).then((rows) =>
+    const readAll = () =>
+      fetch({}).then((rows) =>
         rows.map((entry) =>
           createSelectResult(entry, {
             first,
@@ -1446,13 +1443,11 @@ export class PgSelectStep<
           }),
         ),
       );
-    const materialize = () => (all ??= readAll(false));
+    const materialize = () => (all ??= readAll());
     const materializedItems = (entry: PgSelectStepResult) =>
       entry?.items ?? entry;
     const usePages = canPaginate && !isMutation && !this.forceIdentity;
 
-    const shareMaterialized =
-      isMutation || (!streamRequested && !this.hasDeferredRows);
     let wantFirst = false;
     let wantLast = false;
     let wantMore = false;
@@ -1479,17 +1474,14 @@ export class PgSelectStep<
         wantLast = dataKeys.has("lastItem");
         wantMore = dataKeys.has("hasNextPage");
       },
-      pages() {
-        const primary = !opened;
+      getFirstPage({ requiredPrefixLength, targetItemCount }) {
         opened = true;
         let offset = 0;
         let keys: (readonly unknown[] | null)[] = [];
         const closed = arrayOfLength(count, false);
         let open = count;
-        const lastSeen =
-          primary && wantLast ? arrayOfLength(count, null) : null;
-        const moreSeen =
-          primary && wantMore ? arrayOfLength(count, false) : null;
+        const lastSeen = wantLast ? arrayOfLength(count, null) : null;
+        const moreSeen = wantMore ? arrayOfLength(count, false) : null;
         type Page = CollectionPage<unknown[]>;
         let pending: Promise<Page> | undefined;
         let buffered: Promise<Page> | undefined;
@@ -1500,9 +1492,8 @@ export class PgSelectStep<
           terminal: boolean,
           lookahead = false,
         ): Page => {
-          // A SQL statement already submitted can finish after close().
           if (open === 0)
-            return { done: true, results: arrayOfLength(count, null) };
+            return { results: arrayOfLength(count, null), next: false };
           for (let i = 0; i < count; i++) {
             if (closed[i]) {
               results[i] = null;
@@ -1529,10 +1520,10 @@ export class PgSelectStep<
             if (lastSeen !== null) lastRows = lastSeen;
             if (moreSeen !== null) more ??= moreSeen;
           }
-          return { done: open === 0, results };
+          return { results, next: open === 0 ? false : next };
         };
         const failOpen = (error: Error) => {
-          if (!primary || open === 0) return;
+          if (open === 0) return;
           const failure = flagError(error);
           if (wantFirst)
             firstRows ??= indexMap((i) => (closed[i] ? null : failure));
@@ -1546,19 +1537,12 @@ export class PgSelectStep<
           open = 0;
         };
         const read = (prefix: number | null, drain: boolean): Promise<Page> => {
-          if (
-            !usePages ||
-            (offset === 0 && (drain || (primary && all !== undefined)))
-          ) {
-            const full =
-              primary || shareMaterialized ? materialize() : readAll(true);
-            return full.then((results) => {
-              if (primary) {
-                if (wantMore)
-                  more ??= results.map((r) => pgDataValue(r, "hasNextPage"));
-                if (wantFirst)
-                  firstRows ??= results.map((r) => pgDataValue(r, "firstItem"));
-              }
+          if (!usePages || (offset === 0 && (drain || all !== undefined))) {
+            return materialize().then((results) => {
+              if (wantMore)
+                more ??= results.map((r) => pgDataValue(r, "hasNextPage"));
+              if (wantFirst)
+                firstRows ??= results.map((r) => pgDataValue(r, "firstItem"));
               return page(results.map(materializedItems), Infinity, true);
             });
           }
@@ -1572,15 +1556,11 @@ export class PgSelectStep<
           const start = offset;
           offset += size;
           const lookahead =
-            primary &&
-            terminal &&
-            first != null &&
-            wantMore &&
-            more === undefined;
+            terminal && first != null && wantMore && more === undefined;
           const sliceSize =
             size === Infinity ? undefined : size + (lookahead ? 1 : 0);
-          const probe = primary && start === 0 ? firstProbe : undefined;
-          if (primary) firstProbe = undefined;
+          const probe = start === 0 ? firstProbe : undefined;
+          firstProbe = undefined;
           let rows: ReturnType<typeof fetch>;
           if (probe !== undefined && probe.size === sliceSize) {
             keys = probe.keys;
@@ -1591,14 +1571,14 @@ export class PgSelectStep<
           return rows.then((entries) => {
             // SQL applies the limit separately to every keyset, so this read
             // establishes the first row (or exhaustion) for every parent.
-            if (primary && start === 0 && wantFirst)
+            if (start === 0 && wantFirst)
               firstRows ??= entries.map((entry) =>
                 Array.isArray(entry) ? (entry[0] ?? null) : entry,
               );
             return page(entries, size, terminal, lookahead);
           });
         };
-        if (primary && wantLast) {
+        if (wantLast) {
           finishPrimary = async () => {
             try {
               if (pending !== undefined) await pending;
@@ -1612,44 +1592,35 @@ export class PgSelectStep<
             }
           };
         }
-        return {
-          getNextPage({ requiredPrefixLength, targetItemCount }) {
-            if (requiredPrefixLength === 0)
-              return {
-                done: false,
-                results: arrayOfLength(count, EMPTY_ARRAY),
-              };
-            if (buffered !== undefined) return buffered;
-            const result = read(
-              requiredPrefixLength,
-              targetItemCount === Infinity,
-            ).then(
-              (page) => {
-                pending = undefined;
-                return page;
-              },
-              (error) => {
-                pending = undefined;
-                failOpen(error);
-                throw error;
-              },
-            );
-            pending = result;
-            return result;
-          },
-          close() {
-            if (primary) finishPrimary = undefined;
-            if (primary && open > 0 && (wantFirst || wantLast || wantMore)) {
-              failOpen(
-                new SafeError(
-                  "Primary collection traversal closed before completion",
-                ),
-              );
-            }
-            open = 0;
-            pending = buffered = undefined;
-          },
-        };
+        function next(options: { readonly targetItemCount: number | null }) {
+          return fetchPage(null, options.targetItemCount);
+        }
+        function fetchPage(
+          prefix: number | null,
+          target: number | null,
+        ): Page | Promise<Page> {
+          if (buffered !== undefined) return buffered;
+          if (prefix === 0 && target !== Infinity)
+            return { results: arrayOfLength(count, EMPTY_ARRAY), next };
+          // Infinity requests materialization even when the prefix minimum is 0.
+          const result = read(
+            target === Infinity ? null : prefix,
+            target === Infinity,
+          ).then(
+            (page) => {
+              pending = undefined;
+              return page;
+            },
+            (error) => {
+              pending = undefined;
+              failOpen(error);
+              throw error;
+            },
+          );
+          pending = result;
+          return result;
+        }
+        return fetchPage(requiredPrefixLength, targetItemCount);
       },
       getData(key) {
         return readData(key) as never;
@@ -1727,13 +1698,6 @@ export class PgSelectStep<
   }
 
   public finalize(): void {
-    // Several synchronous output paths can read the same already-materialized
-    // rows. A rows selection across a delivery boundary starts a fresh query.
-    this.hasDeferredRows = this.dependents.some(
-      ({ step }) =>
-        step instanceof __RowsStep &&
-        step.layerPlan.deferBoundaryDepth > this.layerPlan.depth,
-    );
     // In case we have any lock actions in future:
     this.lock();
 
@@ -4517,11 +4481,9 @@ class PgInlineCollectionStep extends CollectionStep<
     const { m, cursorDetails, groupDetails } = values.at(0);
     return {
       meta: { m, cursorDetails, groupDetails },
-      pages: () => ({
-        getNextPage: () => ({
-          done: true,
-          results: indexMap((i) => values.at(i).items),
-        }),
+      getFirstPage: () => ({
+        results: indexMap((i) => values.at(i).items),
+        next: false,
       }),
       getData: (key) =>
         indexMap((i) => pgDataValue(values.at(i), key)) as never,

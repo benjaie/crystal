@@ -16,19 +16,24 @@ export type CollectionPageEntry<TItem> =
   | FlaggedValue<Error>;
 
 export interface CollectionPage<TItem> {
-  /** Close every open list after appending this page. */
-  readonly done: boolean;
   readonly results: readonly CollectionPageEntry<TItem>[];
+  /** Called detached, at most once for this page. */
+  readonly next:
+    | false
+    | ((
+        this: void,
+        options: CollectionPageDemand,
+      ) => PromiseOrDirect<CollectionPage<TItem>>);
 }
 
-export interface CollectionPages<TItem> {
-  getNextPage(options: {
-    /** Minimum per list on the first read. Zero requests presence. */
-    readonly requiredPrefixLength: number | null;
-    /** Soft aggregate target. Infinity requests full materialization now. */
-    readonly targetItemCount: number | null;
-  }): PromiseOrDirect<CollectionPage<TItem>>;
-  close?(): void;
+export interface CollectionPageDemand {
+  /** Advisory total across every list. Infinity asks to finish before dependents execute. */
+  readonly targetItemCount: number | null;
+}
+
+export interface CollectionFirstPageDemand extends CollectionPageDemand {
+  /** Minimum per open list. Zero requests presence. */
+  readonly requiredPrefixLength: number;
 }
 
 export interface MaterializableCollectionSpec<
@@ -37,7 +42,9 @@ export interface MaterializableCollectionSpec<
   TMeta = undefined,
 > {
   readonly meta?: TMeta;
-  pages(): CollectionPages<TItem>;
+  getFirstPage(
+    options: CollectionFirstPageDemand,
+  ): PromiseOrDirect<CollectionPage<TItem>>;
   getData?<TKey extends CollectionDataKey<TData>>(
     key: TKey,
   ): PromiseOrDirect<readonly ExecutionResultValue<TData[TKey]>[]>;

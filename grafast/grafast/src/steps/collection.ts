@@ -19,6 +19,8 @@ import {
 import { Step } from "../step.ts";
 import { arrayOfLength, isPromiseLike } from "../utils.ts";
 import { __ListDeliveryStep } from "./__listDelivery.ts";
+import { AccessStep } from "./access.ts";
+import { ConstantStep } from "./constant.ts";
 
 /** Plan-time opt-in for steps that yield a single batch-wide collection. */
 export class CollectionPlan<TItem, TData, TMeta> {
@@ -26,6 +28,9 @@ export class CollectionPlan<TItem, TData, TMeta> {
     dataHint?(key: CollectionDataKey<TData>): CollectionDataHint | undefined;
   };
   private preparation!: CollectionPreparation<TData>;
+  private prefixLength = 0;
+  private prefixVariables: Set<string> | undefined;
+  private readers = 0;
   private positions!: readonly number[];
 
   constructor(producer: Step) {
@@ -84,7 +89,28 @@ export class CollectionPlan<TItem, TData, TMeta> {
             (layer.reason.type === "listItem" &&
               layer.reason.stream !== undefined),
         );
-        readers += repeats ? 2 : 1;
+        readers += repeats ? Infinity : 1;
+        // Directive inputs are either literals or reads of coerced operation
+        // variables. A deferred target can first run long after preparation.
+        for (const { step: target } of step.dependents) {
+          if (!(target instanceof __ListDeliveryStep)) continue;
+          for (const demand of target.demands) {
+            if (demand?.initialCountStepId == null) continue;
+            const input = this.producer.operationPlan.stepTracker.getStepById(
+              demand.initialCountStepId,
+            );
+            if (input instanceof ConstantStep) {
+              this.prefixLength = Math.max(this.prefixLength, input.data);
+            } else if (
+              input instanceof AccessStep &&
+              typeof input.path[0] === "string"
+            ) {
+              (this.prefixVariables ??= new Set()).add(input.path[0]);
+            } else {
+              throw new Error("Unexpected @stream initialCount input");
+            }
+          }
+        }
         if (
           !repeats &&
           !path.some((layer) => layer.reason.type === "mutationField")
@@ -151,6 +177,7 @@ export class CollectionPlan<TItem, TData, TMeta> {
       pageReaders: readers === 0 ? "none" : readers === 1 ? "one" : "many",
       dataKeys,
     };
+    this.readers = readers;
     this.positions = positions;
   }
 
@@ -159,6 +186,16 @@ export class CollectionPlan<TItem, TData, TMeta> {
     source: MaterializableCollectionSpec<TItem, TData, TMeta>,
     details: ExecutionDetails,
   ) {
+    let prefixLength = this.prefixLength;
+    if (this.prefixVariables !== undefined) {
+      const variables = details.extra._requestContext.variableValues;
+      for (const name of this.prefixVariables) {
+        prefixLength = Math.max(
+          prefixLength,
+          (variables[name] as number | undefined) ?? 0,
+        );
+      }
+    }
     const execution = new CollectionExecution(
       source,
       details.count,
@@ -166,6 +203,8 @@ export class CollectionPlan<TItem, TData, TMeta> {
       this.preparation,
       this.positions,
       details.extra._bucket.sharedState.collectionScope,
+      prefixLength,
+      this.readers,
     );
     return details.indexMap((index) => ({ execution, index }));
   }
