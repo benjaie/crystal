@@ -361,7 +361,8 @@ An ordinary `execute()` completes the whole list up front, with or without
 deprecation period, a generic connection consumes a legacy async iterable up to
 the requested page boundary, including any requested lookahead, before yielding
 the page as an array. Its pagination parameters describe the page independently
-of stream delivery. Each iterator result must supply the item itself. Preserve
+of stream delivery. When `first()` and `last()` opt into the legacy iterable
+fallback on the same input, both read the completed array. Each iterator result must supply the item itself. Preserve
 an iterable object's identity in an ordinary object position. A streamed
 list-item layer can project and deliver the materialized items in batches. Only
 a GMC can fetch further source items between batches.
@@ -1284,6 +1285,7 @@ manages the rows it retains; the producer owns its internal buffers.
   pages, batch sizes and parent count, retention must stay bounded independently
   of total items. Pause after the initial payload and verify that a value used
   only to produce a sibling field can be collected while the stream is live.
+  Repeat with a sibling defer waiting on I/O in its own bucket.
   Resume and check the parent inputs for aliases whose lists have tails at only
   some parent positions.
 - Compare join and subquery inlining with inlining disabled on the same
@@ -1412,6 +1414,10 @@ offending member. Cover these cases with focused tests:
   nodes can repeat database work and observe a different sequence. A single
   traversal with a prefix handoff for delayed targets preserves the identity of
   items shared by those projections.
+- **Keeping the parent bucket in a deferred output callback.** Copy the
+  planned inputs when constructing the deferred bucket. A callback retained
+  by pending I/O can otherwise keep the parent alive through its lexical
+  environment, even after the defer releases its explicit parent reference.
 - **Holding a PostgreSQL cursor across payloads.** A slow client can pin a
   transaction and exhaust the pool. Separate keyset page statements release the
   client between reads. Increasing the SQL offset for every page would

@@ -74,7 +74,8 @@ export interface SubsequentPayloadSpec {
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
   path: ReadonlyArray<string | number>;
-  bucket: Bucket;
+  /** Transferred to the defer batch when this position is scheduled. */
+  parentBucket: Bucket | null;
   bucketIndex: number;
   outputPlan: OutputPlan;
   usages: readonly DeferUsage[];

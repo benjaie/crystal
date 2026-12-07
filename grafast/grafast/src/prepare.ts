@@ -103,7 +103,7 @@ export interface GrafastOperationOptions {
 
 function noop() {}
 
-function copyStreamInputs(
+function copyBucketInputs(
   source: Bucket["store"],
   stepIds: readonly number[],
   indexes: readonly number[] | undefined,
@@ -153,7 +153,7 @@ function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
       }
       const inputs: BucketInputs = {
         size: indexes?.length ?? parent.size,
-        store: copyStreamInputs(parent.store, layer.copyStepIds, indexes),
+        store: copyBucketInputs(parent.store, layer.copyStepIds, indexes),
         flagUnion: parent.flagUnion,
         polymorphicPathList:
           indexes === undefined
@@ -880,7 +880,7 @@ class IncrementalPublisher {
         }
         const stream = isStreamSpec(spec);
         const layer = stream ? spec.itemLayer : spec.outputPlan.layerPlan;
-        const store = stream ? spec.inputs.store : spec.bucket.store;
+        const store = stream ? spec.inputs.store : spec.parentBucket!.store;
         if (stream) spec.continuation.delivery.claim?.();
         for (const stepId of layer.collectionCopyIds) {
           const ev = store.get(stepId);
@@ -1303,7 +1303,7 @@ async function processStream(
         }
         let bucket: Bucket | undefined;
         if (values.length > 0) {
-          const store = copyStreamInputs(
+          const store = copyBucketInputs(
             inputs.store,
             layer.copyStepIds,
             parentIndexes,
@@ -1455,59 +1455,42 @@ function waitForDeferredCollections(bucket: Bucket) {
   if (waits !== undefined) return Promise.all(waits);
 }
 
-function processSingleDeferred(
-  requestContext: RequestTools,
+function newDeferredBucket(
   outputPlan: OutputPlan,
+  parent: Bucket,
   specs: Array<[ResultIterator, SubsequentPayloadSpec]>,
-  asString: boolean,
-) {
+): Bucket {
   const size = specs.length;
-  const store: Bucket["store"] = new Map();
+  const indexes = specs.map(([, spec]) => spec.bucketIndex);
+  const store = copyBucketInputs(
+    parent.store,
+    outputPlan.layerPlan.copyStepIds,
+    indexes,
+  );
+  const polymorphicPathList = indexes.map((i) => parent.polymorphicPathList[i]);
 
-  const polymorphicPathList: (string | null)[] = [];
-
-  const firstBucket = specs[0][1].bucket;
-
-  for (const copyStepId of outputPlan.layerPlan.copyStepIds) {
-    const executionValue = firstBucket.store.get(copyStepId)!;
-    if (executionValue!.isBatch) {
-      const values = specs.map(([, spec]) =>
-        executionValue.at(spec.bucketIndex),
-      );
-      store.set(
-        copyStepId,
-        batchExecutionValue(
-          values,
-          specs.map(([, spec]) => executionValue._flagsAt(spec.bucketIndex)),
-        ),
-      );
-    } else {
-      store.set(copyStepId, executionValue);
-    }
-  }
-
-  for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-    const spec = specs[bucketIndex][1];
-    polymorphicPathList[bucketIndex] =
-      spec.bucket.polymorphicPathList[spec.bucketIndex];
-  }
-
-  // const childBucket = newBucket(spec.outputPlan.layerPlan, noDepsList, store);
-  // const childBucketIndex = 0;
   // Deferred payloads continue the originating execution and share its caches.
-  const rootBucket = newBucket(
-    firstBucket,
+  return newBucket(
+    parent,
     {
       layerPlan: outputPlan.layerPlan,
       size,
       store,
-      flagUnion: firstBucket.flagUnion,
+      flagUnion: parent.flagUnion,
       polymorphicPathList,
       polymorphicType: null,
     },
     true,
   );
+}
 
+function processSingleDeferred(
+  requestContext: RequestTools,
+  rootBucket: Bucket,
+  specs: Array<[ResultIterator, SubsequentPayloadSpec]>,
+  asString: boolean,
+) {
+  const size = specs.length;
   const output = (): void | Promise<void> => {
     const groups = new Map<ResultIterator, DeferredDelivery>();
     const scope = rootBucket.sharedState.collectionScope;
@@ -1591,10 +1574,12 @@ function processDeferred(
   spec: SubsequentPayloadSpec,
   outputDataAsString: boolean,
 ): PromiseLike<void> {
-  let batches = deferredBatches.get(spec.bucket);
+  const parent = spec.parentBucket!;
+  spec.parentBucket = null;
+  let batches = deferredBatches.get(parent);
   if (batches === undefined) {
     batches = new Map();
-    deferredBatches.set(spec.bucket, batches);
+    deferredBatches.set(parent, batches);
   }
   const existing = batches.get(spec.outputPlan);
   if (existing !== undefined) {
@@ -1616,7 +1601,7 @@ function processDeferred(
       batch.done.resolve(
         processSingleDeferred(
           requestContext,
-          spec.outputPlan,
+          newDeferredBucket(spec.outputPlan, parent, batch.entries),
           batch.entries,
           outputDataAsString,
         ),
