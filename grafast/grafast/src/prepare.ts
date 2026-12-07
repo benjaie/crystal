@@ -798,17 +798,17 @@ function deferPath(path: readonly (string | number)[], depth: number) {
   return path;
 }
 
-// Each admitted defer bucket can publish a payload. Its descendants compete for
-// capacity separately, after their own collection milestones have been reached.
-const DEFER_CAPACITY = 4;
+// Reserve capacity for runnable batches and the payloads waiting for a pull.
+// Descendants compete independently once their own prerequisites are met.
+const INCREMENTAL_CAPACITY = 4;
 
 class IncrementalPublisher {
   readonly deferredBatches = new WeakMap<
     Bucket,
     Map<OutputPlan, DeferredBatch>
   >();
-  private activeDefers = 0;
-  private waitingDefers: Set<(run: boolean) => void> | undefined;
+  private activeBatches = 0;
+  private waitingBatches: Set<(run: boolean) => void> | undefined;
   private nextId = 0;
   private pendingCount = 0;
   private readonly holdings = new WeakMap<
@@ -824,38 +824,39 @@ class IncrementalPublisher {
   readonly iterator: PushableAsyncGenerator<AsyncExecutionResult>;
 
   constructor() {
-    this.iterator = newIterator(noop, () => this.admitWaitingDefers());
+    this.iterator = newIterator(noop, () => this.admitWaitingBatches());
   }
 
-  acquireDefer(): PromiseOrDirect<boolean> {
+  acquireBatch(): PromiseOrDirect<boolean> {
     if (this.iterator.closed) return false;
-    if (this.activeDefers + this.iterator.queued < DEFER_CAPACITY) {
-      this.activeDefers++;
+    if (this.activeBatches + this.iterator.queued < INCREMENTAL_CAPACITY) {
+      this.activeBatches++;
       return true;
     }
     return new Promise((resolve) => {
-      (this.waitingDefers ??= new Set()).add(resolve);
+      (this.waitingBatches ??= new Set()).add(resolve);
     });
   }
 
-  releaseDefer() {
-    this.activeDefers--;
-    this.admitWaitingDefers();
+  releaseBatch() {
+    this.activeBatches--;
+    this.admitWaitingBatches();
   }
 
-  private admitWaitingDefers() {
-    const waiting = this.waitingDefers;
+  private admitWaitingBatches() {
+    const waiting = this.waitingBatches;
     if (waiting === undefined) return;
     const run = !this.iterator.closed;
     for (const resolve of waiting) {
       if (run) {
-        if (this.activeDefers + this.iterator.queued >= DEFER_CAPACITY) return;
-        this.activeDefers++;
+        if (this.activeBatches + this.iterator.queued >= INCREMENTAL_CAPACITY)
+          return;
+        this.activeBatches++;
       }
       waiting.delete(resolve);
       resolve(run);
     }
-    this.waitingDefers = undefined;
+    this.waitingBatches = undefined;
   }
 
   private retain(
@@ -1302,6 +1303,7 @@ async function processStream(
     }
   }
   let active = specs;
+  let admitted = false;
   try {
     if (prefixWork !== undefined) {
       await abortable(
@@ -1312,6 +1314,14 @@ async function processStream(
       if (requestContext.abortSignal.aborted) return;
     }
     while (active.length > 0 && (await publisher.iterator.ready())) {
+      const turn = delivery.waitForBatch?.();
+      if (turn !== undefined) {
+        await abortable(requestContext.abortSignal, undefined, turn);
+        if (requestContext.abortSignal.aborted) break;
+      }
+      const slot = publisher.acquireBatch();
+      admitted = isPromiseLike(slot) ? await slot : slot;
+      if (!admitted || requestContext.abortSignal.aborted) break;
       const entries = await abortable(
         requestContext.abortSignal,
         undefined,
@@ -1518,6 +1528,8 @@ async function processStream(
       flush();
       for (const spec of finished) publisher.release(spec);
       for (const scope of scopes) scope.finish();
+      admitted = false;
+      publisher.releaseBatch();
       const work = processRoot(
         { requestContext, root: nested },
         publisher,
@@ -1528,6 +1540,7 @@ async function processStream(
       active = next;
     }
   } finally {
+    if (admitted) publisher.releaseBatch();
     if (suspended !== undefined) {
       for (const ancestor of suspended) ancestor.resume();
     }
@@ -1643,7 +1656,7 @@ function processSingleDeferred(
 
   const run = async () => {
     if (requestContext.abortSignal.aborted) return;
-    const slot = publisher.acquireDefer();
+    const slot = publisher.acquireBatch();
     if (!(isPromiseLike(slot) ? await slot : slot)) return;
     try {
       if (requestContext.abortSignal.aborted) return;
@@ -1652,7 +1665,7 @@ function processSingleDeferred(
       // Release admission after publishing. The caller still awaits descendants.
       return output();
     } finally {
-      publisher.releaseDefer();
+      publisher.releaseBatch();
     }
   };
   const wait = waitForDeferredCollections(rootBucket);
