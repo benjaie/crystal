@@ -3288,10 +3288,33 @@ interface PgSelectQueryInfo<
 type CoreInfo<TResource extends PgResource<any, any, any, any, any, any, any>> =
   Readonly<Omit<PgSelectQueryInfo<TResource>, "placeholders" | "deferreds">>;
 
+function cursorPosition<
+  TResource extends PgResource<any, any, any, any, any, any, any>,
+>(info: MutablePgSelectQueryInfo<TResource>): SQL {
+  const ordering =
+    info.orders.length === 0
+      ? sql`partition by 1`
+      : calculateOrderBySQL({
+          reverse: false,
+          orders: info.orders,
+          alias: info.alias,
+          codec: info.resource.codec,
+        });
+  return sql`row_number() over (${ordering})`;
+}
+
+/** A legacy value cursor on a collection now using positional cursors.
+ * Apply its boundary after numbering, so returned positions stay absolute. */
+interface LegacyCursorWindow {
+  position: SQL;
+  conditions: SQL[];
+}
+
 interface MutablePgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     MutablePgStmtCommonQueryInfo {
+  legacyCursorWindow: LegacyCursorWindow | null;
   readonly selects: Array<SQL>;
   readonly joins: Array<PgSelectPlanJoin>;
   readonly conditions: Array<SQL>;
@@ -3311,6 +3334,7 @@ interface ResolvedPgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     ResolvedPgStmtCommonQueryInfo {
+  readonly legacyCursorWindow: LegacyCursorWindow | null;
   readonly groups: ReadonlyArray<PgGroupSpec>;
   readonly havingConditions: ReadonlyArray<SQL>;
 }
@@ -3332,6 +3356,7 @@ function buildTheQueryCore<
     meta: { __proto__: null, ...rawInfo.meta },
 
     // Will be populated by applyConditionFromCursor
+    legacyCursorWindow: null,
     cursorLower: null,
     cursorUpper: null,
     cursorDigest: null,
@@ -3509,6 +3534,17 @@ function buildTheQueryCore<
         : digest;
   }
 
+  if (
+    info.cursorDigest?.startsWith("position-") &&
+    ((after != null && after[0] !== info.cursorDigest) ||
+      (before != null && before[0] !== info.cursorDigest))
+  ) {
+    info.legacyCursorWindow = {
+      position: cursorPosition(info),
+      conditions: [],
+    };
+  }
+
   if (info.cursorIndicies) {
     // PERF: calculate cursorDigest here instead?
     if (info.orders.length > 0 && !info.cursorDigest?.startsWith("position-")) {
@@ -3530,19 +3566,10 @@ function buildTheQueryCore<
       }
     } else {
       // A materialized collection without a total order uses positional cursors.
-      const ordering =
-        info.orders.length === 0
-          ? sql`partition by 1`
-          : calculateOrderBySQL({
-              reverse: false,
-              orders: info.orders,
-              alias: info.alias,
-              codec: info.resource.codec,
-            });
+      const position =
+        info.legacyCursorWindow?.position ?? cursorPosition(info);
       info.cursorIndicies.push({
-        index: selectAndReturnIndex(
-          sql`(row_number() over (${ordering}))::text`,
-        ),
+        index: selectAndReturnIndex(sql`(${position})::text`),
         codec: TYPES.int,
       });
     }
@@ -4065,7 +4092,12 @@ function applyConditionFromCursor<
     const n = parsedCursor[1];
     if (!Number.isSafeInteger(n) || n < 0)
       throw new SafeError("Invalid positional cursor");
-    if (beforeOrAfter === "after") {
+    if (info.legacyCursorWindow !== null) {
+      const { position, conditions } = info.legacyCursorWindow;
+      conditions.push(
+        sql`${position} ${beforeOrAfter === "after" ? sql`>` : sql`<`} ${sql.value(n)}::bigint`,
+      );
+    } else if (beforeOrAfter === "after") {
       info.cursorLower = n;
     } else {
       info.cursorUpper = n;
@@ -4096,7 +4128,7 @@ function applyConditionFromCursor<
     }
   }
 
-  info.conditions.push(
+  (info.legacyCursorWindow?.conditions ?? info.conditions).push(
     orderBoundary(
       info,
       beforeOrAfter,
@@ -4368,6 +4400,8 @@ function buildQueryParts<
     havingConditions: info.havingConditions,
     orderBy,
     limitAndOffset,
+    legacyCursorWindow: info.legacyCursorWindow,
+    reverse: info.shouldReverseOrder,
     pageRequirements,
     first: info.first,
     _symbolSubstitutes,
@@ -4395,7 +4429,30 @@ function buildQueryFromParts(
   const where = buildWhereOrHaving(sql`where`, whereConditions);
   const having = buildWhereOrHaving(sql`having`, havingConditions);
 
-  const baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
+  const window = parts.legacyCursorWindow;
+  let baseQuery: SQL;
+  if (window === null) {
+    baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
+  } else {
+    const alias = sql.identifier(Symbol("numbered"));
+    const field = (i: number) => sql`${alias}.${sql.identifier(String(i))}`;
+    const numbered = buildSelect([
+      ...selects,
+      window.position,
+      ...window.conditions,
+    ]);
+    const visible = buildSelect(
+      selects.map((_, i) => field(i)),
+      asArray,
+    );
+    const filter = buildWhereOrHaving(
+      sql`where`,
+      window.conditions.map((_, i) => field(selects.length + 1 + i)),
+    );
+    baseQuery = sql`${comment}${aliases}${visible}
+      from (${numbered}${from}${join}${where}${groupBy}${having}) as ${alias}${filter}
+      order by ${field(selects.length)} ${parts.reverse ? sql`desc` : sql`asc`}${limitAndOffset}`;
+  }
   const { pageRequirements, first } = parts;
   if (pageRequirements === null) return baseQuery;
   const { start, end, next } = pageRequirements;

@@ -34,6 +34,7 @@ const querySpies: ReturnType<typeof observe>[] = [];
 let api: Awaited<ReturnType<typeof makeSchema>>;
 let document: DocumentNode;
 let ordinary: DocumentNode;
+let supportsNullsNotDistinct: boolean;
 
 const callerMetadata = extendSchema((build) => {
   const { post: posts } = build.input.pgRegistry.pgResources;
@@ -119,7 +120,8 @@ beforeAll(async () => {
   const {
     rows: [version],
   } = await db.pgPool.query("show server_version_num");
-  if (+version.server_version_num >= 150000) {
+  supportsNullsNotDistinct = +version.server_version_num >= 150000;
+  if (supportsNullsNotDistinct) {
     await db.pgPool.query(`
       create table a.null_key (id int, rank int unique nulls not distinct);
       insert into a.null_key values (1, 1), (2, null);
@@ -346,8 +348,7 @@ it.each([
 ] as const)(
   "paginates %s across nullable keys in either delivery mode",
   async (field, table, ids, incremental) => {
-    if (table === "null_key" && !api.schema.getQueryType()!.getFields()[field])
-      return;
+    if (table === "null_key" && !supportsNullsNotDistinct) return;
     const query = (stream: boolean, cursor?: string) =>
       parse(`{
     ${field}(orderBy: RANK_ASC${cursor ? `, after: "${cursor}"` : ""}) {
@@ -407,6 +408,25 @@ it("accepts an unambiguous legacy cursor and rejects a tied boundary", async () 
   await expect(run(query(null), {})).rejects.toThrow(/restart pagination/i);
 });
 
+it("preserves absolute positions after an unambiguous legacy boundary on a materialized collection", async () => {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(['__unsafe_key__."rank"']))
+    .digest("hex")
+    .slice(0, 10);
+  const cursor = Buffer.from(JSON.stringify([digest, 1])).toString("base64");
+  const page = (after: string, stream: boolean) =>
+    run(
+      parse(`{ allUnsafeKeys(first: 1, orderBy: RANK_ASC, after: "${after}") {
+    edges ${stream ? "@stream" : ""} { cursor node { id } }
+  } }`),
+      {},
+    );
+  const first = (await page(cursor, true)).data.allUnsafeKeys.edges;
+  expect(first).toHaveLength(1);
+  const second = (await page(first[0].cursor, false)).data.allUnsafeKeys.edges;
+  expect(second).toHaveLength(1);
+  expect([first[0].node.id, second[0].node.id].sort()).toEqual([2, 3]);
+});
 it("releases the sole client between continuation page reads", async () => {
   const pool = getTestDb().pgPool;
   expect(pool.options.max).toBe(1);
