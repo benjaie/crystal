@@ -40,12 +40,12 @@ import { timeSource } from "../timeSource.ts";
 import {
   arrayOfLength,
   consume,
+  isLegacyList,
   isPhaseTransitionLayerPlan,
   isPromiseLike,
   readCachedList,
   resolveListArray,
   sudo,
-  isLegacyList,
   warnIterableList,
 } from "../utils.ts";
 import { CollectionScope, destroyCollection } from "./CollectionExecution.ts";
@@ -54,6 +54,31 @@ import { $$listContinuation } from "./ListDelivery.ts";
 import type { MetaByMetaKey } from "./OperationPlan.ts";
 import { completeMutationField } from "./OutputPlan.ts";
 import { replayStreamItems, StreamItemReplay } from "./replayStreamItems.ts";
+
+class StepExecutionDetails implements ExecutionDetails<readonly any[]> {
+  readonly count: number;
+  readonly values: readonly ExecutionValue[];
+  readonly batch: ExecutionDetails["batch"];
+  readonly extra: ExecutionExtra;
+  readonly indexMap: IndexMap;
+  readonly indexForEach: IndexForEach;
+  constructor(
+    count: number,
+    values: readonly ExecutionValue[],
+    batch: ExecutionDetails["batch"],
+    extra: ExecutionExtra,
+  ) {
+    this.count = count;
+    this.values = values;
+    this.batch = batch;
+    this.extra = extra;
+    this.indexMap = makeIndexMap(count);
+    this.indexForEach = makeIndexForEach(count);
+  }
+  get abortSignal() {
+    return this.extra._requestContext.abortSignal;
+  }
+}
 
 /** Default recoverable/trappable flags (excluding NULL) */
 const INHIBIT_OR_ERROR_FLAGS = FLAG_INHIBITED | FLAG_ERROR;
@@ -675,15 +700,12 @@ export function executeBucket(
         );
       }
     }
-    const executeDetails: ExecutionDetails<readonly any[]> = {
-      abortSignal: requestContext.abortSignal,
+    const executeDetails = new StepExecutionDetails(
       count,
       values,
-      indexMap: makeIndexMap(count),
-      indexForEach: makeIndexForEach(count),
       batch,
       extra,
-    };
+    );
     const result =
       !step.isSyncAndSafe && middleware != null
         ? middleware.run(

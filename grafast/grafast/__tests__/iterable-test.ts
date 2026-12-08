@@ -1,6 +1,13 @@
 import { strict as assert } from "node:assert";
 
 import { IncrementalResult } from "@localrepo/test-helpers";
+import {
+  buildSchema,
+  experimentalExecuteIncrementally,
+  GraphQLSchema,
+  GraphQLStreamDirective,
+  parse,
+} from "graphql-v17";
 import { it } from "mocha";
 
 import {
@@ -184,52 +191,79 @@ for (const rejects of [false, true]) {
 }
 
 for (const asyncSource of [false, true]) {
-  for (const directive of ["", "@stream(initialCount: 1)"]) {
-    it(`completes promised items at their absolute index (async=${asyncSource}, ${directive})`, async () => {
-      function* items() {
-        yield Promise.resolve(42);
-        yield Promise.reject(new Error("Oops"));
-        yield 43;
-      }
-      const schema = makeGrafastSchema({
-        typeDefs: "type Query { numbers: [Int] }",
-        enableDeferStream: true,
-        objects: {
-          Query: {
-            plans: {
-              numbers: {
-                resolve() {
-                  const iterator = items();
-                  return asyncSource
-                    ? {
-                        [Symbol.asyncIterator]() {
-                          return this;
-                        },
-                        async next() {
-                          return iterator.next();
-                        },
-                      }
-                    : iterator;
+  for (const type of ["[Int]", "[Int!]"]) {
+    for (const directive of [
+      "",
+      "@stream(initialCount: 1)",
+      "@stream(initialCount: 2)",
+    ]) {
+      it(`matches GraphQL.js for promised ${type} items (async=${asyncSource}, ${directive})`, async () => {
+        function* items() {
+          yield Promise.resolve(42);
+          yield Promise.reject(new Error("Oops"));
+          yield 43;
+        }
+        function numbers() {
+          const iterator = items();
+          return asyncSource
+            ? {
+                [Symbol.asyncIterator]() {
+                  return this;
                 },
+                async next() {
+                  return iterator.next();
+                },
+              }
+            : iterator;
+        }
+        const typeDefs = `type Query { numbers: ${type}, sibling: Int }`;
+        const schema = makeGrafastSchema({
+          typeDefs,
+          enableDeferStream: true,
+          objects: {
+            Query: {
+              plans: {
+                numbers: { resolve: numbers },
+                sibling: () => constant(7),
               },
             },
           },
-        },
+        });
+        const base = buildSchema(typeDefs);
+        const reference = new GraphQLSchema({
+          ...base.toConfig(),
+          directives: [...base.getDirectives(), GraphQLStreamDirective],
+        });
+        const source = `{ numbers ${directive} sibling }`;
+        const expected = new IncrementalResult();
+        const outcome = await experimentalExecuteIncrementally({
+          schema: reference,
+          document: parse(source),
+          rootValue: { numbers, sibling: 7 },
+        });
+        if ("initialResult" in outcome) {
+          expected.apply(outcome.initialResult);
+          for await (const packet of outcome.subsequentResults)
+            expected.apply(packet);
+        } else expected.apply(outcome);
+        expected.assertComplete();
+        const response = await grafast({
+          schema,
+          source,
+          onError: "PROPAGATE",
+        });
+        const result = new IncrementalResult();
+        if (Symbol.asyncIterator in response) {
+          for await (const packet of response) result.apply(packet);
+        } else result.apply(response);
+        result.assertComplete();
+        assert.deepEqual(result.data, expected.data);
+        assert.deepEqual(
+          result.errors.map((e) => [e.message, e.path]),
+          expected.errors.map((e) => [e.message, e.path]),
+        );
+        assert.deepEqual(result.errors[0].path, ["numbers", 1]);
       });
-      const response = await grafast({
-        schema,
-        source: `{ numbers ${directive} }`,
-      });
-      const result = new IncrementalResult();
-      if (Symbol.asyncIterator in response) {
-        for await (const packet of response) result.apply(packet);
-      } else result.apply(response);
-      result.assertComplete();
-      assert.deepEqual(result.data.numbers, [42, null, 43]);
-      assert.deepEqual(
-        result.errors.map((e) => [e.message, e.path]),
-        [["Oops", ["numbers", 1]]],
-      );
-    });
+    }
   }
 }
