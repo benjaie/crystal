@@ -11,12 +11,12 @@ where
 order by __forums__."id" asc;
 
 with __messages_identifiers__ as materialized (
-  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($2::json) with ordinality as ids
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($4::json) with ordinality as ids
 )
 select __messages_result__.*
 from __messages_identifiers__,
 lateral (
-  select * from (select
+  select
     __messages_identifiers__.idx as "0"
   from app_public.messages as __messages__
   where
@@ -28,7 +28,8 @@ lateral (
       (__messages__.archived_at is null) = (__messages_identifiers__."id1" is null)
     )
   order by __messages__."id" asc
-  limit 6) as page limit 1 offset 5
+  limit $2
+  offset $3
 ) as __messages_result__;
 
 with __messages_identifiers__ as materialized (

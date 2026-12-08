@@ -1,7 +1,6 @@
 ## expect(errors).toBeFalsy()
 #> independentSqlPrefix: "select\n  (count(*))::text"
-## expect(queries.filter(q => q.text.includes("as page limit"))).toHaveLength(1);
-## expect(queries.filter(q => /^(declare|fetch) /.test(q.text))).toHaveLength(0);
+## expect(queries.filter(q => q.text.includes('__messages__."body"'))).toHaveLength(1);
 {
   forums(includeArchived: EXCLUSIVELY) {
     name

@@ -11,7 +11,7 @@ where
   )
 order by __forums__."id" asc;
 
-select * from (select
+select
   __messages__."body" as "0",
   __messages__."author_id" as "1",
   __messages__."id"::text as "2"
@@ -22,7 +22,8 @@ where
   ) and (
     (__messages__.archived_at is null) = ($2::"timestamptz" is null)
   )
-order by __messages__."id" asc) as page limit $3 offset $4;
+order by __messages__."id" asc
+limit $3;
 
 select
   __users__."username" as "0",
@@ -36,12 +37,12 @@ where
   );
 
 with __messages_identifiers__ as materialized (
-  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "key0", (ids.value->>1)::bool as active from json_array_elements($5::json) with ordinality as ids
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "key0", (ids.value->>1)::bool as active from json_array_elements($4::json) with ordinality as ids
 )
 select __messages_result__.*
 from __messages_identifiers__,
 lateral (
-  select * from (select
+  select
     __messages__."body" as "0",
     __messages__."author_id" as "1",
     __messages__."id"::text as "2",
@@ -57,7 +58,8 @@ lateral (
     ) and (
       __messages__."id" > __messages_identifiers__."key0"
     )
-  order by __messages__."id" asc) as page limit $3 offset $4
+  order by __messages__."id" asc
+  limit $3
 ) as __messages_result__;
 
 with __users_identifiers__ as materialized (

@@ -66,10 +66,7 @@ it("reads upfront lookahead and then fetches visible page rows", async () => {
   const reads = streamed.queries.filter((q) =>
     q.text.includes("from app_public.messages"),
   );
-  expect(reads.map((q) => q.values)).toEqual([
-    [1, 2],
-    [2, 0],
-  ]);
+  expect(reads.map((q) => q.values)).toEqual([[1, 2], [2]]);
   expect(
     streamed.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
   ).toBe(false);
@@ -104,7 +101,7 @@ it("uses the streamed lookahead when only hasPreviousPage is needed upfront", as
   const reads = result.queries.filter((q) =>
     q.text.includes("from app_public.messages"),
   );
-  expect(reads.map((q) => q.values)).toContainEqual([3, 0]);
+  expect(reads.map((q) => q.values)).toContainEqual([3]);
   expect(
     result.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
   ).toBe(false);
@@ -177,7 +174,7 @@ it("streams one list with an upfront start cursor and deferred end cursor", asyn
   );
   // The upfront cursor and subsequent delivery share the one-row prefix.
   expect(
-    reads.filter((q) => q.values?.[0] === 1 && q.values?.[1] === 0),
+    reads.filter((q) => q.values?.length === 1 && q.values[0] === 1),
   ).toHaveLength(1);
   expect(result.queries.every((q) => !q.text.startsWith("declare "))).toBe(
     true,
