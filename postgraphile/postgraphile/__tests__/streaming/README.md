@@ -47,7 +47,7 @@ continuation query with 200,000 posts distributed over 2 authors used
 (50,000) and a late boundary (244,000) returned 350 rows. The reads touched 8
 and 9 shared buffers respectively.
 
-Compared with `next` at `4e581ed8d`, the 15 changed ordinary PostGraphile SQL
+Compared with `next` at `4e581ed8d`, the 14 changed ordinary PostGraphile SQL
 snapshots contain the same statements in a different order. The RBAC fixture
 retains its 3 transactions. In `@dataplan/pg`, the ordinary boundary-only
 fixtures limit the ordered select directly, and the empty connection fixtures
@@ -64,30 +64,36 @@ checkouts.
 node postgraphile/postgraphile/scripts/benchmark-ordinary.mjs /path/to/built/main
 ```
 
-Each checkout runs in 3 fresh Node processes, alternating between checkouts.
-Each process warms each query 25 times, times planning with 60 fresh documents
-and measures 400 serial cached requests. It samples JavaScript allocations over
-a separate 200 requests and measures the change in retained heap across another
-400 requests with forced GC before and after. Cold planning excludes parsing,
-execution and SQL. Cached latency and throughput include SQL.
+Each checkout runs in 3 fresh Node processes, alternating between checkouts. The
+default run uses 25 warm-up requests and 400 timed cached requests per query.
+Set `BENCH_STEADY=1` for 400 warm-ups and 3,000 timed cached requests. Both runs
+measure cold planning with 60 fresh documents, sample allocations over a
+separate 200 requests and measure retained heap over another 400 with GC before
+and after. Cold planning excludes parsing, execution and SQL. Cached latency and
+throughput include SQL.
 
-On Node 24.11.0 and PostgreSQL 18.6, the fixture had 6 people and 11 posts. Each
-query issued 1 SQL statement per request on both revisions. The figures below
-are medians of the 3 runs. Parentheses give the throughput range.
+On Node 24.11.0 and PostgreSQL 18.6, the fixture had 6 people and 11 posts.
+Every query issued 1 SQL statement per request on both revisions. The tables
+give the median across processes, with the throughput range in parentheses.
 
 | Selection                 | Revision                  | Cold plan (ms) | Cached request (ms) |  Requests/s (range) | Allocated KiB/request | Retained KiB/400 requests |
 | ------------------------- | ------------------------- | -------------: | ------------------: | ------------------: | --------------------: | ------------------------: |
-| People, ID and email      | `main` (`ddac981d5`)      |          0.337 |               0.174 | 5,553 (5,456–5,648) |                  84.2 |                        49 |
-| People, ID and email      | `stream-v2` (`d1953320a`) |          0.368 |               0.209 | 4,630 (4,624–4,857) |                  92.3 |                        42 |
-| People with nested posts  | `main`                    |          0.754 |               0.219 | 4,293 (4,247–4,594) |                 153.4 |                       109 |
-| People with nested posts  | `stream-v2`               |          0.731 |               0.269 | 3,503 (3,331–3,572) |                 174.9 |                         6 |
-| Posts, only `hasNextPage` | `main`                    |          0.298 |               0.114 | 8,495 (8,435–8,985) |                  69.8 |                        80 |
-| Posts, only `hasNextPage` | `stream-v2`               |          0.307 |               0.154 | 6,250 (5,612–6,276) |                  78.4 |                       −30 |
+| People, ID and email      | `main` (`ddac981d5`)      |          0.341 |               0.181 | 5,337 (5,085–5,475) |                  85.0 |                       180 |
+| People, ID and email      | `stream-v2` (`b579a009b`) |          0.365 |               0.157 | 6,097 (5,975–6,167) |                  80.4 |                        41 |
+| People with nested posts  | `main`                    |          0.693 |               0.217 | 4,211 (4,196–4,564) |                 152.6 |                        -4 |
+| People with nested posts  | `stream-v2`               |          0.833 |               0.224 | 4,117 (4,111–4,178) |                 159.3 |                        31 |
+| Posts, only `hasNextPage` | `main`                    |          0.311 |               0.106 | 8,839 (7,923–8,889) |                  72.5 |                        80 |
+| Posts, only `hasNextPage` | `stream-v2`               |          0.304 |               0.095 | 9,824 (9,365–9,863) |                  71.9 |                        90 |
 
-The flat, nested and page-info queries lost 17%, 18% and 26% of throughput
-respectively. In an allocation profile of the page-info query, the execution
-phase loop and promise callbacks both allocated more per request. The largest
-median increase in cached request latency was 0.050 ms, for nested posts. These
-small local queries make executor overhead visible. Retained heap was noisy
-across processes. For example, the page-info runs on `stream-v2` ranged from −31
-to +95 KiB after GC.
+With the longer warm-up and 3,000 cached requests per process:
+
+| Selection                 | `main` requests/s (range) | `stream-v2` requests/s (range) | Throughput change |
+| ------------------------- | ------------------------: | -----------------------------: | ----------------: |
+| People, ID and email      |       8,932 (8,000–9,334) |            9,577 (9,412–9,581) |             +7.2% |
+| People with nested posts  |       5,219 (5,206–5,249) |            5,204 (5,054–5,314) |             -0.3% |
+| Posts, only `hasNextPage` |    11,383 (10,843–11,860) |         11,859 (11,365–12,471) |             +4.2% |
+
+Before the ordinary single-page fast path, the default benchmark at `d1953320a`
+measured throughput losses of 17%, 18% and 26% respectively. These small local
+queries expose executor and SQL overhead. The timing ranges show variation
+between processes, and retained heap after GC is especially noisy.
