@@ -23,7 +23,9 @@ import {
   __TrackedValueStep,
   access,
   arrayOfLength,
+  ConnectionStep,
   ConstantStep,
+  consume,
   DEFAULT_ACCEPT_FLAGS,
   exportAs,
   first,
@@ -455,6 +457,7 @@ export class PgSelectStep<
 
   isSyncAndSafe = false;
 
+  private upfrontRows = false;
   private finalizedQueryInfo!: Omit<
     PgSelectQueryInfo<TResource>,
     "executionDetails"
@@ -1464,12 +1467,17 @@ export class PgSelectStep<
     let finishPrimary: (() => Promise<void>) | undefined;
     const collection = {
       meta: metadata,
-      onPrepare({ mode, dataKeys, maxPrefixLength }) {
+      onPrepare: ({ mode, dataKeys, maxPrefixLength }) => {
         collectionMode = mode;
         prefixCeiling = maxPrefixLength;
         wantFirst = dataKeys.has("firstItem");
         wantLast = dataKeys.has("lastItem");
         wantMore = dataKeys.has("hasNextPage");
+        // Queue ordinary sibling reads together. Page and data consumers
+        // observe the same promise, including a failure after cancellation.
+        if (this.upfrontRows && mode === "materializeOnly") {
+          consume(materialize());
+        }
       },
       getFirstPage({ requiredPrefixLength, targetItemCount }) {
         opened = true;
@@ -1732,14 +1740,37 @@ export class PgSelectStep<
   }
 
   public finalize(): void {
-    // In case we have any lock actions in future:
     this.lock();
-
-    // Now we need to be able to mess with ourself, but be sure to lock again
-    // at the end.
-    this.locker.locked = false;
-
-    this.locker.locked = true;
+    // A native connection guarded solely by this select's synchronous meta
+    // exists whenever the select succeeds. Its ordinary nodes/edges already
+    // need the rows in this phase. Keep conditional or deferred reads lazy.
+    this.upfrontRows = this.dependents.some(({ step }) => {
+      if (
+        !(step instanceof __RowsStep) ||
+        step.polymorphicPaths !== null ||
+        step.implicitSideEffectStep !== this.implicitSideEffectStep
+      ) {
+        return false;
+      }
+      if (step.layerPlan === this.layerPlan) return true;
+      const reason = step.layerPlan.reason;
+      if (
+        reason.type !== "nullableBoundary" ||
+        reason.parentLayerPlan !== this.layerPlan ||
+        !(reason.parentStep instanceof ConnectionStep)
+      ) {
+        return false;
+      }
+      const connection = reason.parentStep;
+      return (
+        connection.dependencyCount === 1 &&
+        this.dependents.some(
+          ({ step: meta }) =>
+            meta instanceof __MetaStep &&
+            meta.dependents.some(({ step }) => step === connection),
+        )
+      );
+    });
     this.finalizedQueryInfo = {
       // Stuff directly referencing dependency IDs
       firstStepId: this.firstStepId,

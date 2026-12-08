@@ -1,42 +1,66 @@
 select
-  ("c"."person_optional_missing_middle_1"(
-    __person__,
-    $1::"int4",
-    "c" := $2::"int4"
-  ))::text as "0",
-  ("c"."person_optional_missing_middle_1"(
-    __person__,
-    $3::"int4",
-    $4::"int4",
-    $5::"int4"
-  ))::text as "1",
-  ("c"."person_optional_missing_middle_2"(
-    __person__,
-    $6::"int4",
-    "c" := $7::"int4"
-  ))::text as "2",
-  ("c"."person_optional_missing_middle_3"(
-    __person__,
-    $8::"int4",
-    "c" := $9::"int4"
-  ))::text as "3",
-  ("c"."person_optional_missing_middle_4"(
-    __person__,
-    $10::"int4",
-    $11::"int4",
-    $12::"int4"
-  ))::text as "4",
-  ("c"."person_optional_missing_middle_5"(
-    __person__,
-    $13::"int4",
-    $14::"int4",
-    $15::"int4"
-  ))::text as "5",
-  __person__."id"::text as "6"
-from "c"."person" as __person__
-where (
-  __person__."id" = $16::"int4"
-);
+  __post__."headline" as "0",
+  "a"."post_headline_trimmed"(__post__) as "1",
+  "a"."post_headline_trimmed"(
+    __post__,
+    $1::"int4"
+  ) as "2",
+  "a"."post_headline_trimmed"(
+    __post__,
+    $2::"int4",
+    $3::"text"
+  ) as "3",
+  "a"."post_headline_trimmed_strict"(__post__) as "4",
+  "a"."post_headline_trimmed_strict"(
+    __post__,
+    $4::"int4"
+  ) as "5",
+  "a"."post_headline_trimmed_strict"(
+    __post__,
+    $5::"int4",
+    $6::"text"
+  ) as "6",
+  "a"."post_headline_trimmed_no_defaults"(
+    __post__,
+    $7::"int4",
+    $8::"text"
+  ) as "7",
+  "a"."post_headline_trimmed_no_defaults"(
+    __post__,
+    $9::"int4",
+    $10::"text"
+  ) as "8",
+  ("a"."post_computed_text_array"(__post__))::text as "9",
+  (case when ("a"."post_computed_interval_array"(__post__)) is not distinct from null then null::text else array(
+    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
+    from unnest("a"."post_computed_interval_array"(__post__)) __entry__
+  )::text end) as "10",
+  array(
+    select array[
+      __post_computed_compound_type_array__."a"::text,
+      __post_computed_compound_type_array__."b",
+      __post_computed_compound_type_array__."c"::text,
+      __post_computed_compound_type_array__."d",
+      __post_computed_compound_type_array__."e"::text,
+      __post_computed_compound_type_array__."f"::text,
+      to_char(__post_computed_compound_type_array__."g", 'YYYY_MM_DD_HH24_MI_SS.US'::text),
+      __post_computed_compound_type_array__."foo_bar"::text,
+      (not (__post_computed_compound_type_array__ is null))::text
+    ]::text[]
+    from unnest("a"."post_computed_compound_type_array"(
+      __post__,
+      $11::"c"."compound_type"
+    )) as __post_computed_compound_type_array__
+  )::text as "11",
+  array(
+    select array[
+      to_char(__post_computed_interval_set__.v, 'YYYY_MM_DD_HH24_MI_SS.US'::text),
+      (row_number() over (partition by 1))::text
+    ]::text[]
+    from "a"."post_computed_interval_set"(__post__) as __post_computed_interval_set__(v)
+  )::text as "12"
+from "a"."post" as __post__
+order by __post__."id" asc;
 
 select
   case when (__types__."compound_type") is not distinct from null then null::text else json_build_array(
@@ -107,68 +131,44 @@ select
 from "c"."edge_case" as __edge_case__;
 
 select
-  __post__."headline" as "0",
-  "a"."post_headline_trimmed"(__post__) as "1",
-  "a"."post_headline_trimmed"(
-    __post__,
-    $1::"int4"
-  ) as "2",
-  "a"."post_headline_trimmed"(
-    __post__,
-    $2::"int4",
-    $3::"text"
-  ) as "3",
-  "a"."post_headline_trimmed_strict"(__post__) as "4",
-  "a"."post_headline_trimmed_strict"(
-    __post__,
-    $4::"int4"
-  ) as "5",
-  "a"."post_headline_trimmed_strict"(
-    __post__,
-    $5::"int4",
-    $6::"text"
-  ) as "6",
-  "a"."post_headline_trimmed_no_defaults"(
-    __post__,
-    $7::"int4",
-    $8::"text"
-  ) as "7",
-  "a"."post_headline_trimmed_no_defaults"(
-    __post__,
-    $9::"int4",
-    $10::"text"
-  ) as "8",
-  ("a"."post_computed_text_array"(__post__))::text as "9",
-  (case when ("a"."post_computed_interval_array"(__post__)) is not distinct from null then null::text else array(
-    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
-    from unnest("a"."post_computed_interval_array"(__post__)) __entry__
-  )::text end) as "10",
-  array(
-    select array[
-      __post_computed_compound_type_array__."a"::text,
-      __post_computed_compound_type_array__."b",
-      __post_computed_compound_type_array__."c"::text,
-      __post_computed_compound_type_array__."d",
-      __post_computed_compound_type_array__."e"::text,
-      __post_computed_compound_type_array__."f"::text,
-      to_char(__post_computed_compound_type_array__."g", 'YYYY_MM_DD_HH24_MI_SS.US'::text),
-      __post_computed_compound_type_array__."foo_bar"::text,
-      (not (__post_computed_compound_type_array__ is null))::text
-    ]::text[]
-    from unnest("a"."post_computed_compound_type_array"(
-      __post__,
-      $11::"c"."compound_type"
-    )) as __post_computed_compound_type_array__
-  )::text as "11",
-  array(
-    select array[
-      to_char(__post_computed_interval_set__.v, 'YYYY_MM_DD_HH24_MI_SS.US'::text),
-      (row_number() over (partition by 1))::text
-    ]::text[]
-    from "a"."post_computed_interval_set"(__post__) as __post_computed_interval_set__(v)
-  )::text as "12"
-from "a"."post" as __post__
-order by __post__."id" asc;
+  ("c"."person_optional_missing_middle_1"(
+    __person__,
+    $1::"int4",
+    "c" := $2::"int4"
+  ))::text as "0",
+  ("c"."person_optional_missing_middle_1"(
+    __person__,
+    $3::"int4",
+    $4::"int4",
+    $5::"int4"
+  ))::text as "1",
+  ("c"."person_optional_missing_middle_2"(
+    __person__,
+    $6::"int4",
+    "c" := $7::"int4"
+  ))::text as "2",
+  ("c"."person_optional_missing_middle_3"(
+    __person__,
+    $8::"int4",
+    "c" := $9::"int4"
+  ))::text as "3",
+  ("c"."person_optional_missing_middle_4"(
+    __person__,
+    $10::"int4",
+    $11::"int4",
+    $12::"int4"
+  ))::text as "4",
+  ("c"."person_optional_missing_middle_5"(
+    __person__,
+    $13::"int4",
+    $14::"int4",
+    $15::"int4"
+  ))::text as "5",
+  __person__."id"::text as "6"
+from "c"."person" as __person__
+where (
+  __person__."id" = $16::"int4"
+);
 
 select
   __person__."person_full_name" as "0",
