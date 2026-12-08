@@ -1,15 +1,19 @@
 ## expect(errors).toBeFalsy();
+## expect(queries.filter(q => q.text.includes('from "a"."post"')).map(q => q.values[1])).toEqual([2, 350, 350, 350]);
+## expect(queries.find(q => q.text.includes('from "a"."post"')).values[2]).toBe(1);
+## expect(queries.filter(q => q.text.includes("json_array_elements")).map(q => Number(JSON.parse(q.values[2])[0][0]))).toEqual([3, 1347, 1697]);
 #> schema: ["a", "b", "c"]
 #> simpleCollections: "both"
+#> testEnv: { DATAPLAN_PG_CONTINUATION_PAGE_ROWS: "350" }
 #> subscriptions: true
-#> setupSql: "insert into a.post(id, headline, author_id) select i, 'Post ' || i::text, 1 from generate_series(1000, 2000) i;"
-#> cleanupSql: "delete from a.post where id >= 1000 and id <= 2000"
+#> setupSql: "insert into a.post(id, headline, author_id) select i, 'Post ' || i::text, 1 from generate_series(1000, 2000) i union all select -1, 'Skipped', 1;"
+#> cleanupSql: "delete from a.post where id = -1 or id between 1000 and 2000"
 {
   allPeople(first: 1) {
     nodes {
       id
       #throw
-      postsByAuthorIdList @stream(initialCount: 2) {
+      postsByAuthorIdList(offset: 1) @stream(initialCount: 2) {
         id
         headline
       }

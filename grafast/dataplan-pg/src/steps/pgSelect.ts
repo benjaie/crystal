@@ -113,8 +113,17 @@ import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
 // reasonable.
 const AUTO_MAX_INLINE_LEFT_JOINS = 3;
 const ALWAYS_ALLOWED = true;
-const FIRST_PAGE_ROW_TARGET = 10_000;
-const CONTINUATION_ROW_TARGET = 50_000;
+function pageTarget(name: string, fallback: number) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+const FIRST_PAGE_ROW_TARGET = pageTarget("DATAPLAN_PG_FIRST_PAGE_ROWS", 10_000);
+const CONTINUATION_ROW_TARGET = pageTarget(
+  "DATAPLAN_PG_CONTINUATION_PAGE_ROWS",
+  50_000,
+);
 
 export type PgSelectParsedCursorStep = Step<null | readonly any[]>;
 

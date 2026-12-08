@@ -1,5 +1,6 @@
 import { getAsyncIterator, getIterator } from "iterall";
 
+import { STREAM_BATCH_TARGET } from "../engine/ListDelivery.ts";
 import { flagError } from "../error.ts";
 import type {
   ExecutionDetails,
@@ -180,7 +181,9 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         false,
         Math.max(
           1,
-          Math.floor((targetItemCount ?? 1000) / Math.max(active.size, 1)),
+          Math.floor(
+            (targetItemCount ?? STREAM_BATCH_TARGET) / Math.max(active.size, 1),
+          ),
         ),
       );
     }

@@ -9,9 +9,9 @@ graph TD
 
     subgraph "Buckets for queries/v4/streamLoads"
     Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 7, 10, 11, 23, 24, 35, 12<br />2: PgSelect[9]<br />3: __Meta[14]<br />4: Connection[13]"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 9, 13, 12, 23, 24, 7<br /><br />ROOT Connectionᐸ14ᐳ[13]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br />Deps: 12, 23, 24, 7<br /><br />ROOT __Item{3}ᐸ16ᐳ[20]"):::bucket
-    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 23, 24, 7<br /><br />ROOT PgSelectSingle{3}ᐸpersonᐳ[21]<br />1: <br />ᐳ: PgClassExpression[22]<br />2: PgSelect[25]<br />3: PgSelectRows[29]<br />4: __ListDelivery[30]"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 9, 13, 12, 35, 23, 24, 7<br /><br />ROOT Connectionᐸ14ᐳ[13]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br />Deps: 12, 35, 23, 24, 7<br /><br />ROOT __Item{3}ᐸ16ᐳ[20]"):::bucket
+    Bucket4("Bucket 4 (nullableBoundary)<br />Deps: 21, 12, 35, 23, 24, 7<br /><br />ROOT PgSelectSingle{3}ᐸpersonᐳ[21]<br />1: <br />ᐳ: PgClassExpression[22]<br />2: PgSelect[25]<br />3: PgSelectRows[29]<br />4: __ListDelivery[30]"):::bucket
     Bucket5("Bucket 5 (listItem)<br /><br />ROOT __Item{5}ᐸ30ᐳ[31]"):::bucket
     end
     Bucket0 --> Bucket1
@@ -36,7 +36,7 @@ graph TD
     __Rows16 ==> __Item20
     PgSelectSingle21{{"PgSelectSingle[21∈3]<br />ᐸpersonᐳ"}}:::plan
     __Item20 --> PgSelectSingle21
-    PgSelect25[["PgSelect[25∈4]<br />ᐸpostᐳ<br />More deps:<br />- Object[12]"]]:::plan
+    PgSelect25[["PgSelect[25∈4]<br />ᐸpostᐳ<br />More deps:<br />- Object[12]<br />- Constantᐸ1ᐳ[35]"]]:::plan
     PgClassExpression22{{"PgClassExpression[22∈4]<br />ᐸ__person__.”id”ᐳ"}}:::plan
     PgClassExpression22 --> PgSelect25
     PgSelectSingle21 --> PgClassExpression22

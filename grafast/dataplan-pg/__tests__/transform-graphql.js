@@ -68,6 +68,7 @@ exports.makeProcess =
     // bringing in an extra dependency.
     return {
       code: `\
+${config.testEnv ? `Object.assign(process.env, ${JSON.stringify(config.testEnv)});` : ""}
 const { assertSnapshotsMatch, assertResultsMatch, assertErrorsMatch, runTestQuery } = require("../_test");
 
 const document = ${JSON.stringify(document)};
