@@ -43,7 +43,7 @@ test.each([
 
 test("masks frozen payloads and every result iterator method", async () => {
   const { GraphQLError } = await import("grafast/graphql");
-  const { optionsFromConfig } = await import("../dist/options.js");
+  const { optionsFromConfig } = await import("../src/options.ts");
   const { maskPayload, maskIterator } = optionsFromConfig(
     {} as GraphileConfig.ResolvedPreset,
   );
@@ -89,3 +89,104 @@ test("masks frozen payloads and every result iterator method", async () => {
     log.mockRestore();
   }
 });
+
+test.each([false, true])(
+  "masks subscription startup, event and source errors on the wire (custom masker: %s)",
+  async (custom) => {
+    const { makeServer } = await import("graphql-ws");
+    const { buildSchema, GraphQLError, parse } = await import(
+      "grafast/graphql"
+    );
+    const { makeGraphQLWSConfig } = await import("../src/utils.ts");
+    const { optionsFromConfig } = await import("../src/options.ts");
+    const privateError = new Error("connection credentials");
+    const error = new GraphQLError(privateError.message, {
+      originalError: privateError,
+      path: ["event", 1],
+    });
+    const masked = custom
+      ? (err: InstanceType<typeof GraphQLError>) =>
+          new GraphQLError("Hidden", { path: err.path })
+      : undefined;
+    const config = makeGraphQLWSConfig({
+      dynamicOptions: optionsFromConfig({
+        grafserv: { maskError: masked },
+      } as GraphileConfig.ResolvedPreset),
+    } as any);
+    const schema = buildSchema(
+      "type Query { dummy: Int } type Subscription { event: [Int] }",
+    );
+    const document = parse("subscription { event }");
+    const packet = Object.freeze({
+      data: { event: [42, null] },
+      errors: Object.freeze([error]),
+    });
+    let closed = 0;
+    const transport = makeServer({
+      ...config,
+      onSubscribe: (_ctx, id) => ({
+        schema,
+        document,
+        subscribe: () => {
+          if (id === "startup") throw privateError;
+          return (async function* () {
+            try {
+              yield packet;
+              throw error;
+            } finally {
+              closed++;
+            }
+          })();
+        },
+      }),
+    });
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    const frames: any[] = [];
+    let receive!: (text: string) => Promise<void>;
+    const disconnect = transport.opened(
+      {
+        protocol: "graphql-transport-ws",
+        send: (text) => {
+          frames.push(JSON.parse(text));
+        },
+        close: () => {},
+        onMessage: (callback) => {
+          receive = async (text) => {
+            await callback(text);
+          };
+        },
+      },
+      {},
+    );
+    try {
+      await receive(JSON.stringify({ type: "connection_init" }));
+      for (const id of ["startup", "events"])
+        await receive(
+          JSON.stringify({
+            type: "subscribe",
+            id,
+            payload: { query: "subscription { event }" },
+          }),
+        );
+      expect(JSON.stringify(frames)).not.toContain(privateError.message);
+      const messages = frames.filter(
+        (frame) => frame.type === "next" || frame.type === "error",
+      );
+      expect(messages.map((frame) => [frame.id, frame.type])).toEqual([
+        ["startup", "next"],
+        ["events", "next"],
+        ["events", "error"],
+      ]);
+      expect(messages[1].payload.errors[0].path).toEqual(["event", 1]);
+      expect(closed).toBe(1);
+      expect(packet.errors[0]).toBe(error);
+      for (const frame of messages)
+        expect((frame.payload.errors ?? frame.payload)[0].message).toMatch(
+          custom ? /^Hidden$/ : /An error occurred/,
+        );
+    } finally {
+      await disconnect(1000, "done");
+      log.mockRestore();
+    }
+  },
+);

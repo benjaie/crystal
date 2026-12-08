@@ -6,6 +6,7 @@ import type { ExecutionResult } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 
 import type { MaskErrorFn } from "./interfaces.ts";
+import { mapPayloadErrors, operationError } from "./payloadErrors.ts";
 
 const { GraphQLError } = graphql;
 // Only the non-ambiguous characters
@@ -32,7 +33,10 @@ export function defaultMaskError(
   if (!error.originalError && error instanceof GraphQLError) {
     // Things like 'Cannot return null for non-nullable field'
     return error;
-  } else if (error.originalError instanceof GraphQLError) {
+  } else if (
+    error.originalError instanceof GraphQLError &&
+    error.originalError.originalError == null
+  ) {
     return error;
   } else if (error.originalError != null && isSafeError(error.originalError)) {
     return new GraphQLError(error.originalError.message, {
@@ -109,35 +113,7 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const maskError = rawMaskError
     ? makeMaskError(rawMaskError)
     : defaultMaskError;
-  function maskEntries(entries: readonly any[] | undefined) {
-    let masked: any[] | undefined;
-    if (entries !== undefined) {
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        if (entry.errors !== undefined) {
-          masked ??= entries.slice();
-          masked[i] = { ...entry, errors: entry.errors.map(maskError) };
-        }
-      }
-    }
-    return masked ?? entries;
-  }
-  const maskPayload = (payload: any) => {
-    const incremental = maskEntries(payload.incremental);
-    const completed = maskEntries(payload.completed);
-    if (
-      payload.errors === undefined &&
-      incremental === payload.incremental &&
-      completed === payload.completed
-    )
-      return payload;
-    const masked = { ...payload };
-    if (payload.errors !== undefined)
-      masked.errors = payload.errors.map(maskError);
-    if (incremental !== payload.incremental) masked.incremental = incremental;
-    if (completed !== payload.completed) masked.completed = completed;
-    return masked;
-  };
+  const maskPayload = (payload: any) => mapPayloadErrors(payload, maskError);
   const maskIterator = (
     result: AsyncGenerator<AsyncExecutionResult>,
   ): AsyncGenerator<AsyncExecutionResult> => {
@@ -149,15 +125,7 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
       try {
         ir = await Reflect.apply(result[method], result, args);
       } catch (reason) {
-        const error =
-          reason instanceof Error
-            ? reason
-            : new Error("Result iterator failed", { cause: reason });
-        throw maskError(
-          error instanceof GraphQLError
-            ? error
-            : new GraphQLError(error.message, { originalError: error }),
-        );
+        throw maskError(operationError(reason));
       }
       if (ir.value == null) return ir;
       const value = maskPayload(ir.value);
