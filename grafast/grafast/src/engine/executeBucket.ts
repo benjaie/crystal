@@ -1,5 +1,3 @@
-import { isAsyncIterable } from "iterall";
-
 import * as assert from "../assert.ts";
 import { makeBatch } from "../batch/batchInMeta.ts";
 import type { Bucket, RequestTools, SharedBucketState } from "../bucket.ts";
@@ -47,7 +45,8 @@ import {
   readCachedList,
   resolveListArray,
   sudo,
-  warnAsyncIterableList,
+  isLegacyList,
+  warnIterableList,
 } from "../utils.ts";
 import { CollectionScope, destroyCollection } from "./CollectionExecution.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
@@ -343,9 +342,9 @@ export function executeBucket(
             : storeList(items);
         }
         if (list) {
-          if (isAsyncIterable(rawValue)) {
+          if (isLegacyList(rawValue)) {
             if (!(finishedStep instanceof GraphQLResolverStep)) {
-              warnAsyncIterableList(finishedStep);
+              warnIterableList(finishedStep);
             }
             return readCachedList(rawValue, requestContext.abortSignal).then(
               storeList,

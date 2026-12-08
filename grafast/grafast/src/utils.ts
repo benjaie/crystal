@@ -1482,14 +1482,26 @@ export function asyncIteratorWithCleanup<T>(
   };
 }
 
-const warnedAsyncIterableSteps = new WeakSet<Step>();
+type LegacyList<T> = Iterable<T> | AsyncIterable<T>;
+
+export function isLegacyList(value: unknown): value is LegacyList<any> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (typeof (value as AsyncIterable<any>)[Symbol.asyncIterator] ===
+      "function" ||
+      typeof (value as Iterable<any>)[Symbol.iterator] === "function")
+  );
+}
+
+const warnedIterableSteps = new WeakSet<Step>();
 
 /** @internal */
-export function warnAsyncIterableList(step: Step): void {
-  if (!warnedAsyncIterableSteps.has(step)) {
-    warnedAsyncIterableSteps.add(step);
+export function warnIterableList(step: Step): void {
+  if (!warnedIterableSteps.has(step)) {
+    warnedIterableSteps.add(step);
     console.warn(
-      `Returning an async iterable from a Grafast list step is deprecated (${step}). This will be an error in the next release. Return an array for a complete list or use a materializable collection for incremental fetching.`,
+      `Returning a synchronous or async iterable from a Grafast list step is deprecated (${step}). This will be an error in the next release. Return an array for a complete list or use a materializable collection for incremental fetching.`,
     );
   }
 }
@@ -1525,11 +1537,11 @@ export function resolveListArray<T>(
 // or in later buckets. Collect it once per request, including any failure.
 const cachedLists = new WeakMap<
   AbortSignal,
-  WeakMap<AsyncIterable<unknown>, Promise<unknown[]>>
+  WeakMap<LegacyList<unknown>, Promise<unknown[]>>
 >();
 
 export function readCachedList<TItem>(
-  source: AsyncIterable<TItem>,
+  source: LegacyList<TItem>,
   signal: AbortSignal,
 ) {
   let lists = cachedLists.get(signal);
@@ -1545,18 +1557,37 @@ export function readCachedList<TItem>(
   return rows as Promise<TItem[]>;
 }
 
-export async function collectList<T>(
-  source: AsyncIterable<T>,
-  signal: AbortSignal,
-  skip = 0,
-  limit = Infinity,
-  retain = Infinity,
+// Attach the rejection handler before advancing the iterator again. A later
+// item can take arbitrarily long to arrive.
+export function appendListItem<T>(
+  items: ExecutionResultValue<T>[],
+  item: PromiseOrDirect<T>,
+  pending: PromiseLike<void>[] | undefined,
 ) {
-  if (signal.aborted) {
-    terminateIterable(source);
-    signal.throwIfAborted();
+  if (isPromiseLike(item)) {
+    const index = items.length++;
+    const promises = pending ?? [];
+    promises.push(
+      Promise.resolve(item).then(
+        (value) => {
+          items[index] = value;
+        },
+        (error) => {
+          items[index] = flagError(error);
+        },
+      ),
+    );
+    return promises;
   }
-  const iterator = source[Symbol.asyncIterator]();
+  items.push(item);
+  return pending;
+}
+
+async function collectList<T>(source: LegacyList<T>, signal: AbortSignal) {
+  const iterator =
+    Symbol.asyncIterator in source
+      ? source[Symbol.asyncIterator]()
+      : source[Symbol.iterator]();
   let closed = false;
   const close = () => {
     if (!closed) {
@@ -1566,34 +1597,18 @@ export async function collectList<T>(
   };
   signal.addEventListener("abort", close, { once: true });
   try {
-    const items: T[] = [];
-    let remainingSkip = skip;
-    let count = 0;
-    let oldest = 0;
-    while (count < limit) {
+    const items: ExecutionResultValue<T>[] = [];
+    let pending: PromiseLike<void>[] | undefined;
+    for (;;) {
       signal.throwIfAborted();
-      const entry = await iterator.next();
-      signal.throwIfAborted();
+      const read = iterator.next();
+      const entry = isPromiseLike(read) ? await read : read;
       if (entry.done) break;
-      if (remainingSkip > 0) {
-        remainingSkip--;
-      } else {
-        count++;
-        if (items.length < retain) {
-          items.push(entry.value);
-        } else {
-          items[oldest] = entry.value;
-          oldest = (oldest + 1) % retain;
-        }
-      }
+      pending = appendListItem(items, entry.value, pending);
     }
-    if (count === limit) {
-      closed = true;
-      await iterator.return?.();
-    }
-    return oldest === 0
-      ? items
-      : items.slice(oldest).concat(items.slice(0, oldest));
+    if (pending !== undefined) await Promise.all(pending);
+    signal.throwIfAborted();
+    return items;
   } catch (error) {
     close();
     throw error;
@@ -1603,7 +1618,11 @@ export async function collectList<T>(
 }
 
 export function terminateIterable(
-  iterable: Iterable<any> | AsyncIterable<any> | AsyncIterator<any>,
+  iterable:
+    | Iterable<any>
+    | AsyncIterable<any>
+    | Iterator<any>
+    | AsyncIterator<any>,
 ) {
   if ("return" in iterable && typeof iterable.return === "function") {
     try {

@@ -154,7 +154,7 @@ for (const useAsyncIterable of [false, true]) {
   });
 }
 
-it("only walks synchronous iterables returned by a GraphQL resolver", async () => {
+it("materializes synchronous iterables used by ordinary lists and connections", async () => {
   let iteratorLookups = 0;
   const source = {
     get [Symbol.iterator]() {
@@ -188,16 +188,17 @@ it("only walks synchronous iterables returned by a GraphQL resolver", async () =
   });
   for (const directive of ["", "@stream"]) {
     const result = await grafast({ schema, source: `{ native ${directive} }` });
-    expect(result)
-      .to.have.nested.property("errors[0].path")
-      .deep.equal(["native"]);
-    expect(result).to.have.nested.property("data.native", null);
-    expect(iteratorLookups).to.equal(0);
+    if (Symbol.asyncIterator in result) {
+      const packets = [];
+      for await (const packet of result) packets.push(packet);
+      expect(composeIncremental(packets)).to.deep.equal({
+        data: { native: [1, 2] },
+      });
+    } else expect(result).to.deep.equal({ data: { native: [1, 2] } });
   }
   const page = await grafast({ schema, source: "{ page { nodes } }" });
-  expect(page).to.have.nested.property("errors[0].path").deep.equal(["page"]);
-  expect(page).to.have.nested.property("data.page", null);
-  expect(iteratorLookups).to.equal(0);
+  expect(page).to.deep.equal({ data: { page: { nodes: [1, 2] } } });
+  expect(iteratorLookups).to.be.greaterThan(0);
   const result = await grafast({ schema, source: "{ resolved }" });
   expect(result).to.deep.equal({ data: { resolved: [1, 2] } });
 });
@@ -465,14 +466,13 @@ it("reads metadata from an HTTP request without consuming its body", async () =>
   }
 });
 
-it("only pulls the skipped rows, page and requested lookahead from a connection", async () => {
+it("fully collects a legacy iterable before connection pagination", async () => {
   let pulls = 0;
   let closed = 0;
   async function* rows() {
     try {
-      for (;;) {
-        if (++pulls > 4) throw new Error("Read beyond the requested page");
-        yield pulls;
+      while (pulls < 5) {
+        yield ++pulls;
       }
     } finally {
       closed++;
@@ -496,18 +496,18 @@ it("only pulls the skipped rows, page and requested lookahead from a connection"
   for (const { query, expectedPulls, expectedPage } of [
     {
       query: "{ page(first: 1, offset: 2) { nodes } }",
-      expectedPulls: 3,
+      expectedPulls: 5,
       expectedPage: { nodes: [3] },
     },
     {
       query: "{ page(first: 1, offset: 2) { nodes @stream } }",
-      expectedPulls: 3,
+      expectedPulls: 5,
       expectedPage: { nodes: [3] },
     },
     {
       query:
         "{ page(first: 1, offset: 2) { nodes @stream ... @defer { pageInfo { hasNextPage } } } }",
-      expectedPulls: 4,
+      expectedPulls: 5,
       expectedPage: { nodes: [3], pageInfo: { hasNextPage: true } },
     },
   ]) {

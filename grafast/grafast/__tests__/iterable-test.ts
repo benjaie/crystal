@@ -182,3 +182,54 @@ for (const rejects of [false, true]) {
     }
   });
 }
+
+for (const asyncSource of [false, true]) {
+  for (const directive of ["", "@stream(initialCount: 1)"]) {
+    it(`completes promised items at their absolute index (async=${asyncSource}, ${directive})`, async () => {
+      function* items() {
+        yield Promise.resolve(42);
+        yield Promise.reject(new Error("Oops"));
+        yield 43;
+      }
+      const schema = makeGrafastSchema({
+        typeDefs: "type Query { numbers: [Int] }",
+        enableDeferStream: true,
+        objects: {
+          Query: {
+            plans: {
+              numbers: {
+                resolve() {
+                  const iterator = items();
+                  return asyncSource
+                    ? {
+                        [Symbol.asyncIterator]() {
+                          return this;
+                        },
+                        async next() {
+                          return iterator.next();
+                        },
+                      }
+                    : iterator;
+                },
+              },
+            },
+          },
+        },
+      });
+      const response = await grafast({
+        schema,
+        source: `{ numbers ${directive} }`,
+      });
+      const result = new IncrementalResult();
+      if (Symbol.asyncIterator in response) {
+        for await (const packet of response) result.apply(packet);
+      } else result.apply(response);
+      result.assertComplete();
+      assert.deepEqual(result.data.numbers, [42, null, 43]);
+      assert.deepEqual(
+        result.errors.map((e) => [e.message, e.path]),
+        [["Oops", ["numbers", 1]]],
+      );
+    });
+  }
+}
