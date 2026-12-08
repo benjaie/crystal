@@ -279,7 +279,10 @@ const postsCodec = recordCodec({
   },
   executor: executor
 });
-const book_authorsUniques_0_attributes = ["book_id", "pen_name_id"];
+const book_authorsUniques = [{
+  attributes: ["book_id", "pen_name_id"],
+  isPrimary: true
+}];
 const book_authors_resourceOptionsConfig = {
   executor: executor,
   name: "book_authors",
@@ -293,12 +296,12 @@ const book_authors_resourceOptionsConfig = {
       name: "book_authors"
     }
   },
-  uniques: [{
-    attributes: book_authorsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: book_authorsUniques
 };
-const book_editorsUniques_0_attributes = ["book_id", "person_id"];
+const book_editorsUniques = [{
+  attributes: ["book_id", "person_id"],
+  isPrimary: true
+}];
 const book_editors_resourceOptionsConfig = {
   executor: executor,
   name: "book_editors",
@@ -312,12 +315,14 @@ const book_editors_resourceOptionsConfig = {
       name: "book_editors"
     }
   },
-  uniques: [{
-    attributes: book_editorsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: book_editorsUniques
 };
-const booksUniques_0_attributes = ["id"];
+const booksUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["isbn"]
+}];
 const books_resourceOptionsConfig = {
   executor: executor,
   name: "books",
@@ -335,14 +340,12 @@ const books_resourceOptionsConfig = {
       refVia: ["relatedPeople via:(id)->book_authors(book_id);(pen_name_id)->pen_names(id);(person_id)->people(id)", "relatedPeople via:(id)->book_editors(book_id);(person_id)->people(id)", "editors via:(id)->book_editors(book_id);(person_id)->people(id)"]
     }
   },
-  uniques: [{
-    attributes: booksUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["isbn"]
-  }]
+  uniques: booksUniques
 };
-const pen_namesUniques_0_attributes = ["id"];
+const pen_namesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const pen_names_resourceOptionsConfig = {
   executor: executor,
   name: "pen_names",
@@ -356,12 +359,12 @@ const pen_names_resourceOptionsConfig = {
       name: "pen_names"
     }
   },
-  uniques: [{
-    attributes: pen_namesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: pen_namesUniques
 };
-const peopleUniques_0_attributes = ["id"];
+const peopleUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const people_resourceOptionsConfig = {
   executor: executor,
   name: "people",
@@ -375,12 +378,12 @@ const people_resourceOptionsConfig = {
       name: "people"
     }
   },
-  uniques: [{
-    attributes: peopleUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: peopleUniques
 };
-const postsUniques_0_attributes = ["id"];
+const postsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const posts_resourceOptionsConfig = {
   executor: executor,
   name: "posts",
@@ -397,10 +400,7 @@ const posts_resourceOptionsConfig = {
       ref: "author via:(user_id)->people(id) singular"
     }
   },
-  uniques: [{
-    attributes: postsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: postsUniques
 };
 const registry = makeRegistry({
   pgExecutors: {
@@ -585,7 +585,7 @@ const nodeIdHandler_BookAuthor = makeTableNodeIdHandler({
   identifier: "book_authors",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_book_authorsPgResource,
-  pk: book_authorsUniques_0_attributes
+  pk: book_authorsUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -619,7 +619,7 @@ const nodeIdHandler_BookEditor = makeTableNodeIdHandler({
   identifier: "book_editors",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_book_editorsPgResource,
-  pk: book_editorsUniques_0_attributes
+  pk: book_editorsUniques[0].attributes
 });
 const nodeFetcher_BookEditor = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_BookEditor));
@@ -630,7 +630,7 @@ const nodeIdHandler_Book = makeTableNodeIdHandler({
   identifier: "books",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_booksPgResource,
-  pk: booksUniques_0_attributes
+  pk: booksUniques[0].attributes
 });
 const nodeFetcher_Book = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Book));
@@ -641,7 +641,7 @@ const nodeIdHandler_PenName = makeTableNodeIdHandler({
   identifier: "pen_names",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_pen_namesPgResource,
-  pk: pen_namesUniques_0_attributes
+  pk: pen_namesUniques[0].attributes
 });
 const nodeFetcher_PenName = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_PenName));
@@ -652,7 +652,7 @@ const nodeIdHandler_Person = makeTableNodeIdHandler({
   identifier: "people",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_peoplePgResource,
-  pk: peopleUniques_0_attributes
+  pk: peopleUniques[0].attributes
 });
 const nodeFetcher_Person = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Person));
@@ -663,7 +663,7 @@ const nodeIdHandler_Post = makeTableNodeIdHandler({
   identifier: "posts",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_postsPgResource,
-  pk: postsUniques_0_attributes
+  pk: postsUniques[0].attributes
 });
 const nodeFetcher_Post = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Post));
@@ -1912,7 +1912,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of booksUniques_0_attributes) {
+      for (const pkCol of booksUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_booksPgResource.get(spec);
@@ -1938,7 +1938,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of book_authorsUniques_0_attributes) {
+      for (const pkCol of book_authorsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_book_authorsPgResource.get(spec);
@@ -1964,7 +1964,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of book_editorsUniques_0_attributes) {
+      for (const pkCol of book_editorsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_book_editorsPgResource.get(spec);
@@ -2014,7 +2014,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of pen_namesUniques_0_attributes) {
+      for (const pkCol of pen_namesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_pen_namesPgResource.get(spec);
@@ -2076,7 +2076,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of peopleUniques_0_attributes) {
+      for (const pkCol of peopleUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_peoplePgResource.get(spec);
@@ -2097,7 +2097,7 @@ where __l0__.${sql.identifier("book_id")} = ${$people.placeholder($record.get("i
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of postsUniques_0_attributes) {
+      for (const pkCol of postsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_postsPgResource.get(spec);
@@ -2208,7 +2208,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        book_authorsUniques_0_attributes.forEach(attributeName => {
+        book_authorsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2217,7 +2217,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        book_authorsUniques_0_attributes.forEach(attributeName => {
+        book_authorsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -2234,7 +2234,7 @@ export const enums = {
       PERSON_ID_ASC: PenNamesOrderBy_PERSON_ID_ASCApply,
       PERSON_ID_DESC: PenNamesOrderBy_PERSON_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        book_editorsUniques_0_attributes.forEach(attributeName => {
+        book_editorsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2243,7 +2243,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        book_editorsUniques_0_attributes.forEach(attributeName => {
+        book_editorsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -2270,7 +2270,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        booksUniques_0_attributes.forEach(attributeName => {
+        booksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2279,7 +2279,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        booksUniques_0_attributes.forEach(attributeName => {
+        booksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -2320,7 +2320,7 @@ export const enums = {
       PERSON_ID_ASC: PenNamesOrderBy_PERSON_ID_ASCApply,
       PERSON_ID_DESC: PenNamesOrderBy_PERSON_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        pen_namesUniques_0_attributes.forEach(attributeName => {
+        pen_namesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2329,7 +2329,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        pen_namesUniques_0_attributes.forEach(attributeName => {
+        pen_namesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -2356,7 +2356,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2365,7 +2365,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -2380,7 +2380,7 @@ export const enums = {
       ID_ASC: PenNamesOrderBy_ID_ASCApply,
       ID_DESC: PenNamesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        postsUniques_0_attributes.forEach(attributeName => {
+        postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2389,7 +2389,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        postsUniques_0_attributes.forEach(attributeName => {
+        postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"

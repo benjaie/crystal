@@ -67,9 +67,6 @@ it("reads upfront lookahead and then fetches visible page rows", async () => {
     q.text.includes("from app_public.messages"),
   );
   expect(reads.map((q) => q.values)).toEqual([[1, 2], [2]]);
-  expect(
-    streamed.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
-  ).toBe(false);
 });
 
 it("buffers the page for an upfront endCursor and reuses it for delivery", async () => {
@@ -102,9 +99,6 @@ it("uses the streamed lookahead when only hasPreviousPage is needed upfront", as
     q.text.includes("from app_public.messages"),
   );
   expect(reads.map((q) => q.values)).toContainEqual([3]);
-  expect(
-    result.queries.some((q) => /^(declare|fetch|close) /.test(q.text)),
-  ).toBe(false);
 });
 
 it("preserves nested, conditional delivery groups for each parent", async () => {

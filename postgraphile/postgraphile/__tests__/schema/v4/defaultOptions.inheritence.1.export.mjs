@@ -147,8 +147,15 @@ const userFileCodec = recordCodec({
   },
   executor: executor
 });
-const fileUniques_0_attributes = ["id"];
-const userUniques_0_attributes = ["id"];
+const fileUniques = [{
+  attributes: ["id"],
+  isIdentifier: false,
+  isPrimary: true
+}];
+const userUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const user_resourceOptionsConfig = {
   executor: executor,
   name: "user",
@@ -162,11 +169,13 @@ const user_resourceOptionsConfig = {
       name: "user"
     }
   },
-  uniques: [{
-    attributes: userUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: userUniques
 };
+const user_fileUniques = [{
+  attributes: ["id"],
+  isIdentifier: false,
+  isPrimary: true
+}];
 const user_file_resourceOptionsConfig = {
   executor: executor,
   name: "user_file",
@@ -180,10 +189,7 @@ const user_file_resourceOptionsConfig = {
       name: "user_file"
     }
   },
-  uniques: [{
-    attributes: fileUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: user_fileUniques
 };
 const registry = makeRegistry({
   pgExecutors: {
@@ -213,10 +219,7 @@ const registry = makeRegistry({
           name: "file"
         }
       },
-      uniques: [{
-        attributes: fileUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: fileUniques
     },
     user: user_resourceOptionsConfig,
     user_file: user_file_resourceOptionsConfig
@@ -282,7 +285,7 @@ const nodeIdHandler_File = makeTableNodeIdHandler({
   identifier: "files",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_filePgResource,
-  pk: fileUniques_0_attributes
+  pk: fileUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -316,7 +319,7 @@ const nodeIdHandler_User = makeTableNodeIdHandler({
   identifier: "users",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_userPgResource,
-  pk: userUniques_0_attributes
+  pk: userUniques[0].attributes
 });
 const nodeFetcher_User = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_User));
@@ -327,7 +330,7 @@ const nodeIdHandler_UserFile = makeTableNodeIdHandler({
   identifier: "user_files",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_user_filePgResource,
-  pk: fileUniques_0_attributes
+  pk: user_fileUniques[0].attributes
 });
 const nodeFetcher_UserFile = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_UserFile));
@@ -392,37 +395,17 @@ function applyAttributeCondition(attributeName, attributeCodec, $condition, val)
 }
 const UserFileCondition_idApply = ($condition, val) => applyAttributeCondition("id", TYPES.int, $condition, val);
 const UserFileCondition_filenameApply = ($condition, val) => applyAttributeCondition("filename", TYPES.text, $condition, val);
-const UserFilesOrderBy_PRIMARY_KEY_ASCApply = queryBuilder => {
-  fileUniques_0_attributes.forEach(attributeName => {
-    queryBuilder.orderBy({
-      attribute: attributeName,
-      direction: "ASC"
-    });
-  });
-  queryBuilder.setOrderIsUnique();
-};
-const UserFilesOrderBy_PRIMARY_KEY_DESCApply = queryBuilder => {
-  fileUniques_0_attributes.forEach(attributeName => {
-    queryBuilder.orderBy({
-      attribute: attributeName,
-      direction: "DESC"
-    });
-  });
-  queryBuilder.setOrderIsUnique();
-};
 const UserFilesOrderBy_ID_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
 };
 const UserFilesOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
 };
 const UserFilesOrderBy_FILENAME_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -485,7 +468,7 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateFilePayload_fileEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_filePgResource, fileUniques_0_attributes, $mutation, fieldArgs);
+const CreateFilePayload_fileEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_filePgResource, fileUniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -500,11 +483,11 @@ function FileInput_idApply(obj, val, info) {
 function FileInput_filenameApply(obj, val, info) {
   obj.set("filename", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateUserPayload_userEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_userPgResource, userUniques_0_attributes, $mutation, fieldArgs);
+const CreateUserPayload_userEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_userPgResource, userUniques[0].attributes, $mutation, fieldArgs);
 function UserInput_nameApply(obj, val, info) {
   obj.set("name", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateUserFilePayload_userFileEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_user_filePgResource, fileUniques_0_attributes, $mutation, fieldArgs);
+const CreateUserFilePayload_userFileEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_user_filePgResource, user_fileUniques[0].attributes, $mutation, fieldArgs);
 const CreateUserFilePayload_userByUserIdPlan = $record => resource_userPgResource.get({
   id: $record.get("result").get("user_id")
 });
@@ -1849,7 +1832,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of fileUniques_0_attributes) {
+      for (const pkCol of fileUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_filePgResource.get(spec);
@@ -1916,7 +1899,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of userUniques_0_attributes) {
+      for (const pkCol of userUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_userPgResource.get(spec);
@@ -1940,7 +1923,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of fileUniques_0_attributes) {
+      for (const pkCol of user_fileUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_user_filePgResource.get(spec);
@@ -2150,8 +2133,22 @@ export const enums = {
       FILENAME_DESC: UserFilesOrderBy_FILENAME_DESCApply,
       ID_ASC: UserFilesOrderBy_ID_ASCApply,
       ID_DESC: UserFilesOrderBy_ID_DESCApply,
-      PRIMARY_KEY_ASC: UserFilesOrderBy_PRIMARY_KEY_ASCApply,
-      PRIMARY_KEY_DESC: UserFilesOrderBy_PRIMARY_KEY_DESCApply
+      PRIMARY_KEY_ASC(queryBuilder) {
+        fileUniques[0].attributes.forEach(attributeName => {
+          queryBuilder.orderBy({
+            attribute: attributeName,
+            direction: "ASC"
+          });
+        });
+      },
+      PRIMARY_KEY_DESC(queryBuilder) {
+        fileUniques[0].attributes.forEach(attributeName => {
+          queryBuilder.orderBy({
+            attribute: attributeName,
+            direction: "DESC"
+          });
+        });
+      }
     }
   },
   UserFilesOrderBy: {
@@ -2160,8 +2157,22 @@ export const enums = {
       FILENAME_DESC: UserFilesOrderBy_FILENAME_DESCApply,
       ID_ASC: UserFilesOrderBy_ID_ASCApply,
       ID_DESC: UserFilesOrderBy_ID_DESCApply,
-      PRIMARY_KEY_ASC: UserFilesOrderBy_PRIMARY_KEY_ASCApply,
-      PRIMARY_KEY_DESC: UserFilesOrderBy_PRIMARY_KEY_DESCApply,
+      PRIMARY_KEY_ASC(queryBuilder) {
+        user_fileUniques[0].attributes.forEach(attributeName => {
+          queryBuilder.orderBy({
+            attribute: attributeName,
+            direction: "ASC"
+          });
+        });
+      },
+      PRIMARY_KEY_DESC(queryBuilder) {
+        user_fileUniques[0].attributes.forEach(attributeName => {
+          queryBuilder.orderBy({
+            attribute: attributeName,
+            direction: "DESC"
+          });
+        });
+      },
       USER_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "user_id",
@@ -2178,8 +2189,20 @@ export const enums = {
   },
   UsersOrderBy: {
     values: {
-      ID_ASC: UserFilesOrderBy_ID_ASCApply,
-      ID_DESC: UserFilesOrderBy_ID_DESCApply,
+      ID_ASC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "id",
+          direction: "ASC"
+        });
+        queryBuilder.setOrderIsUnique();
+      },
+      ID_DESC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "id",
+          direction: "DESC"
+        });
+        queryBuilder.setOrderIsUnique();
+      },
       NAME_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "name",
@@ -2193,7 +2216,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        userUniques_0_attributes.forEach(attributeName => {
+        userUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -2202,7 +2225,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        userUniques_0_attributes.forEach(attributeName => {
+        userUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"

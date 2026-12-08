@@ -53,14 +53,8 @@ export class PgCursorStep extends UnbatchedStep<any> {
       }
       cursorTuple.push(orderVal == null ? null : codec.fromPg(orderVal));
     }
-    // A nullable identifier can describe a real row even when every part is null.
-    if (
-      !hasNonNull &&
-      (indicies.length === 0 ||
-        !indicies.every((part) => part.nullable === true))
-    ) {
+    if (!hasNonNull && !indicies.every((part) => part.nullable === true))
       return null;
-    }
     return Buffer.from(JSON.stringify(cursorTuple), "utf8").toString("base64");
   }
 }

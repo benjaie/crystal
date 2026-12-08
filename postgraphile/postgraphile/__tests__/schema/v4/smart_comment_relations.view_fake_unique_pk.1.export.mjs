@@ -370,7 +370,10 @@ const streetsCodec = recordCodec({
   },
   executor: executor
 });
-const buildingsUniques_0_attributes = ["id"];
+const buildingsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const buildings_resourceOptionsConfig = {
   executor: executor,
   name: "buildings",
@@ -387,12 +390,19 @@ const buildings_resourceOptionsConfig = {
       foreignKey: "(name) references streets (name)|@fieldName namedAfterStreet|@foreignFieldName buildingsNamedAfterStreet|@foreignSimpleFieldName buildingsNamedAfterStreetList"
     }
   },
-  uniques: [{
-    attributes: buildingsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: buildingsUniques
 };
-const housesUniques_0_attributes = ["street_id", "property_id"];
+const housesUniques = [{
+  attributes: ["street_id", "property_id"],
+  isPrimary: true
+}, {
+  attributes: ["street_name", "property_id"]
+}, {
+  attributes: ["street_id", "property_name_or_number"]
+}, {
+  attributes: ["street_name", "building_name"],
+  isIdentifier: true
+}];
 const offer_table_resourceOptionsConfig = {
   executor: executor,
   name: "offer_table",
@@ -416,7 +426,10 @@ const offer_table_resourceOptionsConfig = {
     isPrimary: true
   }]
 };
-const offersUniques_0_attributes = ["id"];
+const offersUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const offers_resourceOptionsConfig = {
   executor: executor,
   name: "offers",
@@ -436,10 +449,7 @@ const offers_resourceOptionsConfig = {
       foreignKey: "(post_id) references post_view (id)"
     }
   },
-  uniques: [{
-    attributes: offersUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: offersUniques
 };
 const post_table_resourceOptionsConfig = {
   executor: executor,
@@ -464,7 +474,10 @@ const post_table_resourceOptionsConfig = {
     isPrimary: true
   }]
 };
-const postsUniques_0_attributes = ["id"];
+const postsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const posts_resourceOptionsConfig = {
   executor: executor,
   name: "posts",
@@ -483,12 +496,12 @@ const posts_resourceOptionsConfig = {
       primaryKey: "id"
     }
   },
-  uniques: [{
-    attributes: postsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: postsUniques
 };
-const propertiesUniques_0_attributes = ["id"];
+const propertiesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const properties_resourceOptionsConfig = {
   executor: executor,
   name: "properties",
@@ -502,12 +515,12 @@ const properties_resourceOptionsConfig = {
       name: "properties"
     }
   },
-  uniques: [{
-    attributes: propertiesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: propertiesUniques
 };
-const street_propertyUniques_0_attributes = ["str_id", "prop_id"];
+const street_propertyUniques = [{
+  attributes: ["str_id", "prop_id"],
+  isPrimary: true
+}];
 const street_property_resourceOptionsConfig = {
   executor: executor,
   name: "street_property",
@@ -521,12 +534,14 @@ const street_property_resourceOptionsConfig = {
       name: "street_property"
     }
   },
-  uniques: [{
-    attributes: street_propertyUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: street_propertyUniques
 };
-const streetsUniques_0_attributes = ["id"];
+const streetsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["name"]
+}];
 const streets_resourceOptionsConfig = {
   executor: executor,
   name: "streets",
@@ -543,12 +558,7 @@ const streets_resourceOptionsConfig = {
       unique: "name"
     }
   },
-  uniques: [{
-    attributes: streetsUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["name"]
-  }]
+  uniques: streetsUniques
 };
 const registry = makeRegistry({
   pgExecutors: {
@@ -595,16 +605,7 @@ const registry = makeRegistry({
           unique: ["street_name,property_id", "street_id,property_name_or_number", "street_name,building_name"]
         }
       },
-      uniques: [{
-        attributes: housesUniques_0_attributes,
-        isPrimary: true
-      }, {
-        attributes: ["street_name", "property_id"]
-      }, {
-        attributes: ["street_id", "property_name_or_number"]
-      }, {
-        attributes: ["street_name", "building_name"]
-      }]
+      uniques: housesUniques
     },
     offer_table: offer_table_resourceOptionsConfig,
     offers: offers_resourceOptionsConfig,
@@ -795,7 +796,7 @@ const nodeIdHandler_Building = makeTableNodeIdHandler({
   identifier: "buildings",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_buildingsPgResource,
-  pk: buildingsUniques_0_attributes
+  pk: buildingsUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -829,7 +830,7 @@ const nodeIdHandler_House = makeTableNodeIdHandler({
   identifier: "houses",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_housesPgResource,
-  pk: housesUniques_0_attributes
+  pk: housesUniques[0].attributes
 });
 const nodeFetcher_House = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_House));
@@ -840,7 +841,7 @@ const nodeIdHandler_Offer = makeTableNodeIdHandler({
   identifier: "offer_views",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_offersPgResource,
-  pk: offersUniques_0_attributes
+  pk: offersUniques[0].attributes
 });
 const nodeFetcher_Offer = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Offer));
@@ -851,7 +852,7 @@ const nodeIdHandler_Post = makeTableNodeIdHandler({
   identifier: "post_views",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_postsPgResource,
-  pk: postsUniques_0_attributes
+  pk: postsUniques[0].attributes
 });
 const nodeFetcher_Post = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Post));
@@ -862,7 +863,7 @@ const nodeIdHandler_Property = makeTableNodeIdHandler({
   identifier: "properties",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_propertiesPgResource,
-  pk: propertiesUniques_0_attributes
+  pk: propertiesUniques[0].attributes
 });
 const nodeFetcher_Property = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Property));
@@ -873,7 +874,7 @@ const nodeIdHandler_StreetProperty = makeTableNodeIdHandler({
   identifier: "street_properties",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_street_propertyPgResource,
-  pk: street_propertyUniques_0_attributes
+  pk: street_propertyUniques[0].attributes
 });
 const nodeFetcher_StreetProperty = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_StreetProperty));
@@ -884,7 +885,7 @@ const nodeIdHandler_Street = makeTableNodeIdHandler({
   identifier: "streets",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_streetsPgResource,
-  pk: streetsUniques_0_attributes
+  pk: streetsUniques[0].attributes
 });
 const nodeFetcher_Street = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Street));
@@ -1073,7 +1074,7 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateBuildingPayload_buildingEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_buildingsPgResource, buildingsUniques_0_attributes, $mutation, fieldArgs);
+const CreateBuildingPayload_buildingEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_buildingsPgResource, buildingsUniques[0].attributes, $mutation, fieldArgs);
 const CreateBuildingPayload_propertyByPropertyIdPlan = $record => resource_propertiesPgResource.get({
   id: $record.get("result").get("property_id")
 });
@@ -1103,15 +1104,15 @@ function BuildingInput_floorsApply(obj, val, info) {
 function BuildingInput_isPrimaryApply(obj, val, info) {
   obj.set("is_primary", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateOfferPayload_offerEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_offersPgResource, offersUniques_0_attributes, $mutation, fieldArgs);
+const CreateOfferPayload_offerEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_offersPgResource, offersUniques[0].attributes, $mutation, fieldArgs);
 const CreateOfferPayload_postByPostIdPlan = $record => resource_postsPgResource.get({
   id: $record.get("result").get("post_id")
 });
 function OfferInput_postIdApply(obj, val, info) {
   obj.set("post_id", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreatePostPayload_postEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_postsPgResource, postsUniques_0_attributes, $mutation, fieldArgs);
-const CreatePropertyPayload_propertyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_propertiesPgResource, propertiesUniques_0_attributes, $mutation, fieldArgs);
+const CreatePostPayload_postEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_postsPgResource, postsUniques[0].attributes, $mutation, fieldArgs);
+const CreatePropertyPayload_propertyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_propertiesPgResource, propertiesUniques[0].attributes, $mutation, fieldArgs);
 const CreatePropertyPayload_streetByStreetIdPlan = $record => resource_streetsPgResource.get({
   id: $record.get("result").get("street_id")
 });
@@ -1121,7 +1122,7 @@ function PropertyInput_streetIdApply(obj, val, info) {
 function PropertyInput_nameOrNumberApply(obj, val, info) {
   obj.set("name_or_number", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateStreetPropertyPayload_streetPropertyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_street_propertyPgResource, street_propertyUniques_0_attributes, $mutation, fieldArgs);
+const CreateStreetPropertyPayload_streetPropertyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_street_propertyPgResource, street_propertyUniques[0].attributes, $mutation, fieldArgs);
 const CreateStreetPropertyPayload_propertyByPropIdPlan = $record => resource_propertiesPgResource.get({
   id: $record.get("result").get("prop_id")
 });
@@ -1137,7 +1138,7 @@ function StreetPropertyInput_propIdApply(obj, val, info) {
 function StreetPropertyInput_currentOwnerApply(obj, val, info) {
   obj.set("current_owner", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateStreetPayload_streetEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_streetsPgResource, streetsUniques_0_attributes, $mutation, fieldArgs);
+const CreateStreetPayload_streetEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_streetsPgResource, streetsUniques[0].attributes, $mutation, fieldArgs);
 function getClientMutationIdForUpdateOrDeletePlan($mutation) {
   const $result = $mutation.getStepForKey("result");
   return $result.getMeta("clientMutationId");
@@ -4063,7 +4064,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of buildingsUniques_0_attributes) {
+      for (const pkCol of buildingsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_buildingsPgResource.get(spec);
@@ -4249,7 +4250,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of housesUniques_0_attributes) {
+      for (const pkCol of housesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_housesPgResource.get(spec);
@@ -4279,7 +4280,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of offersUniques_0_attributes) {
+      for (const pkCol of offersUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_offersPgResource.get(spec);
@@ -4318,7 +4319,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of postsUniques_0_attributes) {
+      for (const pkCol of postsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_postsPgResource.get(spec);
@@ -4389,7 +4390,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of propertiesUniques_0_attributes) {
+      for (const pkCol of propertiesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_propertiesPgResource.get(spec);
@@ -4456,7 +4457,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of streetsUniques_0_attributes) {
+      for (const pkCol of streetsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_streetsPgResource.get(spec);
@@ -4497,7 +4498,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of street_propertyUniques_0_attributes) {
+      for (const pkCol of street_propertyUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_street_propertyPgResource.get(spec);
@@ -4979,7 +4980,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        buildingsUniques_0_attributes.forEach(attributeName => {
+        buildingsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -4988,7 +4989,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        buildingsUniques_0_attributes.forEach(attributeName => {
+        buildingsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5029,7 +5030,7 @@ export const enums = {
       FLOORS_ASC: BuildingsOrderBy_FLOORS_ASCApply,
       FLOORS_DESC: BuildingsOrderBy_FLOORS_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        housesUniques_0_attributes.forEach(attributeName => {
+        housesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5038,7 +5039,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        housesUniques_0_attributes.forEach(attributeName => {
+        housesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5093,7 +5094,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        offersUniques_0_attributes.forEach(attributeName => {
+        offersUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5102,7 +5103,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        offersUniques_0_attributes.forEach(attributeName => {
+        offersUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5117,7 +5118,7 @@ export const enums = {
       ID_ASC: PropertiesOrderBy_ID_ASCApply,
       ID_DESC: PropertiesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        postsUniques_0_attributes.forEach(attributeName => {
+        postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5126,7 +5127,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        postsUniques_0_attributes.forEach(attributeName => {
+        postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5153,7 +5154,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        propertiesUniques_0_attributes.forEach(attributeName => {
+        propertiesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5162,7 +5163,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        propertiesUniques_0_attributes.forEach(attributeName => {
+        propertiesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5189,7 +5190,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        street_propertyUniques_0_attributes.forEach(attributeName => {
+        street_propertyUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5198,7 +5199,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        street_propertyUniques_0_attributes.forEach(attributeName => {
+        street_propertyUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -5251,7 +5252,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        streetsUniques_0_attributes.forEach(attributeName => {
+        streetsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -5260,7 +5261,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        streetsUniques_0_attributes.forEach(attributeName => {
+        streetsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"

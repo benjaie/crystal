@@ -246,24 +246,7 @@ const projectCodec = recordCodec({
   executor: executor
 });
 const relationalItemsIdentifier = sql.identifier("js_reserved", "relational_items");
-const spec_relationalItems_polymorphism = {
-  mode: "relational",
-  typeAttributes: ["type"],
-  types: {
-    __proto__: null,
-    TOPIC: {
-      name: "RelationalTopic",
-      references: "relational_topics",
-      relationName: "relationalTopicsByTheirId"
-    },
-    STATUS: {
-      name: "RelationalStatus",
-      references: "relational_status",
-      relationName: "relationalStatusByTheirId"
-    }
-  }
-};
-const relationalItemsCodec = recordCodec({
+const spec_relationalItems = {
   name: "relationalItems",
   identifier: relationalItemsIdentifier,
   attributes: {
@@ -296,8 +279,25 @@ const relationalItemsCodec = recordCodec({
     }
   },
   executor: executor,
-  polymorphism: spec_relationalItems_polymorphism
-});
+  polymorphism: {
+    mode: "relational",
+    typeAttributes: ["type"],
+    types: {
+      __proto__: null,
+      TOPIC: {
+        name: "RelationalTopic",
+        references: "relational_topics",
+        relationName: "relationalTopicsByTheirId"
+      },
+      STATUS: {
+        name: "RelationalStatus",
+        references: "relational_status",
+        relationName: "relationalStatusByTheirId"
+      }
+    }
+  }
+};
+const relationalItemsCodec = recordCodec(spec_relationalItems);
 const relationalStatusIdentifier = sql.identifier("js_reserved", "relational_status");
 const relationalStatusCodec = recordCodec({
   name: "relationalStatus",
@@ -450,8 +450,18 @@ const yieldCodec = recordCodec({
   },
   executor: executor
 });
-const __proto__Uniques_0_attributes = ["id"];
-const buildingUniques_0_attributes = ["id"];
+const __proto__Uniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["name"]
+}];
+const buildingUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["constructor"]
+}];
 const building_resourceOptionsConfig = {
   executor: executor,
   name: "building",
@@ -465,16 +475,26 @@ const building_resourceOptionsConfig = {
       name: "building"
     }
   },
-  uniques: [{
-    attributes: buildingUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["constructor"]
-  }]
+  uniques: buildingUniques
 };
-const constructorUniques_0_attributes = ["id"];
-const cropUniques_0_attributes = ["id"];
-const machineUniques_0_attributes = ["id"];
+const constructorUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["export"]
+}, {
+  attributes: ["name"]
+}];
+const cropUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["yield"]
+}];
+const machineUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const machine_resourceOptionsConfig = {
   executor: executor,
   name: "machine",
@@ -488,15 +508,34 @@ const machine_resourceOptionsConfig = {
       name: "machine"
     }
   },
-  uniques: [{
-    attributes: machineUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: machineUniques
 };
-const materialUniques_0_attributes = ["id"];
-const nullUniques_0_attributes = ["id"];
-const projectUniques_0_attributes = ["id"];
-const relational_itemsUniques_0_attributes = ["id"];
+const materialUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["class"]
+}, {
+  attributes: ["valueOf"]
+}];
+const nullUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["break"]
+}, {
+  attributes: ["hasOwnProperty"]
+}];
+const projectUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["__proto__"]
+}];
+const relational_itemsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const relational_items_resourceOptionsConfig = {
   executor: executor,
   name: "relational_items",
@@ -514,12 +553,12 @@ const relational_items_resourceOptionsConfig = {
       type: ["TOPIC references:relational_topics", "STATUS references:relational_status"]
     }
   },
-  uniques: [{
-    attributes: relational_itemsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_itemsUniques
 };
-const relational_statusUniques_0_attributes = ["id"];
+const relational_statusUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const relational_status_resourceOptionsConfig = {
   executor: executor,
   name: "relational_status",
@@ -533,10 +572,7 @@ const relational_status_resourceOptionsConfig = {
       name: "relational_status"
     }
   },
-  uniques: [{
-    attributes: relational_statusUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_statusUniques
 };
 const relational_topics_resourceOptionsConfig = {
   executor: executor,
@@ -556,19 +592,27 @@ const relational_topics_resourceOptionsConfig = {
     isPrimary: true
   }]
 };
-const reservedUniques_0_attributes = ["id"];
-const yieldUniques_0_attributes = ["id"];
+const reservedUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["case"]
+}, {
+  attributes: ["do"]
+}, {
+  attributes: ["null"]
+}];
+const yieldUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["export"]
+}];
 const awaitFunctionIdentifer = sql.identifier("js_reserved", "await");
 const caseFunctionIdentifer = sql.identifier("js_reserved", "case");
 const null_yieldFunctionIdentifer = sql.identifier("js_reserved", "null_yield");
 const valueOfFunctionIdentifer = sql.identifier("js_reserved", "valueOf");
-const registryConfig_pgRelations_building_machinesByTheirConstructor_localAttributes = ["constructor"];
-const registryConfig_pgRelations_building_machinesByTheirConstructor_remoteAttributes = ["constructor"];
-const registryConfig_pgRelations_building_relationalItemsByTheirConstructor_localAttributes = ["constructor"];
-const registryConfig_pgRelations_building_relationalItemsByTheirConstructor_remoteAttributes = ["constructor"];
-const registryConfig_pgRelations_machine_buildingByMyConstructor_localAttributes = ["constructor"];
-const registryConfig_pgRelations_machine_buildingByMyConstructor_remoteAttributes = ["constructor"];
-const registry = makeRegistry({
+const registryConfig = {
   pgExecutors: {
     __proto__: null,
     main: executor
@@ -587,12 +631,7 @@ const registry = makeRegistry({
         name: "__proto__"
       }
     },
-    uniques: [{
-      attributes: __proto__Uniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["name"]
-    }]
+    uniques: __proto__Uniques
   }], ["building", building_resourceOptionsConfig], ["constructor", {
     executor: executor,
     name: "constructor",
@@ -606,14 +645,7 @@ const registry = makeRegistry({
         name: "constructor"
       }
     },
-    uniques: [{
-      attributes: constructorUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["export"]
-    }, {
-      attributes: ["name"]
-    }]
+    uniques: constructorUniques
   }], ["crop", {
     executor: executor,
     name: "crop",
@@ -627,12 +659,7 @@ const registry = makeRegistry({
         name: "crop"
       }
     },
-    uniques: [{
-      attributes: cropUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["yield"]
-    }]
+    uniques: cropUniques
   }], ["machine", machine_resourceOptionsConfig], ["material", {
     executor: executor,
     name: "material",
@@ -646,14 +673,7 @@ const registry = makeRegistry({
         name: "material"
       }
     },
-    uniques: [{
-      attributes: materialUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["class"]
-    }, {
-      attributes: ["valueOf"]
-    }]
+    uniques: materialUniques
   }], ["null", {
     executor: executor,
     name: "null",
@@ -667,14 +687,7 @@ const registry = makeRegistry({
         name: "null"
       }
     },
-    uniques: [{
-      attributes: nullUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["break"]
-    }, {
-      attributes: ["hasOwnProperty"]
-    }]
+    uniques: nullUniques
   }], ["project", {
     executor: executor,
     name: "project",
@@ -688,12 +701,7 @@ const registry = makeRegistry({
         name: "project"
       }
     },
-    uniques: [{
-      attributes: projectUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["__proto__"]
-    }]
+    uniques: projectUniques
   }], ["relational_items", relational_items_resourceOptionsConfig], ["relational_status", relational_status_resourceOptionsConfig], ["relational_topics", relational_topics_resourceOptionsConfig], ["reserved", {
     executor: executor,
     name: "reserved",
@@ -707,16 +715,7 @@ const registry = makeRegistry({
         name: "reserved"
       }
     },
-    uniques: [{
-      attributes: reservedUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["case"]
-    }, {
-      attributes: ["do"]
-    }, {
-      attributes: ["null"]
-    }]
+    uniques: reservedUniques
   }], ["yield", {
     executor: executor,
     name: "yield",
@@ -730,12 +729,7 @@ const registry = makeRegistry({
         name: "yield"
       }
     },
-    uniques: [{
-      attributes: yieldUniques_0_attributes,
-      isPrimary: true
-    }, {
-      attributes: ["export"]
-    }]
+    uniques: yieldUniques
   }], ["await", {
     executor: executor,
     name: "await",
@@ -867,15 +861,15 @@ const registry = makeRegistry({
       machinesByTheirConstructor: {
         localCodec: buildingCodec,
         remoteResourceOptions: machine_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_building_machinesByTheirConstructor_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_building_machinesByTheirConstructor_remoteAttributes,
+        localAttributes: ["constructor"],
+        remoteAttributes: ["constructor"],
         isReferencee: true
       },
       relationalItemsByTheirConstructor: {
         localCodec: buildingCodec,
         remoteResourceOptions: relational_items_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_building_relationalItemsByTheirConstructor_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_building_relationalItemsByTheirConstructor_remoteAttributes,
+        localAttributes: ["constructor"],
+        remoteAttributes: ["constructor"],
         isReferencee: true
       }
     },
@@ -884,8 +878,8 @@ const registry = makeRegistry({
       buildingByMyConstructor: {
         localCodec: machineCodec,
         remoteResourceOptions: building_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_machine_buildingByMyConstructor_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_machine_buildingByMyConstructor_remoteAttributes,
+        localAttributes: ["constructor"],
+        remoteAttributes: ["constructor"],
         isUnique: true
       }
     },
@@ -936,7 +930,8 @@ const registry = makeRegistry({
       }
     }
   }
-});
+};
+const registry = makeRegistry(registryConfig);
 const resource_relational_topicsPgResource = registry.pgResources["relational_topics"];
 const makeTableNodeIdHandler = ({
   typeName,
@@ -1015,39 +1010,20 @@ function RelationalTopic_buildingByConstructorPlan($record) {
   return $buildings.single();
 }
 const EMPTY_OBJECT = Object.freeze({});
-const nodeIdHandler_Query = {
-  typeName: "Query",
-  codec: rawNodeIdCodec,
-  match(specifier) {
-    return specifier === "query";
-  },
-  getIdentifiers(_value) {
-    return [];
-  },
-  getSpec() {
-    return "irrelevant";
-  },
-  get() {
-    return constant(EMPTY_OBJECT);
-  },
-  plan() {
-    return constant`query`;
-  }
-};
 const spec_resource___proto__PgResource = registry.pgResources["__proto__"];
 const nodeIdHandler__Proto__ = makeTableNodeIdHandler({
   typeName: "_Proto__",
   identifier: "__proto__S",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource___proto__PgResource,
-  pk: __proto__Uniques_0_attributes
+  pk: __proto__Uniques[0].attributes
 });
 const nodeIdHandler_Building = makeTableNodeIdHandler({
   typeName: "Building",
   identifier: "buildings",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: building_buildingPgResource,
-  pk: buildingUniques_0_attributes
+  pk: buildingUniques[0].attributes
 });
 const spec_resource_constructorPgResource = registry.pgResources["constructor"];
 const nodeIdHandler_Constructor = makeTableNodeIdHandler({
@@ -1055,7 +1031,7 @@ const nodeIdHandler_Constructor = makeTableNodeIdHandler({
   identifier: "constructors",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_constructorPgResource,
-  pk: constructorUniques_0_attributes
+  pk: constructorUniques[0].attributes
 });
 const spec_resource_cropPgResource = registry.pgResources["crop"];
 const nodeIdHandler_Crop = makeTableNodeIdHandler({
@@ -1063,7 +1039,7 @@ const nodeIdHandler_Crop = makeTableNodeIdHandler({
   identifier: "crops",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_cropPgResource,
-  pk: cropUniques_0_attributes
+  pk: cropUniques[0].attributes
 });
 const spec_resource_machinePgResource = registry.pgResources["machine"];
 const nodeIdHandler_Machine = makeTableNodeIdHandler({
@@ -1071,7 +1047,7 @@ const nodeIdHandler_Machine = makeTableNodeIdHandler({
   identifier: "machines",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_machinePgResource,
-  pk: machineUniques_0_attributes
+  pk: machineUniques[0].attributes
 });
 const spec_resource_materialPgResource = registry.pgResources["material"];
 const nodeIdHandler_Material = makeTableNodeIdHandler({
@@ -1079,7 +1055,7 @@ const nodeIdHandler_Material = makeTableNodeIdHandler({
   identifier: "materials",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_materialPgResource,
-  pk: materialUniques_0_attributes
+  pk: materialUniques[0].attributes
 });
 const spec_resource_nullPgResource = registry.pgResources["null"];
 const nodeIdHandler_Null = makeTableNodeIdHandler({
@@ -1087,7 +1063,7 @@ const nodeIdHandler_Null = makeTableNodeIdHandler({
   identifier: "nulls",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_nullPgResource,
-  pk: nullUniques_0_attributes
+  pk: nullUniques[0].attributes
 });
 const spec_resource_projectPgResource = registry.pgResources["project"];
 const nodeIdHandler_Project = makeTableNodeIdHandler({
@@ -1095,7 +1071,7 @@ const nodeIdHandler_Project = makeTableNodeIdHandler({
   identifier: "projects",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_projectPgResource,
-  pk: projectUniques_0_attributes
+  pk: projectUniques[0].attributes
 });
 const spec_resource_relational_statusPgResource = registry.pgResources["relational_status"];
 const nodeIdHandler_RelationalStatus = makeTableNodeIdHandler({
@@ -1103,7 +1079,7 @@ const nodeIdHandler_RelationalStatus = makeTableNodeIdHandler({
   identifier: "relational_statuses",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_relational_statusPgResource,
-  pk: relational_statusUniques_0_attributes
+  pk: relational_statusUniques[0].attributes
 });
 const spec_resource_reservedPgResource = registry.pgResources["reserved"];
 const nodeIdHandler_Reserved = makeTableNodeIdHandler({
@@ -1111,7 +1087,7 @@ const nodeIdHandler_Reserved = makeTableNodeIdHandler({
   identifier: "reserveds",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_reservedPgResource,
-  pk: reservedUniques_0_attributes
+  pk: reservedUniques[0].attributes
 });
 const spec_resource_yieldPgResource = registry.pgResources["yield"];
 const nodeIdHandler_Yield = makeTableNodeIdHandler({
@@ -1119,11 +1095,29 @@ const nodeIdHandler_Yield = makeTableNodeIdHandler({
   identifier: "yields",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_yieldPgResource,
-  pk: yieldUniques_0_attributes
+  pk: yieldUniques[0].attributes
 });
 const nodeIdHandlerByTypeName = {
   __proto__: null,
-  Query: nodeIdHandler_Query,
+  Query: {
+    typeName: "Query",
+    codec: rawNodeIdCodec,
+    match(specifier) {
+      return specifier === "query";
+    },
+    getIdentifiers(_value) {
+      return [];
+    },
+    getSpec() {
+      return "irrelevant";
+    },
+    get() {
+      return constant(EMPTY_OBJECT);
+    },
+    plan() {
+      return constant`query`;
+    }
+  },
   _Proto__: nodeIdHandler__Proto__,
   Building: nodeIdHandler_Building,
   Constructor: nodeIdHandler_Constructor,
@@ -1148,7 +1142,7 @@ function findTypeNameMatch(specifier) {
   }
   return null;
 }
-const relational_items_pkColumnsByRelatedCodecName = Object.fromEntries([["relationalTopics", pkCols], ["relationalStatus", relational_statusUniques_0_attributes]]);
+const relational_items_pkColumnsByRelatedCodecName = Object.fromEntries([["relationalTopics", pkCols], ["relationalStatus", relational_statusUniques[0].attributes]]);
 const resource_relational_itemsPgResource = registry.pgResources["relational_items"];
 const RelationalItem_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   function typeNameFromType(typeVal) {
@@ -1157,10 +1151,10 @@ const RelationalItem_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   }
   typeNameFromType.displayName = `${interfaceTypeName}_typeNameFromType`;
   return typeNameFromType;
-})("RelationalItem", spec_relationalItems_polymorphism);
+})("RelationalItem", spec_relationalItems.polymorphism);
 const specFromRecord = $record => {
-  return registryConfig_pgRelations_building_machinesByTheirConstructor_remoteAttributes.reduce((memo, remoteAttributeName, i) => {
-    memo[remoteAttributeName] = $record.get(registryConfig_pgRelations_building_machinesByTheirConstructor_localAttributes[i]);
+  return registryConfig.pgRelations.building.machinesByTheirConstructor.remoteAttributes.reduce((memo, remoteAttributeName, i) => {
+    memo[remoteAttributeName] = $record.get(registryConfig.pgRelations.building.machinesByTheirConstructor.localAttributes[i]);
     return memo;
   }, Object.create(null));
 };
@@ -1197,15 +1191,15 @@ function applyOrderByArg(parent, $select, value) {
   value.apply($select);
 }
 const specFromRecord2 = $record => {
-  return registryConfig_pgRelations_building_relationalItemsByTheirConstructor_remoteAttributes.reduce((memo, remoteAttributeName, i) => {
-    memo[remoteAttributeName] = $record.get(registryConfig_pgRelations_building_relationalItemsByTheirConstructor_localAttributes[i]);
+  return registryConfig.pgRelations.building.relationalItemsByTheirConstructor.remoteAttributes.reduce((memo, remoteAttributeName, i) => {
+    memo[remoteAttributeName] = $record.get(registryConfig.pgRelations.building.relationalItemsByTheirConstructor.localAttributes[i]);
     return memo;
   }, Object.create(null));
 };
 const totalCountConnectionPlan = $connection => $connection.cloneSubplanWithoutPagination("aggregate").singleAsRecord().select(sql`count(*)`, TYPES.bigint, false);
 const specFromRecord3 = $record => {
-  return registryConfig_pgRelations_machine_buildingByMyConstructor_remoteAttributes.reduce((memo, remoteAttributeName, i) => {
-    memo[remoteAttributeName] = $record.get(registryConfig_pgRelations_machine_buildingByMyConstructor_localAttributes[i]);
+  return registryConfig.pgRelations.machine.buildingByMyConstructor.remoteAttributes.reduce((memo, remoteAttributeName, i) => {
+    memo[remoteAttributeName] = $record.get(registryConfig.pgRelations.machine.buildingByMyConstructor.localAttributes[i]);
     return memo;
   }, Object.create(null));
 };
@@ -1703,7 +1697,7 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateProtoPayload__protoEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource___proto__PgResource, __proto__Uniques_0_attributes, $mutation, fieldArgs);
+const CreateProtoPayload__protoEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource___proto__PgResource, __proto__Uniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -1721,22 +1715,22 @@ function _Proto__Input_nameApply(obj, val, info) {
 function _Proto__Input_brandApply(obj, val, info) {
   obj.set("brand", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateBuildingPayload_buildingEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(building_buildingPgResource, buildingUniques_0_attributes, $mutation, fieldArgs);
+const CreateBuildingPayload_buildingEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(building_buildingPgResource, buildingUniques[0].attributes, $mutation, fieldArgs);
 function BuildingInput_constructorApply(obj, val, info) {
   obj.set("constructor", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateConstructorPayload_constructorEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_constructorPgResource, constructorUniques_0_attributes, $mutation, fieldArgs);
+const CreateConstructorPayload_constructorEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_constructorPgResource, constructorUniques[0].attributes, $mutation, fieldArgs);
 function ConstructorInput_exportApply(obj, val, info) {
   obj.set("export", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateCropPayload_cropEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_cropPgResource, cropUniques_0_attributes, $mutation, fieldArgs);
+const CreateCropPayload_cropEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_cropPgResource, cropUniques[0].attributes, $mutation, fieldArgs);
 function CropInput_yieldApply(obj, val, info) {
   obj.set("yield", bakedInputRuntime(info.schema, info.field.type, val));
 }
 function CropInput_amountApply(obj, val, info) {
   obj.set("amount", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateMachinePayload_machineEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_machinePgResource, machineUniques_0_attributes, $mutation, fieldArgs);
+const CreateMachinePayload_machineEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_machinePgResource, machineUniques[0].attributes, $mutation, fieldArgs);
 function CreateMachinePayload_buildingByConstructorPlan($in) {
   const $record = $in.get("result");
   return building_buildingPgResource.get(specFromRecord3($record));
@@ -1744,25 +1738,25 @@ function CreateMachinePayload_buildingByConstructorPlan($in) {
 function MachineInput_inputApply(obj, val, info) {
   obj.set("input", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateMaterialPayload_materialEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_materialPgResource, materialUniques_0_attributes, $mutation, fieldArgs);
+const CreateMaterialPayload_materialEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_materialPgResource, materialUniques[0].attributes, $mutation, fieldArgs);
 function MaterialInput_classApply(obj, val, info) {
   obj.set("class", bakedInputRuntime(info.schema, info.field.type, val));
 }
 function MaterialInput_valueOfApply(obj, val, info) {
   obj.set("valueOf", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateNullPayload_nullEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_nullPgResource, nullUniques_0_attributes, $mutation, fieldArgs);
+const CreateNullPayload_nullEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_nullPgResource, nullUniques[0].attributes, $mutation, fieldArgs);
 function NullInput_hasOwnPropertyApply(obj, val, info) {
   obj.set("hasOwnProperty", bakedInputRuntime(info.schema, info.field.type, val));
 }
 function NullInput_breakApply(obj, val, info) {
   obj.set("break", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateProjectPayload_projectEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_projectPgResource, projectUniques_0_attributes, $mutation, fieldArgs);
+const CreateProjectPayload_projectEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_projectPgResource, projectUniques[0].attributes, $mutation, fieldArgs);
 function ProjectInput__proto__Apply(obj, val, info) {
   obj.set("__proto__", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateReservedPayload_reservedEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_reservedPgResource, reservedUniques_0_attributes, $mutation, fieldArgs);
+const CreateReservedPayload_reservedEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_reservedPgResource, reservedUniques[0].attributes, $mutation, fieldArgs);
 function ReservedInput_nullApply(obj, val, info) {
   obj.set("null", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -1772,7 +1766,7 @@ function ReservedInput_caseApply(obj, val, info) {
 function ReservedInput_doApply(obj, val, info) {
   obj.set("do", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateYieldPayload_yieldEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_yieldPgResource, yieldUniques_0_attributes, $mutation, fieldArgs);
+const CreateYieldPayload_yieldEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_yieldPgResource, yieldUniques[0].attributes, $mutation, fieldArgs);
 function YieldInput_cropApply(obj, val, info) {
   obj.set("crop", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -6553,8 +6547,8 @@ export const objects = {
         return fieldArgs.getRaw("nodeId");
       },
       nodeId($parent) {
-        const specifier = nodeIdHandler_Query.plan($parent);
-        return lambda(specifier, nodeIdCodecs[nodeIdHandler_Query.codec.name].encode);
+        const specifier = nodeIdHandlerByTypeName.Query.plan($parent);
+        return lambda(specifier, nodeIdCodecs[nodeIdHandlerByTypeName.Query.codec.name].encode);
       },
       null(_$parent, args) {
         const $nodeId = args.getRaw("nodeId");
@@ -7711,7 +7705,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of __proto__Uniques_0_attributes) {
+      for (const pkCol of __proto__Uniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource___proto__PgResource.get(spec);
@@ -7783,7 +7777,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of buildingUniques_0_attributes) {
+      for (const pkCol of buildingUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return building_buildingPgResource.get(spec);
@@ -7805,7 +7799,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of constructorUniques_0_attributes) {
+      for (const pkCol of constructorUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_constructorPgResource.get(spec);
@@ -7918,7 +7912,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of cropUniques_0_attributes) {
+      for (const pkCol of cropUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_cropPgResource.get(spec);
@@ -8084,7 +8078,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of machineUniques_0_attributes) {
+      for (const pkCol of machineUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_machinePgResource.get(spec);
@@ -8106,7 +8100,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of materialUniques_0_attributes) {
+      for (const pkCol of materialUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_materialPgResource.get(spec);
@@ -8131,7 +8125,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of nullUniques_0_attributes) {
+      for (const pkCol of nullUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_nullPgResource.get(spec);
@@ -8156,7 +8150,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of projectUniques_0_attributes) {
+      for (const pkCol of projectUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_projectPgResource.get(spec);
@@ -8185,7 +8179,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_statusUniques_0_attributes) {
+      for (const pkCol of relational_statusUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_relational_statusPgResource.get(spec);
@@ -8230,7 +8224,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of reservedUniques_0_attributes) {
+      for (const pkCol of reservedUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_reservedPgResource.get(spec);
@@ -8343,7 +8337,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of yieldUniques_0_attributes) {
+      for (const pkCol of yieldUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_yieldPgResource.get(spec);
@@ -8385,10 +8379,10 @@ export const interfaces = {
         if (!pkColumns) {
           throw new Error(`Expected a relational record for ${resource_relational_itemsPgResource.name}, but '${step.resource.codec.name}' does not seem to be related!`);
         }
-        return object(Object.fromEntries(relational_itemsUniques_0_attributes.map((attrName, idx) => [attrName, get2(step, pkColumns[idx])])));
+        return object(Object.fromEntries(relational_itemsUniques[0].attributes.map((attrName, idx) => [attrName, get2(step, pkColumns[idx])])));
       } else {
         // Assume it is or describes the base:
-        return object(Object.fromEntries(relational_itemsUniques_0_attributes.map(attrName => [attrName, get2(step, attrName)])));
+        return object(Object.fromEntries(relational_itemsUniques[0].attributes.map(attrName => [attrName, get2(step, attrName)])));
       }
     },
     planType($specifier, {
@@ -8410,14 +8404,14 @@ export const interfaces = {
             if (!stepPk) {
               throw new Error(`Expected a relational record for ${resource_relational_itemsPgResource.name}, but found one for ${$inStep.resource.name} which has no primary key!`);
             }
-            if (stepPk.length !== relational_itemsUniques_0_attributes.length) {
+            if (stepPk.length !== relational_itemsUniques[0].attributes.length) {
               throw new Error(`Expected a relational record for ${resource_relational_itemsPgResource.name}, but found one for ${$inStep.resource.name} which has a primary key with a different number of columns!`);
             }
-            return resource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques_0_attributes.map((attrName, idx) => [attrName, get2($inStep, stepPk[idx])])));
+            return resource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques[0].attributes.map((attrName, idx) => [attrName, get2($inStep, stepPk[idx])])));
           }
         } else {
           // Assume it's an object representing the base table
-          return resource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques_0_attributes.map(attrName => [attrName, get2($inStep, attrName)])));
+          return resource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques[0].attributes.map(attrName => [attrName, get2($inStep, attrName)])));
         }
       })();
       const $typeVal = get2($base, "type");
@@ -8425,7 +8419,7 @@ export const interfaces = {
       return {
         $__typename,
         planForType(type) {
-          const spec = Object.values(spec_relationalItems_polymorphism.types).find(s => s.name === type.name);
+          const spec = Object.values(spec_relationalItems.polymorphism.types).find(s => s.name === type.name);
           if (!spec) {
             throw new Error(`${this} Could not find matching name for relational polymorphic '${type.name}'`);
           }
@@ -9182,7 +9176,7 @@ export const enums = {
       NAME_ASC: _ProtoSOrderBy_NAME_ASCApply,
       NAME_DESC: _ProtoSOrderBy_NAME_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        __proto__Uniques_0_attributes.forEach(attributeName => {
+        __proto__Uniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9191,7 +9185,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        __proto__Uniques_0_attributes.forEach(attributeName => {
+        __proto__Uniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9210,7 +9204,7 @@ export const enums = {
       NAME_ASC: _ProtoSOrderBy_NAME_ASCApply,
       NAME_DESC: _ProtoSOrderBy_NAME_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        buildingUniques_0_attributes.forEach(attributeName => {
+        buildingUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9219,7 +9213,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        buildingUniques_0_attributes.forEach(attributeName => {
+        buildingUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9238,7 +9232,7 @@ export const enums = {
       NAME_ASC: _ProtoSOrderBy_NAME_ASCApply,
       NAME_DESC: _ProtoSOrderBy_NAME_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        constructorUniques_0_attributes.forEach(attributeName => {
+        constructorUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9247,7 +9241,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        constructorUniques_0_attributes.forEach(attributeName => {
+        constructorUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9274,7 +9268,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        cropUniques_0_attributes.forEach(attributeName => {
+        cropUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9283,7 +9277,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        cropUniques_0_attributes.forEach(attributeName => {
+        cropUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9324,7 +9318,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        machineUniques_0_attributes.forEach(attributeName => {
+        machineUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9333,7 +9327,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        machineUniques_0_attributes.forEach(attributeName => {
+        machineUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9360,7 +9354,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        materialUniques_0_attributes.forEach(attributeName => {
+        materialUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9369,7 +9363,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        materialUniques_0_attributes.forEach(attributeName => {
+        materialUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9420,7 +9414,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        nullUniques_0_attributes.forEach(attributeName => {
+        nullUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9429,7 +9423,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        nullUniques_0_attributes.forEach(attributeName => {
+        nullUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9458,7 +9452,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        projectUniques_0_attributes.forEach(attributeName => {
+        projectUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9467,7 +9461,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        projectUniques_0_attributes.forEach(attributeName => {
+        projectUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9484,7 +9478,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9493,7 +9487,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9541,7 +9535,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_statusUniques_0_attributes.forEach(attributeName => {
+        relational_statusUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9550,7 +9544,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_statusUniques_0_attributes.forEach(attributeName => {
+        relational_statusUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9643,7 +9637,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        reservedUniques_0_attributes.forEach(attributeName => {
+        reservedUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9652,7 +9646,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        reservedUniques_0_attributes.forEach(attributeName => {
+        reservedUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -9681,7 +9675,7 @@ export const enums = {
       ID_ASC: MachinesOrderBy_ID_ASCApply,
       ID_DESC: MachinesOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        yieldUniques_0_attributes.forEach(attributeName => {
+        yieldUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -9690,7 +9684,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        yieldUniques_0_attributes.forEach(attributeName => {
+        yieldUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
