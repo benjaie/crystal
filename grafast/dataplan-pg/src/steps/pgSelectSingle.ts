@@ -655,6 +655,7 @@ export function pgSelectFromRecord<
         sql`(select (${$select.placeholder($record, resource.codec)}).*)`,
     },
     joinAsLateral: true,
+    _fromPreservesResourceKeys: true,
   });
   if ($record instanceof PgClassExpressionStep) {
     const $parent = $record.getParentStep();

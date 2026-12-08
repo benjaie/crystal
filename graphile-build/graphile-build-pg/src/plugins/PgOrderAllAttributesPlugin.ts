@@ -158,7 +158,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                           : null),
                       });
                       if (isUnique) {
-                        queryBuilder.setOrderIsUnique();
+                        queryBuilder.setOrderIsUnique("resource");
                       }
                     }) as PgSelectQueryBuilderCallback,
                   [
@@ -186,7 +186,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                           : null),
                       });
                       if (isUnique) {
-                        queryBuilder.setOrderIsUnique();
+                        queryBuilder.setOrderIsUnique("resource");
                       }
                     }) as PgSelectQueryBuilderCallback,
                   [attributeName, isUnique, pgOrderByNullsLast],
@@ -237,7 +237,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                                   : null),
                               });
                               if (isUnique) {
-                                queryBuilder.setOrderIsUnique();
+                                queryBuilder.setOrderIsUnique("resource");
                               }
                             }) as PgSelectQueryBuilderCallback,
                           [attributeName, isUnique, pgOrderByNullsLast],

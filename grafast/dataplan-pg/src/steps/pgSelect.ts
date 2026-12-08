@@ -317,6 +317,8 @@ export interface PgSelectOptions<
    * `resource.from`.
    */
   from?: PgSelectFromOption;
+  /** @internal Used when reconstructing an individual resource row or cloning its select. */
+  _fromPreservesResourceKeys?: boolean;
   /**
    * You should never rely on implicit order - use explicit `ORDER BY` (via
    * `$select.orderBy(...)`) instead. However, if you _are_ relying on implicit
@@ -465,6 +467,7 @@ export class PgSelectStep<
 
   // FROM
   private readonly from: SQL;
+  private readonly fromPreservesResourceKeys: boolean;
   private readonly hasImplicitOrder: boolean;
 
   /**
@@ -521,7 +524,7 @@ export class PgSelectStep<
   // ORDER BY
 
   private orders: Array<PgOrderSpec> = [];
-  private isOrderUnique = false;
+  private isOrderUnique: boolean | "resource" = false;
 
   // LIMIT
 
@@ -643,6 +646,7 @@ export class PgSelectStep<
 
       resource: cloneFrom.resource,
       from: cloneFrom.from,
+      _fromPreservesResourceKeys: cloneFrom.fromPreservesResourceKeys,
       ...(cloneFrom.hasImplicitOrder === false
         ? { hasImplicitOrder: cloneFrom.hasImplicitOrder }
         : {}),
@@ -812,6 +816,8 @@ export class PgSelectStep<
       });
 
       const ourFrom = inFrom ?? resource.from;
+      this.fromPreservesResourceKeys =
+        options._fromPreservesResourceKeys ?? ourFrom === resource.from;
       this.from = pgFromExpression(this, ourFrom, parameters, inArgs);
     }
 
@@ -1111,11 +1117,11 @@ export class PgSelectStep<
     this.orders.push(validateOrderSpec(this.scopedSQL(order)));
   }
 
-  setOrderIsUnique(): void {
+  setOrderIsUnique(scope?: "resource"): void {
     if (this.locker.locked) {
       throw new Error(`${this}: cannot set order unique once plan is locked`);
     }
-    this.isOrderUnique = true;
+    if (this.isOrderUnique !== true) this.isOrderUnique = scope ?? true;
   }
 
   /**
@@ -1133,7 +1139,7 @@ export class PgSelectStep<
    * @experimental
    */
   getOrderIsUnique(): boolean {
-    return this.isOrderUnique;
+    return this.isOrderUnique !== false;
   }
 
   apply(
@@ -1812,6 +1818,13 @@ export class PgSelectStep<
 
       // Check FROM matches
       if (p.resource !== this.resource) {
+        return false;
+      }
+
+      if (
+        p.fromPreservesResourceKeys !== this.fromPreservesResourceKeys ||
+        p.isOrderUnique !== this.isOrderUnique
+      ) {
         return false;
       }
 
@@ -2654,6 +2667,7 @@ export class PgSelectStep<
         !$source.fetchOneExtra,
       conditions: $source.conditions,
       from: $source.from,
+      fromPreservesResourceKeys: $source.fromPreservesResourceKeys,
       joins: $source.joins,
       needsCursor: $source.needsCursor,
       needsGroups: $source.needsGroups,
@@ -2729,9 +2743,15 @@ function joinMatches(
   }
 }
 
-/**
- * Apply a default order in case our default is not unique.
- */
+function resultPreservesResourceKeys(
+  info: Pick<PgSelectQueryInfo, "fromPreservesResourceKeys" | "joins">,
+) {
+  return (
+    info.fromPreservesResourceKeys &&
+    info.joins.every((join) => join.single === true)
+  );
+}
+
 function makeOrderUniqueIfPossible<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(info: MutablePgSelectQueryInfo<TResource>): void {
@@ -2749,7 +2769,7 @@ function makeOrderUniqueIfPossible<
     for (const attribute of defaultKey.attributes)
       orders.push({ attribute, direction: "ASC" });
     if (identifiers.includes(defaultKey)) {
-      info.isOrderUnique = true;
+      info.isOrderUnique = "resource";
       return;
     }
   }
@@ -2759,7 +2779,7 @@ function makeOrderUniqueIfPossible<
     orders.length > 0 &&
     identifiers.some((key) => key.attributes.every(includesAttribute))
   ) {
-    info.isOrderUnique = true;
+    info.isOrderUnique = "resource";
     return;
   }
   const identifier = identifiers.find((key) => key.isPrimary) ?? identifiers[0];
@@ -2771,7 +2791,7 @@ function makeOrderUniqueIfPossible<
   for (const attribute of orderKey.attributes) {
     if (!includesAttribute(attribute)) orders.push({ attribute, direction });
   }
-  info.isOrderUnique = identifier !== undefined;
+  info.isOrderUnique = identifier === undefined ? false : "resource";
 }
 
 export function pgSelect<
@@ -3296,13 +3316,14 @@ interface PgSelectQueryInfo<
   readonly isSimpleUnique: boolean;
   readonly joinAsLateral: boolean;
   /** Is the order that was established at planning time unique? */
-  readonly isOrderUnique: boolean;
+  readonly isOrderUnique: boolean | "resource";
   readonly fixedPlaceholderValues: ReadonlyMap<symbol, SQL>;
   readonly _symbolSubstitutes: ReadonlyMap<symbol, symbol>;
   readonly needsGroups: boolean;
 
   readonly selects: ReadonlyArray<SQL>;
   readonly from: SQL;
+  readonly fromPreservesResourceKeys: boolean;
   readonly joins: ReadonlyArray<PgSelectPlanJoin>;
   readonly conditions: ReadonlyArray<SQL>;
   readonly orders: ReadonlyArray<PgOrderSpec>;
@@ -3355,7 +3376,7 @@ interface MutablePgSelectQueryInfo<
   readonly orders: Array<PgOrderSpec>;
   readonly groups: Array<PgGroupSpec>;
   readonly havingConditions: Array<SQL>;
-  isOrderUnique: boolean;
+  isOrderUnique: boolean | "resource";
   readonly relationJoins: Map<keyof GetPgResourceRelations<TResource>, SQL>;
   readonly meta: Record<string, any>;
   readonly groupIndicies: Array<{
@@ -3442,12 +3463,12 @@ function buildTheQueryCore<
         // Maybe later we can use it in the aggregates themself - e.g. `array_agg(... order by <blah>)`
       }
     },
-    setOrderIsUnique() {
-      info.isOrderUnique = true;
+    setOrderIsUnique(scope) {
+      if (info.isOrderUnique !== true) info.isOrderUnique = scope ?? true;
     },
     /** @experimental */
     getOrderIsUnique() {
-      return info.isOrderUnique;
+      return info.isOrderUnique !== false;
     },
     singleRelation(relationIdentifier) {
       // NOTE: this is almost an exact copy of the same method on PgSelectStep,
@@ -3556,6 +3577,13 @@ function buildTheQueryCore<
 
   // beforeLock("orderBy"): Now the runtime orders/etc have been added, mutate `orders` to be unique
   makeOrderUniqueIfPossible(info);
+
+  // A key on the base relation cannot identify copies introduced by a
+  // replacement FROM or a multiplying join. Keep the requested ordering for
+  // materialization and number the actual result when a public cursor is used.
+  if (info.isOrderUnique === "resource") {
+    info.isOrderUnique = resultPreservesResourceKeys(info);
+  }
 
   // afterLock("orderBy"): Now the runtime orders/etc have been performed,
 
@@ -3708,8 +3736,7 @@ function buildTheQuery<
     info.orders.length > 0 &&
     info.mode === "normal" &&
     last == null &&
-    !shouldReverseOrder &&
-    info.joins.every((join) => join.single === true);
+    !shouldReverseOrder;
   let pageKeys: ReturnType<typeof getFragmentAndCodecFromOrder>[] | undefined;
   const keyStart = info.selects.length;
   const makeQuery: MakeSelectQuery = ({
@@ -3860,6 +3887,7 @@ type StaticKeys =
   | "selects"
   | "fetchOneExtra"
   | "pageRequirements"
+  | "fromPreservesResourceKeys"
   | "isOrderUnique"
   | "isUnique"
   | "isSimpleUnique"
@@ -4148,20 +4176,20 @@ function applyConditionFromCursor<
   if (prefix !== orders || !info.isOrderUnique) {
     // Older cursors can omit a newly appended tie-breaker. A complete
     // unique key with non-null components still identifies its boundary.
-    const unambiguous = (
-      info.resource.uniques as readonly PgResourceUnique[]
-    ).some(
-      (key) =>
-        key.isIdentifier !== false &&
-        key.attributes.every((attribute) =>
-          prefix.some(
-            (order, i) =>
-              order.attribute === attribute &&
-              !order.callback &&
-              parsedCursor[i + 1] != null,
+    const unambiguous =
+      resultPreservesResourceKeys(info) &&
+      (info.resource.uniques as readonly PgResourceUnique[]).some(
+        (key) =>
+          key.isIdentifier !== false &&
+          key.attributes.every((attribute) =>
+            prefix.some(
+              (order, i) =>
+                order.attribute === attribute &&
+                !order.callback &&
+                parsedCursor[i + 1] != null,
+            ),
           ),
-        ),
-    );
+      );
     if (!unambiguous) {
       throw new SafeError(
         `Ambiguous '${beforeOrAfter}' cursor. Restart pagination with the current ordering.`,
@@ -4556,8 +4584,9 @@ export interface PgSelectQueryBuilder<
       RuntimeEmbeddable
     >,
   ): void;
-  /** Inform that the resulting order is now unique */
-  setOrderIsUnique(): void;
+  /** An omitted scope declares the complete result order unique. Pass "resource"
+   * for a guarantee inferred from the base relation's constraints. */
+  setOrderIsUnique(scope?: "resource"): void;
   /**
    * True if we've been told the order is unique. At plan-time this being false is somewhat irrelevant, since any `.apply(...)` callbacks might make it unique later.
    *
