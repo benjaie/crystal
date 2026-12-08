@@ -1193,7 +1193,10 @@ prefix larger than the usual source page size. Apply each parent's pagination
 bounds and fetch a lookahead row when needed for `hasNextPage`; exclude it from
 visible items. A zero-prefix read can establish presence without fetching rows.
 When `targetItemCount` is null, the first SQL page targets 10,000 rows across
-the execution batch and later pages target 50,000. A finite target supplies the
+the execution batch and later pages target 50,000. Tests can override these
+targets with `DATAPLAN_PG_FIRST_PAGE_ROWS` and
+`DATAPLAN_PG_CONTINUATION_PAGE_ROWS`. The independent streamed item bucket
+target can be overridden with `GRAFAST_STREAM_BATCH_TARGET`. A finite target supplies the
 requested batch total. For continuation reads, divide that total by the batch
 size and round up to obtain the per-parent limit. With `Infinity`, fetch all
 remaining rows within each parent's pagination bounds, omitting the SQL page
