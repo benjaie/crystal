@@ -32,15 +32,14 @@ import type { Bucket, RequestTools } from "./bucket.ts";
 import type {
   $$eventEmitter,
   $$extensions,
-  $$streamMore,
   $$timeout,
   $$ts,
   ExecutionEntryFlags,
 } from "./constants.ts";
 import type { Constraint } from "./constraints.ts";
-import type { LayerPlanReasonListItemStream } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import type { FlaggedValue, SafeError } from "./error.ts";
+import type { MaterializableCollectionSpec } from "./materializableCollection.ts";
 import type { GrafastOperationOptions } from "./prepare.ts";
 import type { Step } from "./step.ts";
 import type { __InputDefaultStep } from "./steps/__inputDefault.ts";
@@ -149,26 +148,17 @@ export type ExecutionResultValue<T> =
 export type GrafastResultsList<TData> = ReadonlyArray<
   PromiseOrDirect<ExecutionResultValue<TData>>
 >;
-export type GrafastResultStreamList<TStreamItem> = ReadonlyArray<
-  | PromiseOrDirect<
-      AsyncIterable<PromiseOrDirect<ExecutionResultValue<TStreamItem>>>
-    >
-  | PromiseLike<never>
->;
+type ListExecutionResult<TData> = TData extends readonly (infer TItem)[]
+  ? ReadonlyArray<PromiseOrDirect<ExecutionResultValue<TItem>>>
+  : never;
 export type AwaitedExecutionResults<TData> = ReadonlyArray<
-  PromiseOrDirect<
-    | ExecutionResultValue<TData>
-    | AsyncIterable<
-        PromiseOrDirect<
-          ExecutionResultValue<
-            TData extends ReadonlyArray<infer UStreamItem> ? UStreamItem : never
-          >
-        >
-      >
-  >
+  PromiseOrDirect<ExecutionResultValue<TData> | ListExecutionResult<TData>>
 >;
 export type ExecutionResults<TData> =
-  | PromiseOrDirect<AwaitedExecutionResults<TData>>
+  | PromiseOrDirect<
+      | AwaitedExecutionResults<TData>
+      | Extract<TData, MaterializableCollectionSpec<any, any, any>>
+    >
   | PromiseLike<never>;
 
 /** @internal */
@@ -182,7 +172,7 @@ export type ForcedValues = {
 };
 
 /** @internal */
-export type GrafastInternalResultsOrStream<T> = {
+export type GrafastInternalResults<T> = {
   flags: ReadonlyArray<ExecutionEntryFlags>;
   results: AwaitedExecutionResults<T>;
 };
@@ -470,29 +460,13 @@ export type TrackedArguments<
   [TKey in keyof TArgs & string]: AnyInputStep;
 };
 
-/**
- * `@stream` directive meta.
- */
-export interface StepStreamOptions extends LayerPlanReasonListItemStream {}
-/**
- * Additional details about the planning for a field; currently only relates to
- * the `@stream` directive.
- */
+/** Execution roles established during planning. */
 export interface StepOptions {
+  /** This step yields the event source for the subscription operation. */
+  subscriptionSource: boolean;
   /**
-   * Details for the `@stream` directive.
-   *
-   * object - `@stream` details
-   *
-   * true - no stream directive, but is inside a subscription field
-   *
-   * null - no stream directive
-   */
-  stream: StepStreamOptions | true | null;
-  /**
-   * Should we walk an iterable if presented. This is important because we
-   * don't want to walk things like Map/Set except if we're doing it as part of
-   * a list step.
+   * A consumer expects a list here. Allow the executor to complete a legacy
+   * async iterable before any dependent executes.
    */
   walkIterable: boolean;
 }
@@ -501,19 +475,6 @@ export interface StepOptions {
  * Options passed to the `optimize` method of a plan to give more context.
  */
 export interface StepOptimizeOptions {
-  /**
-   * If null, this step will not stream. If non-null, this step _might_ stream,
-   * but it's not guaranteed - it may be dependent on user variables, e.g. the
-   * `if` parameter.
-   */
-  stream:
-    | null
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-    | {
-        // if?: Step<Maybe<boolean>>;
-        // initialCount?: Step<Maybe<number>>;
-        // label?: Step<Maybe<string>>;
-      };
   meta: Record<string, unknown> | undefined;
 }
 
@@ -662,18 +623,9 @@ export interface ExecutionExtraBase {
   _bucket: Bucket;
   /** @internal */
   _requestContext: RequestTools;
-  /**
-   * @internal
-   *
-   * @remarks We populate it here, but users should only access it from
-   * UnbatchedExecutionExtra or directly from ExecutionDetails.
-   */
-  stream: ExecutionDetailsStream | null;
 }
 export interface ExecutionExtra extends ExecutionExtraBase {}
-export interface UnbatchedExecutionExtra extends ExecutionExtraBase {
-  stream: ExecutionDetailsStream | null;
-}
+export interface UnbatchedExecutionExtra extends ExecutionExtraBase {}
 
 export type ExecutionValue<TData = any> =
   | BatchExecutionValue<TData>
@@ -779,14 +731,11 @@ export type BatchFunction = <
     : [options: NoInfer<TOptions>]
 ) => PromiseOrDirect<ReadonlyArray<ExecutionResultValue<TResult>>>;
 
-export interface ExecutionDetailsStream {
-  // TODO: subscribe: boolean;
-  initialCount: number;
-}
-
 export interface ExecutionDetails<
   TDeps extends readonly [...any[]] = readonly [...any[]],
 > {
+  readonly abortSignal: AbortSignal;
+
   /** The size of the batch being processed */
   count: number;
 
@@ -815,15 +764,6 @@ export interface ExecutionDetails<
    */
   batch: BatchFunction;
 
-  /**
-   * If this step is expected to return a stream (e.g. because it's a
-   * `subscription`, or because of the `@stream` incremental delivery
-   * directive) then an object with details of the stream, such as how many
-   * records were requested up front (`initialCount`). For subscriptions,
-   * `initialCount` will always be `0`.
-   */
-  stream: ExecutionDetailsStream | null;
-
   /** Currently experimental, use it at your own risk (and see the source for docs) */
   extra: ExecutionExtra;
 }
@@ -842,14 +782,9 @@ export type UnwrapPlanTuple</* const */ TIn extends readonly Step[]> = {
 
 export type NotVariableValueNode = Exclude<ValueNode, VariableNode>;
 
-export type StreamMaybeMoreableArray<T = any> = Array<T> & {
-  [$$streamMore]?: AsyncIterator<any, any, any> | Iterator<any, any, any>;
-};
-export type StreamMoreableArray<T = any> = Array<T> & {
-  [$$streamMore]: AsyncIterator<any, any, any> | Iterator<any, any, any>;
-};
-
 export interface GrafastArgs extends GraphQLArgs {
+  /** Cancels execution, including collection setup before the initial result. */
+  abortSignal?: AbortSignal;
   // This should ultimately come from graphql
   onError?: ErrorBehavior;
 
@@ -890,10 +825,11 @@ export interface DependencyOptions<TStep extends Step = Step> {
   dataOnly: boolean;
 }
 
-export type DataFromStep<TStep extends Step> =
-  TStep extends Step<infer TData> ? TData : never;
+export type DataFromStep<TStep extends Step> = TStep["_dataType"];
 
 export interface GrafastExecutionArgs extends ExecutionArgs {
+  /** Cancels execution, including collection setup before the initial result. */
+  abortSignal?: AbortSignal;
   // This should ultimately come from graphql
   onError?: ErrorBehavior;
 

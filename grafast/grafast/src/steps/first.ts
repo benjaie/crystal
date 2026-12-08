@@ -1,4 +1,5 @@
 import { $$deepDepSkip } from "../constants.ts";
+import { flagError } from "../error.ts";
 import type {
   ExecutionDetails,
   GrafastResultsList,
@@ -27,8 +28,11 @@ export class FirstStep<TData> extends Step<TData> {
   allowMultipleOptimizations = true;
   unbatchedExecute?: typeof unbatchedExecute;
 
+  private readonly isArray: boolean;
+
   constructor(parentPlan: StepRepresentingList<TData>, isArray = true) {
     super();
+    this.isArray = isArray;
     this.addStrongDependency(itemsOrStep(parentPlan));
     if (isArray) {
       this.unbatchedExecute = unbatchedExecute;
@@ -51,14 +55,13 @@ export class FirstStep<TData> extends Step<TData> {
       const val = values0.at(i);
       if (val == null) return val;
       if (Array.isArray(val)) return val[0];
-      // Iterable? Return the first entry
-      return (async () => {
-        for await (const e of val) {
-          return e;
-        }
-        return undefined;
-      })();
+      return flagError(new Error("Expected an array for list items."));
     });
+  }
+
+  finalize() {
+    if (!this.isArray) this.dependencies[0]._stepOptions.walkIterable = true;
+    super.finalize();
   }
 
   deduplicate(peers: FirstStep<TData>[]): FirstStep<TData>[] {
@@ -81,8 +84,7 @@ export class FirstStep<TData> extends Step<TData> {
  *
  * @param plan - the list plan
  * @param array - set this true if the plan represents an array (or
- * null/undefined) - i.e. it' won't be an (async) iterable - to enable greater
- * optimization
+ * null/undefined). False enables the legacy async iterable fallback.
  */
 export function first<TData>(
   plan: StepRepresentingList<TData>,

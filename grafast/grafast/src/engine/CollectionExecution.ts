@@ -9,6 +9,7 @@ import type {
 import type { Step } from "../step.ts";
 import { arrayOfLength, consume, isPromiseLike } from "../utils.ts";
 import { CollectionReader, DISCARDED_ITEMS } from "./CollectionReader.ts";
+import type { StreamItemReplay } from "./replayStreamItems.ts";
 
 export interface CollectionPosition {
   readonly execution: CollectionExecution;
@@ -49,6 +50,7 @@ function readerInputIndexes(
  * planning, only the announced stream and defer positions can still run. */
 export class CollectionScope {
   owned: Set<CollectionExecution> | undefined;
+  replayParents: StreamItemReplay[] | undefined;
   private borrowed: Set<CollectionExecution> | undefined;
 
   borrow(collection: CollectionExecution) {
@@ -61,6 +63,10 @@ export class CollectionScope {
   readers: Set<CollectionReader<any>> | undefined;
 
   finish() {
+    if (this.replayParents !== undefined) {
+      for (const parent of this.replayParents) parent.finishScope();
+      this.replayParents = undefined;
+    }
     if (this.readers !== undefined) {
       for (const reader of this.readers) reader.close();
     }

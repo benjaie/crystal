@@ -9,13 +9,13 @@ graph TD
 
     subgraph "Buckets for mutations/v4/mutation-create.single-variables"
     Bucket0("Bucket 0 (root)"):::bucket
-    Bucket1("Bucket 1 (mutationField)<br />Deps: 20, 21, 32, 44, 56, 51, 60<br /><br />1: PgInsertSingle[17]<br />2: <br />ᐳ: Object[22]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 20, 32, 44, 56, 22, 51, 60<br /><br />ROOT Object{1}ᐸ{result}ᐳ[22]<br />1: <br />ᐳ: 23, 27, 57, 26<br />2: PgSelect[28], PgSelect[42]<br />ᐳ: Access[52], Access[54]<br />3: Connection[33], Connection[45]<br />4: 35, 47<br />ᐳ: 34, 46, 53, 55, 58, 59, 38, 50"):::bucket
-    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 38, 58, 60, 53<br /><br />ROOT Edge{2}[38]"):::bucket
-    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 50, 59, 60, 55<br /><br />ROOT Edge{2}[50]"):::bucket
-    Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 51, 57<br /><br />ROOT Constantᐸ[HIDDEN]ᐳ[51]"):::bucket
-    Bucket8("Bucket 8 (nullableBoundary)<br />Deps: 58, 60<br /><br />ROOT PgSelectSingle{2}ᐸpersonᐳ[58]"):::bucket
-    Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 59, 60<br /><br />ROOT PgSelectSingle{2}ᐸpersonᐳ[59]"):::bucket
+    Bucket1("Bucket 1 (mutationField)<br />Deps: 20, 21, 32, 45, 58, 53, 62<br /><br />1: PgInsertSingle[17]<br />2: <br />ᐳ: Object[22]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 20, 32, 45, 58, 22, 53, 62<br /><br />ROOT Object{1}ᐸ{result}ᐳ[22]<br />1: <br />ᐳ: 23, 27, 59, 26<br />2: PgSelect[28], PgSelect[43]<br />3: 34, 36, 47, 49<br />ᐳ: 35, 48, 54, 55, 56, 57, 60, 61, 39, 52"):::bucket
+    Bucket5("Bucket 5 (nullableBoundary)<br />Deps: 39, 60, 62, 55<br /><br />ROOT Edge{2}[39]"):::bucket
+    Bucket6("Bucket 6 (nullableBoundary)<br />Deps: 52, 61, 62, 57<br /><br />ROOT Edge{2}[52]"):::bucket
+    Bucket7("Bucket 7 (nullableBoundary)<br />Deps: 53, 59<br /><br />ROOT Constantᐸ[HIDDEN]ᐳ[53]"):::bucket
+    Bucket8("Bucket 8 (nullableBoundary)<br />Deps: 60, 62<br /><br />ROOT PgSelectSingle{2}ᐸpersonᐳ[60]"):::bucket
+    Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 61, 62<br /><br />ROOT PgSelectSingle{2}ᐸpersonᐳ[61]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket2
@@ -24,7 +24,7 @@ graph TD
     Bucket6 --> Bucket9
 
     %% plan dependencies
-    __InputObject8{{"__InputObject[8∈0] ➊<br />More deps:<br />- Constantᐸ9000ᐳ[69]<br />- Constantᐸ'John Smith Jr.'ᐳ[70]<br />- Constantᐸundefinedᐳ[7]<br />- Constantᐸ'Son of Sara and John Smith.'ᐳ[71]<br />- Constantᐸ'johnny.boy.smith@email.com'ᐳ[72]<br />- Constantᐸ'172.16.1.2'ᐳ[73]<br />- Constantᐸ'172.16.0.0/12'ᐳ[74]<br />- Constantᐸ'00:00:00:00:00:00'ᐳ[75]"}}:::plan
+    __InputObject8{{"__InputObject[8∈0] ➊<br />More deps:<br />- Constantᐸ9000ᐳ[71]<br />- Constantᐸ'John Smith Jr.'ᐳ[72]<br />- Constantᐸundefinedᐳ[7]<br />- Constantᐸ'Son of Sara and John Smith.'ᐳ[73]<br />- Constantᐸ'johnny.boy.smith@email.com'ᐳ[74]<br />- Constantᐸ'172.16.1.2'ᐳ[75]<br />- Constantᐸ'172.16.0.0/12'ᐳ[76]<br />- Constantᐸ'00:00:00:00:00:00'ᐳ[77]"}}:::plan
     __InputDynamicScalar13{{"__InputDynamicScalar[13∈0] ➊"}}:::plan
     __InputDynamicScalar13 --> __InputObject8
     __InputObject6{{"__InputObject[6∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[7]"}}:::plan
@@ -43,10 +43,10 @@ graph TD
     __Value0 --> Access24
     ApplyInput32{{"ApplyInput[32∈0] ➊"}}:::plan
     Access24 --> ApplyInput32
-    Access39{{"Access[39∈0] ➊<br />ᐸ0.order2ᐳ"}}:::plan
-    __Value0 --> Access39
-    ApplyInput44{{"ApplyInput[44∈0] ➊"}}:::plan
-    Access39 --> ApplyInput44
+    Access40{{"Access[40∈0] ➊<br />ᐸ0.order2ᐳ"}}:::plan
+    __Value0 --> Access40
+    ApplyInput45{{"ApplyInput[45∈0] ➊"}}:::plan
+    Access40 --> ApplyInput45
     PgInsertSingle17[["PgInsertSingle[17∈1] ➊<br />ᐸperson()ᐳ<br />More deps:<br />- Object[20]"]]:::sideeffectplan
     ApplyInput21 --> PgInsertSingle17
     Object22{{"Object[22∈1] ➊<br />ᐸ{result}ᐳ"}}:::plan
@@ -54,66 +54,66 @@ graph TD
     PgSelect28[["PgSelect[28∈2] ➊<br />ᐸpersonᐳ<br />More deps:<br />- Object[20]"]]:::plan
     PgClassExpression26{{"PgClassExpression[26∈2] ➊<br />ᐸ__person__.”id”ᐳ"}}:::plan
     PgClassExpression26 & ApplyInput32 --> PgSelect28
-    PgSelect42[["PgSelect[42∈2] ➊<br />ᐸpersonᐳ<br />More deps:<br />- Object[20]"]]:::plan
-    PgClassExpression26 & ApplyInput44 --> PgSelect42
-    Edge38{{"Edge[38∈2] ➊"}}:::plan
-    First34{{"First[34∈2] ➊"}}:::plan
-    PgCursor53{{"PgCursor[53∈2] ➊"}}:::plan
-    First34 & PgCursor53 --> Edge38
-    Edge50{{"Edge[50∈2] ➊"}}:::plan
-    First46{{"First[46∈2] ➊"}}:::plan
+    PgSelect43[["PgSelect[43∈2] ➊<br />ᐸpersonᐳ<br />More deps:<br />- Object[20]"]]:::plan
+    PgClassExpression26 & ApplyInput45 --> PgSelect43
+    Edge39{{"Edge[39∈2] ➊"}}:::plan
+    First35{{"First[35∈2] ➊"}}:::plan
     PgCursor55{{"PgCursor[55∈2] ➊"}}:::plan
-    First46 & PgCursor55 --> Edge50
-    Access52{{"Access[52∈2] ➊<br />ᐸ28.cursorDetailsᐳ"}}:::plan
-    First34 & Access52 --> PgCursor53
-    Access54{{"Access[54∈2] ➊<br />ᐸ42.cursorDetailsᐳ"}}:::plan
-    First46 & Access54 --> PgCursor55
+    First35 & PgCursor55 --> Edge39
+    Edge52{{"Edge[52∈2] ➊"}}:::plan
+    First48{{"First[48∈2] ➊"}}:::plan
+    PgCursor57{{"PgCursor[57∈2] ➊"}}:::plan
+    First48 & PgCursor57 --> Edge52
+    Access54{{"Access[54∈2] ➊<br />ᐸ34.cursorDetailsᐳ"}}:::plan
+    First35 & Access54 --> PgCursor55
+    Access56{{"Access[56∈2] ➊<br />ᐸ47.cursorDetailsᐳ"}}:::plan
+    First48 & Access56 --> PgCursor57
     Access23{{"Access[23∈2] ➊<br />ᐸ17.m.clientMutationIdᐳ"}}:::plan
     Object22 o--o Access23
     Access27{{"Access[27∈2] ➊<br />ᐸ17.tᐳ"}}:::plan
     Access27 --> PgClassExpression26
     PgInsertSingle17 --> Access27
-    Connection33[["Connection[33∈2] ➊<br />ᐸ28ᐳ"]]:::plan
-    PgSelect28 --> Connection33
-    ConnectionItems35[["ConnectionItems[35∈2] ➊"]]:::plan
-    ConnectionItems35 --> First34
-    Connection33 --> ConnectionItems35
-    Connection45[["Connection[45∈2] ➊<br />ᐸ42ᐳ"]]:::plan
-    PgSelect42 --> Connection45
-    ConnectionItems47[["ConnectionItems[47∈2] ➊"]]:::plan
-    ConnectionItems47 --> First46
-    Connection45 --> ConnectionItems47
-    PgSelect28 --> Access52
-    PgSelect42 --> Access54
-    Lambda57{{"Lambda[57∈2] ➊<br />ᐸrawEncodeᐳ<br />More deps:<br />- Constantᐸ'query'ᐳ[56]"}}:::plan
-    PgSelectSingle58{{"PgSelectSingle[58∈2] ➊<br />ᐸpersonᐳ"}}:::plan
-    First34 --> PgSelectSingle58
-    PgSelectSingle59{{"PgSelectSingle[59∈2] ➊<br />ᐸpersonᐳ"}}:::plan
-    First46 --> PgSelectSingle59
-    List62{{"List[62∈8] ➊<br />ᐸ60,61ᐳ<br />More deps:<br />- Constantᐸ'people'ᐳ[60]"}}:::plan
-    PgClassExpression61{{"PgClassExpression[61∈8] ➊<br />ᐸ__person__.”id”ᐳ"}}:::plan
-    PgClassExpression61 --> List62
-    PgSelectSingle58 --> PgClassExpression61
-    Lambda63{{"Lambda[63∈8] ➊<br />ᐸbase64JSONEncodeᐳ"}}:::plan
-    List62 --> Lambda63
-    PgClassExpression67{{"PgClassExpression[67∈8] ➊<br />ᐸ__person__...full_name”ᐳ"}}:::plan
-    PgSelectSingle58 --> PgClassExpression67
-    List65{{"List[65∈9] ➊<br />ᐸ60,64ᐳ<br />More deps:<br />- Constantᐸ'people'ᐳ[60]"}}:::plan
-    PgClassExpression64{{"PgClassExpression[64∈9] ➊<br />ᐸ__person__.”id”ᐳ"}}:::plan
-    PgClassExpression64 --> List65
-    PgSelectSingle59 --> PgClassExpression64
-    Lambda66{{"Lambda[66∈9] ➊<br />ᐸbase64JSONEncodeᐳ"}}:::plan
-    List65 --> Lambda66
-    PgClassExpression68{{"PgClassExpression[68∈9] ➊<br />ᐸ__person__...full_name”ᐳ"}}:::plan
-    PgSelectSingle59 --> PgClassExpression68
+    __Meta34[["__Meta[34∈2] ➊"]]:::plan
+    PgSelect28 --> __Meta34
+    __Rows36[["__Rows[36∈2] ➊"]]:::plan
+    __Rows36 --> First35
+    PgSelect28 --> __Rows36
+    __Meta47[["__Meta[47∈2] ➊"]]:::plan
+    PgSelect43 --> __Meta47
+    __Rows49[["__Rows[49∈2] ➊"]]:::plan
+    __Rows49 --> First48
+    PgSelect43 --> __Rows49
+    __Meta34 --> Access54
+    __Meta47 --> Access56
+    Lambda59{{"Lambda[59∈2] ➊<br />ᐸrawEncodeᐳ<br />More deps:<br />- Constantᐸ'query'ᐳ[58]"}}:::plan
+    PgSelectSingle60{{"PgSelectSingle[60∈2] ➊<br />ᐸpersonᐳ"}}:::plan
+    First35 --> PgSelectSingle60
+    PgSelectSingle61{{"PgSelectSingle[61∈2] ➊<br />ᐸpersonᐳ"}}:::plan
+    First48 --> PgSelectSingle61
+    List64{{"List[64∈8] ➊<br />ᐸ62,63ᐳ<br />More deps:<br />- Constantᐸ'people'ᐳ[62]"}}:::plan
+    PgClassExpression63{{"PgClassExpression[63∈8] ➊<br />ᐸ__person__.”id”ᐳ"}}:::plan
+    PgClassExpression63 --> List64
+    PgSelectSingle60 --> PgClassExpression63
+    Lambda65{{"Lambda[65∈8] ➊<br />ᐸbase64JSONEncodeᐳ"}}:::plan
+    List64 --> Lambda65
+    PgClassExpression69{{"PgClassExpression[69∈8] ➊<br />ᐸ__person__...full_name”ᐳ"}}:::plan
+    PgSelectSingle60 --> PgClassExpression69
+    List67{{"List[67∈9] ➊<br />ᐸ62,66ᐳ<br />More deps:<br />- Constantᐸ'people'ᐳ[62]"}}:::plan
+    PgClassExpression66{{"PgClassExpression[66∈9] ➊<br />ᐸ__person__.”id”ᐳ"}}:::plan
+    PgClassExpression66 --> List67
+    PgSelectSingle61 --> PgClassExpression66
+    Lambda68{{"Lambda[68∈9] ➊<br />ᐸbase64JSONEncodeᐳ"}}:::plan
+    List67 --> Lambda68
+    PgClassExpression70{{"PgClassExpression[70∈9] ➊<br />ᐸ__person__...full_name”ᐳ"}}:::plan
+    PgSelectSingle61 --> PgClassExpression70
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value0,__Value2,__InputObject6,__InputObject8,__InputDynamicScalar13,Access18,Access19,Object20,ApplyInput21,Access24,ApplyInput32,Access39,ApplyInput44 bucket0
+    class Bucket0,__Value0,__Value2,__InputObject6,__InputObject8,__InputDynamicScalar13,Access18,Access19,Object20,ApplyInput21,Access24,ApplyInput32,Access40,ApplyInput45 bucket0
     classDef bucket1 stroke:#00bfff
     class Bucket1,PgInsertSingle17,Object22 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,Access23,PgClassExpression26,Access27,PgSelect28,Connection33,First34,ConnectionItems35,Edge38,PgSelect42,Connection45,First46,ConnectionItems47,Edge50,Access52,PgCursor53,Access54,PgCursor55,Lambda57,PgSelectSingle58,PgSelectSingle59 bucket2
+    class Bucket2,Access23,PgClassExpression26,Access27,PgSelect28,__Meta34,First35,__Rows36,Edge39,PgSelect43,__Meta47,First48,__Rows49,Edge52,Access54,PgCursor55,Access56,PgCursor57,Lambda59,PgSelectSingle60,PgSelectSingle61 bucket2
     classDef bucket5 stroke:#7fff00
     class Bucket5 bucket5
     classDef bucket6 stroke:#ff1493
@@ -121,7 +121,7 @@ graph TD
     classDef bucket7 stroke:#808000
     class Bucket7 bucket7
     classDef bucket8 stroke:#dda0dd
-    class Bucket8,PgClassExpression61,List62,Lambda63,PgClassExpression67 bucket8
+    class Bucket8,PgClassExpression63,List64,Lambda65,PgClassExpression69 bucket8
     classDef bucket9 stroke:#ff0000
-    class Bucket9,PgClassExpression64,List65,Lambda66,PgClassExpression68 bucket9
+    class Bucket9,PgClassExpression66,List67,Lambda68,PgClassExpression70 bucket9
 

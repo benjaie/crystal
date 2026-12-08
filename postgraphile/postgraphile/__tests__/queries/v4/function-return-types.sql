@@ -29,10 +29,6 @@ select
 from "c"."func_out_out_setof"() as __func_out_out_setof__;
 
 select
-  (count(*))::text as "0"
-from "c"."func_out_out_setof"() as __func_out_out_setof__;
-
-select
   __func_out_out_unnamed__."column1"::text as "0",
   __func_out_out_unnamed__."column2" as "1",
   (not (__func_out_out_unnamed__ is null))::text as "2"
@@ -43,19 +39,11 @@ select
 from "c"."func_out_setof"() as __func_out_setof__(v);
 
 select
-  (count(*))::text as "0"
-from "c"."func_out_setof"() as __func_out_setof__(v);
-
-select
   __func_out_table__."id"::text as "0"
 from "c"."func_out_table"() as __func_out_table__;
 
 select
   __func_out_table_setof__."id"::text as "0"
-from "c"."func_out_table_setof"() as __func_out_table_setof__;
-
-select
-  (count(*))::text as "0"
 from "c"."func_out_table_setof"() as __func_out_table_setof__;
 
 select
@@ -76,15 +64,7 @@ select
 from "c"."func_returns_table_multi_col"($1::"int4") as __func_returns_table_multi_col__;
 
 select
-  (count(*))::text as "0"
-from "c"."func_returns_table_multi_col"($1::"int4") as __func_returns_table_multi_col__;
-
-select
   __func_returns_table_one_col__.v::text as "0"
-from "c"."func_returns_table_one_col"($1::"int4") as __func_returns_table_one_col__(v);
-
-select
-  (count(*))::text as "0"
 from "c"."func_returns_table_one_col"($1::"int4") as __func_returns_table_one_col__(v);
 
 select
@@ -92,21 +72,6 @@ select
   to_char(__search_test_summaries__."total_duration", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "1",
   (not (__search_test_summaries__ is null))::text as "2"
 from "c"."search_test_summaries"() as __search_test_summaries__;
-
-select
-  (count(*))::text as "0"
-from "c"."func_out_complex_setof"(
-  $1::"int4",
-  $2::"text"
-) as __func_out_complex_setof__;
-
-select
-  __func_in_out__.v::text as "0"
-from "c"."func_in_out"($1::"int4") as __func_in_out__(v);
-
-select
-  __func_out__.v::text as "0"
-from "c"."func_out"() as __func_out__(v);
 
 select
   __func_out_complex__."x"::text as "0",
@@ -169,6 +134,14 @@ from "c"."func_out_complex_setof"(
 ) as __func_out_complex_setof__
 left outer join lateral (select (__func_out_complex_setof__."y").*) as __frmcdc_compound_type__
 on TRUE;
+
+select
+  __func_in_out__.v::text as "0"
+from "c"."func_in_out"($1::"int4") as __func_in_out__(v);
+
+select
+  __func_out__.v::text as "0"
+from "c"."func_out"() as __func_out__(v);
 
 select
   __person__."id"::text as "0",
@@ -366,3 +339,30 @@ from "c"."query_output_two_rows"(
   $2::"int4",
   $3::"text"
 ) as __query_output_two_rows__;
+
+select
+  (count(*))::text as "0"
+from "c"."func_out_complex_setof"(
+  $1::"int4",
+  $2::"text"
+) as __func_out_complex_setof__;
+
+select
+  (count(*))::text as "0"
+from "c"."func_out_table_setof"() as __func_out_table_setof__;
+
+select
+  (count(*))::text as "0"
+from "c"."func_returns_table_multi_col"($1::"int4") as __func_returns_table_multi_col__;
+
+select
+  (count(*))::text as "0"
+from "c"."func_returns_table_one_col"($1::"int4") as __func_returns_table_one_col__(v);
+
+select
+  (count(*))::text as "0"
+from "c"."func_out_out_setof"() as __func_out_out_setof__;
+
+select
+  (count(*))::text as "0"
+from "c"."func_out_setof"() as __func_out_setof__(v);

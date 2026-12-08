@@ -1,38 +1,44 @@
 import { createHash } from "crypto";
 import debugFactory from "debug";
 import type {
+  CollectionMode,
+  CollectionPage,
+  CollectionPageEntry,
   ConnectionHandlingResult,
   ConnectionHandlingStep,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionResultValue,
-  GrafastResultsList,
+  MaterializableCollectionSpec,
   Maybe,
-  PromiseOrDirect,
-  StepOptimizeOptions,
   UnbatchedExecutionExtra,
 } from "grafast";
 import {
+  __DataStep,
   __InputListStep,
   __InputObjectStep,
   __InputStaticLeafStep,
   __ItemStep,
+  __MetaStep,
+  __RowsStep,
   __TrackedValueStep,
   access,
   arrayOfLength,
+  ConnectionStep,
   ConstantStep,
-  currentFieldStreamDetails,
+  consume,
   DEFAULT_ACCEPT_FLAGS,
   exportAs,
   first,
+  flagError,
   inspect,
-  isAsyncIterable,
+  isCurrentFieldStreamed,
   isDev,
   isPromiseLike,
   lambda,
-  maybeArraysMatch,
+  MaterializableCollectionStep,
   reverseArray,
   SafeError,
+  SinglePageCollection,
   Step,
   stepAMayDependOnStepB,
   stepAShouldTryAndInlineIntoStepB,
@@ -48,7 +54,7 @@ import type {
   PgResourceParameter,
   PgResourceUnique,
 } from "../datasource.ts";
-import type { PgExecutorContext, PgExecutorInput } from "../executor.ts";
+import type { PgExecutorContext } from "../executor.ts";
 import { PgExecutor } from "../executor.ts";
 import type {
   GetPgResourceAttributes,
@@ -88,6 +94,7 @@ import { PgSelectSingleStep } from "./pgSelectSingle.ts";
 import { pgStepBatchExecutor, pgStepBatchOptions } from "./pgStepBatch.ts";
 import type {
   MutablePgStmtCommonQueryInfo,
+  PgCollectionData,
   PgStmtCommonQueryInfo,
   PgStmtCompileQueryInfo,
   PgStmtDeferredPlaceholder,
@@ -96,9 +103,10 @@ import type {
 } from "./pgStmt.ts";
 import {
   applyCommonPaginationStuff,
-  calculateLimitAndOffsetSQLFromInfo,
+  calculateLimitAndOffsetSQL,
   getUnary,
   makeValues,
+  pgDataValue,
   PgStmtBaseStep,
 } from "./pgStmt.ts";
 import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
@@ -107,8 +115,18 @@ import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
 // they add up they become more expensive. Let's cap it at something
 // reasonable.
 const AUTO_MAX_INLINE_LEFT_JOINS = 3;
-
 const ALWAYS_ALLOWED = true;
+function pageTarget(name: string, fallback: number) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+const FIRST_PAGE_ROW_TARGET = pageTarget("DATAPLAN_PG_FIRST_PAGE_ROWS", 10_000);
+const CONTINUATION_ROW_TARGET = pageTarget(
+  "DATAPLAN_PG_CONTINUATION_PAGE_ROWS",
+  50_000,
+);
 
 export type PgSelectParsedCursorStep = Step<null | readonly any[]>;
 
@@ -123,15 +141,6 @@ const debugPlanVerbose = debugPlan.extend("verbose");
 // const debugExecuteVerbose = debugExecute.extend("verbose");
 
 const EMPTY_ARRAY: ReadonlyArray<any> = Object.freeze([]);
-const NO_ROWS = Object.freeze({
-  hasNextPage: false,
-  hasPreviousPage: false,
-  items: [],
-  cursorDetails: undefined,
-  groupDetails: undefined,
-  m: Object.create(null),
-} as PgSelectStepResult);
-
 type PgSelectPlanJoin =
   | {
       type: "cross";
@@ -139,6 +148,7 @@ type PgSelectPlanJoin =
       alias: SQL;
       attributeNames?: SQL;
       lateral?: boolean;
+      single?: boolean;
     }
   | {
       type: "inner" | "left" | "right" | "full";
@@ -147,6 +157,7 @@ type PgSelectPlanJoin =
       attributeNames?: SQL;
       conditions: SQL[];
       lateral?: boolean;
+      single?: boolean;
     };
 
 type PgSelectScopedPlanJoin<TEmbed> = PgSQLCallbackOrDirect<
@@ -307,6 +318,8 @@ export interface PgSelectOptions<
    * `resource.from`.
    */
   from?: PgSelectFromOption;
+  /** @internal Used when reconstructing an individual resource row or cloning its select. */
+  _fromPreservesResourceKeys?: boolean;
   /**
    * You should never rely on implicit order - use explicit `ORDER BY` (via
    * `$select.orderBy(...)`) instead. However, if you _are_ relying on implicit
@@ -342,36 +355,32 @@ export interface PgSelectOptions<
   _internalCloneAlias?: SQL;
 }
 
-/**
- * When finalized, we build the SQL query, queryValues, and note where to feed in
- * the relevant queryValues. This saves repeating this work at execution time.
- */
+type MakeSelectQuery = (options: {
+  pageOffset?: number;
+  pageSize?: number;
+  readKeys?: boolean;
+  resume?: boolean;
+}) => {
+  text: string;
+  rawSqlValues: SQLRawValue[];
+  identifierIndex: number | null;
+};
+
 interface QueryBuildResult {
   meta: Record<string, unknown>;
 
-  // The SQL query text
-  text: string;
-
-  // The values to feed into the query
-  rawSqlValues: SQLRawValue[];
-
-  // The `DECLARE ... CURSOR` query for @stream
-  textForDeclare?: string;
-
-  // The values to feed into the `DECLARE ... CURSOR` query
-  rawSqlValuesForDeclare?: SQLRawValue[];
-
-  // If streaming, what's the initialCount
-  streamInitialCount?: number;
-
-  // The column on the result that indicates which group the result belongs to
-  identifierIndex: number | null;
+  // Compile once the execution mode and the batch's row limit are known.
+  // Null when pagination metadata alone fully determines the result.
+  makeQuery: MakeSelectQuery | null;
+  usesIdentifiers: boolean;
+  keyStart: number;
+  keyLength: number;
+  /** The order supports forward keyset pagination across independent reads. */
+  canPaginate: boolean;
+  visibleBoundaryCount: number | null;
 
   // If last but not first, reverse order.
   shouldReverseOrder: boolean;
-
-  // For prepared queries
-  name?: string;
 
   queryValues: Array<QueryValue>;
 
@@ -386,11 +395,21 @@ interface PgSelectStepResult extends ConnectionHandlingResult<unknown> {
   hasNextPage: boolean;
   hasPreviousPage: boolean;
   /** a tuple based on what is selected at runtime */
-  items: ReadonlyArray<unknown[]> | AsyncIterable<unknown[]>;
+  items: ReadonlyArray<unknown[]>;
   cursorDetails: PgCursorDetails | undefined;
   groupDetails: PgGroupDetails | undefined;
   m: Record<string, unknown>;
 }
+
+type PgCollectionMeta = Pick<
+  PgSelectStepResult,
+  "cursorDetails" | "groupDetails" | "m"
+>;
+type PgCollection = MaterializableCollectionSpec<
+  unknown[],
+  PgCollectionData,
+  PgCollectionMeta
+>;
 
 export interface PgGroupDetails {
   readonly indicies: ReadonlyArray<{
@@ -419,7 +438,7 @@ export class PgSelectStep<
       any
     > = PgResource,
   >
-  extends PgStmtBaseStep<any>
+  extends PgStmtBaseStep<PgCollectionMeta>
   implements
     ConnectionHandlingStep<
       any,
@@ -441,8 +460,15 @@ export class PgSelectStep<
 
   isSyncAndSafe = false;
 
+  private upfrontRows = false;
+  private finalizedQueryInfo!: Omit<
+    PgSelectQueryInfo<TResource>,
+    "executionDetails"
+  >;
+
   // FROM
   private readonly from: SQL;
+  private readonly fromPreservesResourceKeys: boolean;
   private readonly hasImplicitOrder: boolean;
 
   /**
@@ -499,7 +525,7 @@ export class PgSelectStep<
   // ORDER BY
 
   private orders: Array<PgOrderSpec> = [];
-  private isOrderUnique = false;
+  private isOrderUnique: boolean | "resource" = false;
 
   // LIMIT
 
@@ -621,6 +647,7 @@ export class PgSelectStep<
 
       resource: cloneFrom.resource,
       from: cloneFrom.from,
+      _fromPreservesResourceKeys: cloneFrom.fromPreservesResourceKeys,
       ...(cloneFrom.hasImplicitOrder === false
         ? { hasImplicitOrder: cloneFrom.hasImplicitOrder }
         : {}),
@@ -741,12 +768,8 @@ export class PgSelectStep<
       _internalCloneExecutionAffinity,
     } = options;
 
-    const $streamDetails = currentFieldStreamDetails();
     this._fieldMightStream =
-      $streamDetails != null &&
-      $streamDetails !== true &&
-      !resource.isMutation &&
-      !resource.isUnique;
+      isCurrentFieldStreamed() && !resource.isMutation && !resource.isUnique;
 
     this.mode = mode ?? "normal";
 
@@ -794,6 +817,8 @@ export class PgSelectStep<
       });
 
       const ourFrom = inFrom ?? resource.from;
+      this.fromPreservesResourceKeys =
+        options._fromPreservesResourceKeys ?? ourFrom === resource.from;
       this.from = pgFromExpression(this, ourFrom, parameters, inArgs);
     }
 
@@ -925,6 +950,7 @@ export class PgSelectStep<
     }
     this.joins.push({
       type: "left",
+      single: true,
       from: remoteResource.from,
       alias,
       conditions: localAttributes.map(
@@ -943,10 +969,6 @@ export class PgSelectStep<
    */
   public join(spec: PgSelectScopedPlanJoin<this | PlantimeEmbeddable>): void {
     this.joins.push(this.scopedSQL(spec));
-  }
-
-  public getMeta(key: string) {
-    return access(this, ["m", key]);
   }
 
   /**
@@ -1096,11 +1118,11 @@ export class PgSelectStep<
     this.orders.push(validateOrderSpec(this.scopedSQL(order)));
   }
 
-  setOrderIsUnique(): void {
+  setOrderIsUnique(scope?: "resource"): void {
     if (this.locker.locked) {
       throw new Error(`${this}: cannot set order unique once plan is locked`);
     }
-    this.isOrderUnique = true;
+    if (this.isOrderUnique !== true) this.isOrderUnique = scope ?? true;
   }
 
   /**
@@ -1118,7 +1140,7 @@ export class PgSelectStep<
    * @experimental
    */
   getOrderIsUnique(): boolean {
-    return this.isOrderUnique;
+    return this.isOrderUnique !== false;
   }
 
   apply(
@@ -1141,20 +1163,26 @@ export class PgSelectStep<
     }
   }
 
+  dataHint(key: keyof PgCollectionData) {
+    return key === "hasPreviousPage"
+      ? "immediate"
+      : key === "firstItem"
+        ? "firstItem"
+        : "complete";
+  }
+
   public items() {
-    return this.withMyLayerPlan(() =>
-      this.operationPlan.cacheStep(
-        this,
-        "items",
-        "" /* Digest of our arguments */,
-        () => new PgSelectRowsStep(this),
-      ),
+    return this.operationPlan.cacheStep(
+      this,
+      "items",
+      "",
+      () => new PgSelectRowsStep(this),
     );
   }
 
   private getCursorDetails(): Step<PgCursorDetails> {
     this.needsCursor = true;
-    return access(this, "cursorDetails");
+    return access(super.getMeta(), "cursorDetails");
   }
 
   /**
@@ -1171,7 +1199,7 @@ export class PgSelectStep<
   private needsGroups = false;
   public getGroupDetails(): Step<PgGroupDetails> {
     this.needsGroups = true;
-    return access(this, "groupDetails");
+    return access(super.getMeta(), "groupDetails");
   }
 
   /**
@@ -1186,10 +1214,11 @@ export class PgSelectStep<
    * NOTE: we don't know what the values being fed in are, we must feed them to
    * the plans stored in this.identifiers to get actual values we can use.
    */
-  async execute(
+  execute(
     executionDetails: ExecutionDetails,
-  ): Promise<GrafastResultsList<PgSelectStepResult>> {
+  ): PgCollection | PromiseLike<PgCollection> {
     const {
+      batch,
       indexMap,
       count,
       values,
@@ -1197,13 +1226,12 @@ export class PgSelectStep<
     } = executionDetails;
     const {
       meta,
-      text,
-      rawSqlValues,
-      textForDeclare,
-      rawSqlValuesForDeclare,
-      identifierIndex,
-      name,
-      streamInitialCount,
+      makeQuery,
+      usesIdentifiers,
+      keyStart,
+      keyLength,
+      canPaginate,
+      visibleBoundaryCount,
       queryValues: rawQueryValues,
       shouldReverseOrder,
       first,
@@ -1211,31 +1239,16 @@ export class PgSelectStep<
       offset,
       cursorDetails,
       groupDetails,
-    } = buildTheQuery({
-      executionDetails,
-
-      // Stuff directly referencing dependency IDs
-      firstStepId: this.firstStepId,
-      lastStepId: this.lastStepId,
-      offsetStepId: this.offsetStepId,
-      afterStepId: this.afterStepId,
-      beforeStepId: this.beforeStepId,
-      applyDepIds: this.applyDepIds,
-      streamDetailsDepIds: this.streamDetailsDepIds,
-
-      // Stuff referencing dependency IDs in a nested fashion
-      placeholders: this.placeholders,
-      deferreds: this.deferreds,
-
-      // Fixed stuff that is local to us (aka "StaticInfo")
-      ...PgSelectStep.getStaticInfo(this),
-    });
+    } = buildTheQuery(this.finalizedQueryInfo, { count, values });
     const queryValuesLength = rawQueryValues.length;
-    if (first === 0 || last === 0) {
-      return arrayOfLength(count, NO_ROWS);
-    }
     const context = values[this.contextId].unaryValue();
 
+    const incremental = this.operationPlan.hasIncrementalDelivery;
+    // Ordinary reads only poll for cancellation. A native signal is needed for
+    // incremental work that can continue after the initial response.
+    const cancellation = incremental
+      ? executionDetails.abortSignal
+      : executionDetails.extra._requestContext;
     const isMutation = this.mode === "mutation" || this.hasSideEffects;
     /**
      * If we know one of the identifiers is `null`, can we skip execution?
@@ -1246,254 +1259,556 @@ export class PgSelectStep<
      */
     const isSkippable = this.mode === "normal" && !this.hasSideEffects;
 
-    if (streamInitialCount == null) {
-      const keysets: (readonly unknown[])[] = [];
-      let resultIndexes: ReadonlyArray<number | null>;
-      if (identifierIndex === null) {
-        if (isMutation) {
-          // Run them all
-          resultIndexes = indexMap((_i) => keysets.push(EMPTY_ARRAY) - 1);
-        } else {
-          // We'll add at most one keyset
-          let keysetIndex: null | number = null;
-          resultIndexes = indexMap((i) => {
-            if (
-              isSkippable &&
-              this.identifierDepIds.some(
-                (dependencyIndex) => values[dependencyIndex].at(i) == null,
-              )
-            ) {
-              // Skip!
-              return null;
-            } else {
-              if (keysetIndex === null) {
-                keysetIndex = keysets.push(EMPTY_ARRAY) - 1;
-              }
-              return keysetIndex;
-            }
-          });
-        }
+    const keysets: (readonly unknown[])[] = [];
+    let resultIndexes: ReadonlyArray<number | null>;
+    if (!usesIdentifiers) {
+      if (isMutation) {
+        // Run them all
+        resultIndexes = indexMap((_i) => keysets.push(EMPTY_ARRAY) - 1);
       } else {
-        let hasKeyset = false;
-        const queryValuesMatch =
-          getSameLengthArraysMatchFunction(queryValuesLength);
-        resultIndexes = indexMap<number | null>((i) => {
-          const queryValues: unknown[] = [];
-          for (const { dependencyIndex, codec } of rawQueryValues) {
-            let result: unknown;
-            const val = values[dependencyIndex].at(i);
-            if (val == null) {
-              if (
-                isSkippable &&
-                this.identifierDepIds.includes(dependencyIndex)
-              ) {
-                // We're using `WHERE foo = $1` and we know `$1` is null, so we know the result
-                // will yield no rows.
-                return null;
-              }
-              result = null;
-            } else {
-              result = codec.toPg(val);
+        // We'll add at most one keyset
+        let keysetIndex: null | number = null;
+        resultIndexes = indexMap((i) => {
+          if (
+            isSkippable &&
+            this.identifierDepIds.some(
+              (dependencyIndex) => values[dependencyIndex].at(i) == null,
+            )
+          ) {
+            // Skip!
+            return null;
+          } else {
+            if (keysetIndex === null) {
+              keysetIndex = keysets.push(EMPTY_ARRAY) - 1;
             }
-            queryValues.push(result);
+            return keysetIndex;
           }
-          if (!isMutation && hasKeyset) {
-            // Dedupe
-            const existingIdx = keysets.findIndex((keyset) =>
-              queryValuesMatch(queryValues, keyset),
-            );
-            if (existingIdx !== -1) {
-              return existingIdx;
-            }
-          }
-          const keysetIndex = keysets.push(queryValues) - 1;
-          hasKeyset = true;
-          return keysetIndex;
         });
       }
+    } else {
+      let hasKeyset = false;
+      const queryValuesMatch =
+        getSameLengthArraysMatchFunction(queryValuesLength);
+      resultIndexes = indexMap<number | null>((i) => {
+        const queryValues: unknown[] = [];
+        for (const { dependencyIndex, codec } of rawQueryValues) {
+          let result: unknown;
+          const val = values[dependencyIndex].at(i);
+          if (val == null) {
+            if (
+              isSkippable &&
+              this.identifierDepIds.includes(dependencyIndex)
+            ) {
+              // We're using `WHERE foo = $1` and we know `$1` is null, so we know the result
+              // will yield no rows.
+              return null;
+            }
+            result = null;
+          } else {
+            result = codec.toPg(val);
+          }
+          queryValues.push(result);
+        }
+        if (!isMutation && hasKeyset) {
+          // Dedupe
+          const existingIdx = keysets.findIndex((keyset) =>
+            queryValuesMatch(queryValues, keyset),
+          );
+          if (existingIdx !== -1) {
+            return existingIdx;
+          }
+        }
+        const keysetIndex = keysets.push(queryValues) - 1;
+        hasKeyset = true;
+        return keysetIndex;
+      });
+    }
+    // Only the JSON identifier values change across full continuation pages.
+    let resumeSize: number | undefined;
+    let resumeQuery: ReturnType<MakeSelectQuery> | undefined;
+    const fetch = async ({
+      pageOffset,
+      sliceSize,
+      keys,
+    }: {
+      pageOffset?: number;
+      sliceSize?: number;
+      keys?: (readonly unknown[] | null)[];
+    }) => {
+      cancellation.throwIfAborted();
+      if (
+        keysets.length === 0 ||
+        first === 0 ||
+        last === 0 ||
+        makeQuery === null
+      ) {
+        return arrayOfLength(count, EMPTY_ARRAY) as CollectionPageEntry<
+          unknown[]
+        >[];
+      }
+      const resume = keys !== undefined && keys.length > 0;
+      let query = resume && resumeSize === sliceSize ? resumeQuery : undefined;
+      if (query === undefined) {
+        query = makeQuery({
+          pageOffset,
+          pageSize: sliceSize,
+          readKeys: keys !== undefined,
+          resume,
+        });
+        if (resume) {
+          resumeQuery = query;
+          resumeSize = sliceSize;
+        }
+      }
+      const { text, rawSqlValues, identifierIndex } = query;
       const common = {
         store,
         text,
         rawSqlValues,
         identifierIndex,
-        name,
+        name: hash(text),
         affinity: this.executionAffinity,
         eventEmitter,
         useTransaction: isMutation,
       };
-      const executionResult =
-        keysets.length === 0
-          ? null
-          : isMutation
-            ? await this.resource.executeWithoutCache(
-                keysets.map((queryValues) => ({ context, queryValues })),
+      const values =
+        isMutation || keys !== undefined || sliceSize !== undefined
+          ? (
+              await this.resource.executeWithoutCache(
+                keysets.map((values, i) => ({
+                  context,
+                  queryValues: resume
+                    ? [
+                        ...values,
+                        ...(keys![i] ?? arrayOfLength(keyLength, null)),
+                        keys![i] !== null,
+                      ]
+                    : values,
+                })),
                 common,
               )
-            : {
-                values: await executionDetails.batch(
-                  pgStepBatchExecutor,
-                  keysets,
-                  pgStepBatchOptions(this.resource.executor, context, common),
-                ),
-              };
-      // debugExecute("%s; result: %c", this, executionResult);
+            ).values
+          : await batch(
+              pgStepBatchExecutor,
+              keysets,
+              pgStepBatchOptions(this.resource.executor, context, common),
+            );
+      // Observe each keyset failure even if the request was cancelled.
+      const rowsByKey = values.some(isPromiseLike)
+        ? await Promise.all(
+            values.map((value) =>
+              isPromiseLike(value)
+                ? Promise.resolve(value).catch(flagError)
+                : value,
+            ),
+          )
+        : values;
+      cancellation.throwIfAborted();
 
-      return indexMap((i) => {
-        const executionResultIndex = resultIndexes[i];
-        const allVals =
-          executionResultIndex === null
-            ? EMPTY_ARRAY
-            : executionResult!.values[executionResultIndex];
-        if (isPromiseLike(allVals)) {
-          // Must be an error
-          return allVals as never;
+      if (keys !== undefined) {
+        for (let i = 0; i < rowsByKey.length; i++) {
+          const rows = rowsByKey[i];
+          keys[i] = null;
+          if (!Array.isArray(rows) || rows.length === 0) continue;
+          const last = rows[rows.length - 1] as unknown[];
+          keys[i] = last.slice(keyStart, keyStart + keyLength);
+          for (const entry of rows) {
+            const row = entry as unknown[];
+            if (usesIdentifiers) row[keyStart] = row[keyStart + keyLength];
+            row.length = usesIdentifiers ? keyStart + 1 : keyStart;
+          }
         }
-        return createSelectResult(allVals, {
-          first,
-          last,
-          offset,
-          fetchOneExtra: this.fetchOneExtra,
-          shouldReverseOrder,
-          meta,
-          cursorDetails,
-          groupDetails,
-        });
-      });
-    } else {
-      if (shouldReverseOrder !== false) {
-        throw new Error("shouldReverseOrder must be false for stream");
       }
-      if (!rawSqlValuesForDeclare || !textForDeclare) {
-        throw new Error("declare query must exist for stream");
-      }
+      return indexMap((i) =>
+        resultIndexes[i] === null ? EMPTY_ARRAY : rowsByKey[resultIndexes[i]!],
+      ) as CollectionPageEntry<unknown[]>[];
+    };
 
-      let specs: readonly PgExecutorInput<any>[] | null = null;
-      if (text) {
-        specs = indexMap((i) => {
-          return {
-            // The context is how we'd handle different connections with different claims
-            context,
-            queryValues:
-              identifierIndex != null
-                ? rawQueryValues.map(({ dependencyIndex, codec }) => {
-                    const val = values[dependencyIndex].at(i);
-                    return val == null ? null : codec.toPg(val);
-                  })
-                : EMPTY_ARRAY,
-          };
-        });
+    const metadata = { m: meta, cursorDetails, groupDetails };
+    const readAll = () => {
+      const bounds = {
+        first,
+        last,
+        offset,
+        fetchOneExtra: this.fetchOneExtra,
+        visibleBoundaryCount,
+        shouldReverseOrder,
+        meta,
+        cursorDetails,
+        groupDetails,
+      };
+      return fetch({}).then((rows) =>
+        rows.map((entry) => createSelectResult(entry, bounds)),
+      );
+    };
+    if (!incremental) {
+      const source = new SinglePageCollection<
+        PgSelectStepResult,
+        unknown[],
+        PgCollectionData,
+        PgCollectionMeta
+      >(count, metadata, readAll, pgPageProjections);
+      if (isMutation) {
+        return Promise.resolve(source.loadEntries()).then(() => source);
       }
-      const initialFetchResult = specs
-        ? (
-            await this.resource.executeWithoutCache(specs, {
-              store,
-              text,
-              rawSqlValues,
-              identifierIndex,
-              eventEmitter,
-            })
-          ).values
-        : null;
+      if (this.upfrontRows) consume(source.loadEntries());
+      return source;
+    }
+    let all: Promise<PgSelectStepResult[]> | undefined;
+    const materialize = () => (all ??= readAll());
+    const usePages = canPaginate && !isMutation && !this.forceIdentity;
 
-      const streamSpecs = indexMap<PgExecutorInput<any>>((i) => {
-        return {
-          // The context is how we'd handle different connections with different claims
-          context,
-          queryValues:
-            identifierIndex != null
-              ? rawQueryValues.map(({ dependencyIndex, codec }) => {
-                  const val = values[dependencyIndex].at(i);
-                  return val == null ? val : codec.toPg(val);
-                })
-              : EMPTY_ARRAY,
+    let wantFirst = false;
+    let wantLast = false;
+    let wantMore = false;
+    let firstRows: readonly unknown[] | undefined;
+    let lastRows: readonly unknown[] | undefined;
+    let more: readonly unknown[] | undefined;
+    // A keyset page fills each open list independently. Once every open
+    // parent has had its first SQL read, firstRows is complete for the batch.
+    let opened = false;
+    let collectionMode: CollectionMode = "noPages";
+    let prefixCeiling = 0;
+    let firstProbe:
+      | {
+          size: number;
+          keys: (readonly unknown[] | null)[];
+          rows: ReturnType<typeof fetch>;
+        }
+      | undefined;
+    function probeFirst(size: number) {
+      if (firstProbe === undefined) {
+        const keys: (readonly unknown[] | null)[] = [];
+        firstProbe = {
+          size,
+          keys,
+          rows: fetch({ sliceSize: size, keys }),
         };
-      });
-      const streams = (
-        await this.resource.executeStream(streamSpecs, {
-          text: textForDeclare,
-          rawSqlValues: rawSqlValuesForDeclare,
-          identifierIndex,
-          eventEmitter,
-        })
-      ).streams;
-
-      return streams.map((iterable, idx) => {
-        if (!isAsyncIterable(iterable)) {
-          // Must be an error
-          return iterable as never;
+      }
+      return firstProbe;
+    }
+    let finishPrimary: (() => Promise<void>) | undefined;
+    const collection = {
+      meta: metadata,
+      onPrepare: ({ mode, dataKeys, maxPrefixLength }) => {
+        collectionMode = mode;
+        prefixCeiling = maxPrefixLength;
+        wantFirst = dataKeys.has("firstItem");
+        wantLast = dataKeys.has("lastItem");
+        wantMore = dataKeys.has("hasNextPage");
+        // Queue ordinary sibling reads together. Page and data consumers
+        // observe the same promise, including a failure after cancellation.
+        if (this.upfrontRows && mode === "materializeOnly") {
+          consume(materialize());
         }
-        if (!initialFetchResult) {
-          return {
-            hasNextPage: false,
-            hasPreviousPage: false,
-            items: iterable,
-            cursorDetails,
-            groupDetails,
-            m: meta,
-          };
+      },
+      getFirstPage({ requiredPrefixLength, targetItemCount }) {
+        opened = true;
+        if (collectionMode === "materializeOnly") {
+          return materialize().then((entries) => ({
+            results: entries.map(materializedItems),
+            next: false as const,
+          }));
         }
+        let offset = 0;
+        let keys: (readonly unknown[] | null)[] = [];
+        const closed = arrayOfLength(count, false);
+        let open = count;
+        const lastSeen = wantLast ? arrayOfLength(count, null) : null;
+        const moreSeen = wantMore ? arrayOfLength(count, false) : null;
+        type Page = CollectionPage<unknown[]>;
+        let pending: Promise<Page> | undefined;
+        let buffered: Promise<Page> | undefined;
 
-        // Munge the initialCount records into the streams
-        const innerIterator = iterable[Symbol.asyncIterator]();
-
-        let i = 0;
-        let done = false;
-        const l = initialFetchResult[idx].length;
-        const mergedGenerator: AsyncGenerator<PromiseOrDirect<unknown[]>> = {
-          async [Symbol.asyncDispose]() {
-            await this.return(undefined);
-          },
-          next() {
-            if (done) {
-              return Promise.resolve({ value: undefined, done });
-            } else if (i < l) {
-              return Promise.resolve({
-                value: initialFetchResult[idx][i++],
-                done,
-              });
-            } else if (streamInitialCount != null && l < streamInitialCount) {
-              done = true;
-              const r = innerIterator.return?.();
-              return r ?? Promise.resolve({ value: undefined, done });
-            } else {
-              return innerIterator.next();
+        const page = (
+          results: CollectionPageEntry<unknown[]>[],
+          size: number,
+          terminal: boolean,
+          lookahead = false,
+        ): Page => {
+          if (open === 0)
+            return { results: arrayOfLength(count, null), next: false };
+          for (let i = 0; i < count; i++) {
+            if (closed[i]) {
+              results[i] = null;
+              continue;
             }
-          },
-          return(value) {
-            done = true;
-            const r = innerIterator.return?.(value);
-            return r ?? Promise.resolve({ value: undefined, done });
-          },
-          throw(e) {
-            done = true;
-            const r = innerIterator.throw?.(e);
-            return r ?? Promise.resolve({ value: undefined, done });
-          },
-          [Symbol.asyncIterator]() {
-            return this;
-          },
+            let entry = results[i];
+            if (Array.isArray(entry)) {
+              if (lookahead && entry.length > size) {
+                moreSeen![i] = true;
+                entry = results[i] = entry.slice(0, size);
+              }
+              if (lastSeen !== null && entry.length > 0) {
+                lastSeen[i] = entry[entry.length - 1];
+              }
+              if (!terminal && entry.length === size) continue;
+            } else {
+              if (lastSeen !== null) lastSeen[i] = entry;
+              if (moreSeen !== null) moreSeen[i] = entry;
+            }
+            closed[i] = true;
+            open--;
+          }
+          if (open === 0) {
+            if (lastSeen !== null) lastRows = lastSeen;
+            if (moreSeen !== null) more ??= moreSeen;
+          }
+          return { results, next: open === 0 ? false : next };
         };
-        return {
-          hasNextPage: false,
-          hasPreviousPage: false,
-          items: mergedGenerator,
-          cursorDetails,
-          groupDetails,
-          m: meta,
+        const failOpen = (error: Error) => {
+          if (open === 0) return;
+          const failure = flagError(error);
+          if (wantFirst)
+            firstRows ??= indexMap((i) => (closed[i] ? null : failure));
+          if (moreSeen !== null) {
+            more ??= indexMap((i) =>
+              closed[i] || first == null || first === 0 ? moreSeen[i] : failure,
+            );
+          }
+          if (lastSeen !== null)
+            lastRows ??= indexMap((i) => (closed[i] ? lastSeen[i] : failure));
+          open = 0;
         };
-      });
+        const read = (
+          prefix: number | null,
+          target: number | null,
+        ): Promise<Page> => {
+          const drain = target === Infinity;
+          if (
+            !usePages ||
+            (offset === 0 &&
+              (all !== undefined || (drain && firstProbe === undefined)))
+          ) {
+            return materialize().then((results) => {
+              if (wantMore)
+                more ??= results.map((r) => pgDataValue(r, "hasNextPage"));
+              if (wantFirst)
+                firstRows ??= results.map((r) => pgDataValue(r, "firstItem"));
+              return page(results.map(materializedItems), Infinity, true);
+            });
+          }
+          const remaining = (first ?? Infinity) - offset;
+          // The SQL limit applies per parent, but the target covers the batch.
+          const rowTarget =
+            target ??
+            (offset === 0 ? FIRST_PAGE_ROW_TARGET : CONTINUATION_ROW_TARGET);
+          // A keyed read may already have started the prepared prefix. Hand
+          // all its visible rows to Grafast before resuming from its last key.
+          const probeSize = offset === 0 ? firstProbe?.size : undefined;
+          const size = Math.min(
+            probeSize ?? prefix ?? Math.max(1, Math.ceil(rowTarget / count)),
+            remaining,
+          );
+          if (size === 0)
+            return Promise.resolve(
+              page(arrayOfLength(count, EMPTY_ARRAY), 0, true),
+            );
+          const terminal =
+            size === remaining || (drain && probeSize === undefined);
+          const start = offset;
+          offset += size;
+          const lookahead =
+            terminal &&
+            first != null &&
+            wantMore &&
+            (probeSize === undefined ? more === undefined : probeSize > size);
+          const sliceSize =
+            size === Infinity ? undefined : size + (lookahead ? 1 : 0);
+          let rows: ReturnType<typeof fetch>;
+          if (start === 0 && wantFirst && sliceSize !== undefined) {
+            const probe = probeFirst(sliceSize);
+            keys = probe.keys;
+            rows = probe.rows;
+          } else {
+            rows = fetch({ sliceSize, keys });
+          }
+          return rows.then((entries) => {
+            if (start === 0) firstProbe = undefined;
+            // SQL applies the limit separately to every keyset, so this read
+            // establishes the first row (or exhaustion) for every parent.
+            if (start === 0 && wantFirst)
+              firstRows ??= entries.map((entry) =>
+                Array.isArray(entry) ? (entry[0] ?? null) : entry,
+              );
+            const prefixPage = page(entries, size, terminal, lookahead);
+            if (drain && prefixPage.next !== false) {
+              // Graceful materialization can join an already-issued prefix.
+              return read(null, Infinity).then((tail) => ({
+                results: prefixPage.results.map((head, i) => {
+                  const rest = tail.results[i];
+                  return Array.isArray(head) && Array.isArray(rest)
+                    ? head.concat(rest)
+                    : (rest ?? head);
+                }),
+                next: false as const,
+              }));
+            }
+            return prefixPage;
+          });
+        };
+        if (wantLast) {
+          finishPrimary = async () => {
+            try {
+              if (pending !== undefined) await pending;
+              if (open > 0 && buffered === undefined)
+                buffered = read(null, Infinity);
+              await buffered;
+            } catch (error) {
+              // Preserve previously closed parents' last items. A page
+              // consumer still observes the rejection from its own read.
+              failOpen(error as Error);
+            }
+          };
+        }
+        function next(options: { readonly targetItemCount: number | null }) {
+          return fetchPage(null, options.targetItemCount);
+        }
+        function fetchPage(
+          prefix: number | null,
+          target: number | null,
+        ): Page | Promise<Page> {
+          if (buffered !== undefined) return buffered;
+          if (prefix === 0 && target !== Infinity)
+            return { results: arrayOfLength(count, EMPTY_ARRAY), next };
+          // Infinity requests materialization even when the prefix minimum is 0.
+          const result = read(prefix, target).then(
+            (page) => {
+              pending = undefined;
+              return page;
+            },
+            (error) => {
+              pending = undefined;
+              failOpen(error);
+              throw error;
+            },
+          );
+          pending = result;
+          return result;
+        }
+        return fetchPage(requiredPrefixLength, targetItemCount);
+      },
+      getData(key) {
+        return readData(key) as never;
+      },
+    } satisfies MaterializableCollectionSpec<
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >;
+    // Mutations execute as part of their step, even if no rows are selected.
+    return isMutation ? materialize().then(() => collection) : collection;
+
+    function readData(key: keyof PgCollectionData) {
+      if (key === "firstItem" && firstRows !== undefined) return firstRows;
+      if (key === "lastItem" && lastRows !== undefined) return lastRows;
+      if (key === "hasNextPage" && more !== undefined) return more;
+      if (
+        collectionMode === "materializeOnly" ||
+        collectionMode === "noPages" ||
+        !usePages ||
+        all !== undefined ||
+        last != null ||
+        visibleBoundaryCount !== null
+      ) {
+        return materialize().then((results) =>
+          results.map((result) => pgDataValue(result, key)),
+        );
+      }
+      if (
+        key === "hasPreviousPage" ||
+        (key === "hasNextPage" && (first == null || first === 0))
+      ) {
+        return arrayOfLength(
+          count,
+          key === "hasPreviousPage" && (offset ?? 0) > 0,
+        );
+      }
+      if (key === "hasNextPage" || key === "firstItem") {
+        const start = key === "hasNextPage" ? first! : 0;
+        let probe: ReturnType<typeof fetch>;
+        if (key === "firstItem" && firstProbe !== undefined) {
+          probe = firstProbe.rows;
+        } else if (key === "firstItem" && !opened) {
+          const prefix = Math.min(
+            first ?? Infinity,
+            Math.max(prefixCeiling, 1),
+          );
+          const size =
+            prefix +
+            (prefix === first && wantMore && more === undefined ? 1 : 0);
+          probe = probeFirst(size).rows;
+        } else {
+          probe = fetch({ pageOffset: start, sliceSize: 1 });
+        }
+        return probe.then((rows) => {
+          const values = rows.map((entry) =>
+            Array.isArray(entry)
+              ? key === "hasNextPage"
+                ? entry.length > 0
+                : (entry[0] ?? null)
+              : entry,
+          );
+          return key === "hasNextPage"
+            ? (more ??= values)
+            : (firstRows ??= values);
+        });
+      }
+      if (finishPrimary !== undefined)
+        return finishPrimary().then(() => lastRows!);
+      return materialize().then((rows) =>
+        rows.map((entry) => pgDataValue(entry, key)),
+      );
     }
   }
 
   public finalize(): void {
-    // In case we have any lock actions in future:
     this.lock();
+    // A native connection guarded solely by this select's synchronous meta
+    // exists whenever the select succeeds. Its ordinary nodes/edges already
+    // need the rows in this phase. Keep conditional or deferred reads lazy.
+    this.upfrontRows = this.dependents.some(({ step }) => {
+      if (
+        !(step instanceof __RowsStep) ||
+        step.polymorphicPaths !== null ||
+        step.implicitSideEffectStep !== this.implicitSideEffectStep
+      ) {
+        return false;
+      }
+      if (step.layerPlan === this.layerPlan) return true;
+      const reason = step.layerPlan.reason;
+      if (
+        reason.type !== "nullableBoundary" ||
+        reason.parentLayerPlan !== this.layerPlan ||
+        !(reason.parentStep instanceof ConnectionStep)
+      ) {
+        return false;
+      }
+      const connection = reason.parentStep;
+      return (
+        connection.dependencyCount === 1 &&
+        this.dependents.some(
+          ({ step: meta }) =>
+            meta instanceof __MetaStep &&
+            meta.dependents.some(({ step }) => step === connection),
+        )
+      );
+    });
+    this.finalizedQueryInfo = {
+      // Stuff directly referencing dependency IDs
+      firstStepId: this.firstStepId,
+      lastStepId: this.lastStepId,
+      offsetStepId: this.offsetStepId,
+      afterStepId: this.afterStepId,
+      beforeStepId: this.beforeStepId,
+      applyDepIds: this.applyDepIds,
 
-    // Now we need to be able to mess with ourself, but be sure to lock again
-    // at the end.
-    this.locker.locked = false;
+      // Stuff referencing dependency IDs in a nested fashion
+      placeholders: this.placeholders,
+      deferreds: this.deferreds,
 
-    this.locker.locked = true;
+      ...PgSelectStep.getStaticInfo(this),
+    };
 
     super.finalize();
   }
@@ -1520,6 +1835,13 @@ export class PgSelectStep<
 
       // Check FROM matches
       if (p.resource !== this.resource) {
+        return false;
+      }
+
+      if (
+        p.fromPreservesResourceKeys !== this.fromPreservesResourceKeys ||
+        p.isOrderUnique !== this.isOrderUnique
+      ) {
         return false;
       }
 
@@ -1661,10 +1983,6 @@ export class PgSelectStep<
         return false;
       }
 
-      if (!maybeArraysMatch(this.streamDetailsDepIds, p.streamDetailsDepIds)) {
-        return false;
-      }
-
       // Check JOINs match
       if (
         !arraysMatch(this.joins, p.joins, (a, b) =>
@@ -1697,6 +2015,7 @@ export class PgSelectStep<
 
   /** @internal */
   public deduplicatedWith(replacement: PgSelectStep<TResource>): void {
+    replacement._fieldMightStream ||= this._fieldMightStream;
     if (
       typeof this.symbol === "symbol" &&
       typeof replacement.symbol === "symbol"
@@ -1992,32 +2311,16 @@ export class PgSelectStep<
     }
   }
 
-  private streamDetailsDepIds: number[] | null = [];
-  addStreamDetails(
-    $details: Step<ExecutionDetailsStream | null> | false | null,
-  ) {
-    if ($details) {
-      this.streamDetailsDepIds?.push(this.addUnaryDependency($details));
-    } else {
-      // Explicitly disable streaming
-      this.streamDetailsDepIds = null;
-    }
+  setMightStream() {
+    this._fieldMightStream = true;
   }
 
   mightHaveStream() {
-    if (this._fieldMightStream) return true;
-    if (this.streamDetailsDepIds != null && this.streamDetailsDepIds.length > 0)
-      return true;
-    return false;
+    return this._fieldMightStream;
   }
 
-  optimize(options: StepOptimizeOptions): Step {
+  optimize(): Step {
     const mightHaveStream = this.mightHaveStream();
-    if (options.stream && !mightHaveStream) {
-      throw new Error(
-        `Inconsistency: we didn't think we might have a stream, but optimize says we might!`,
-      );
-    }
 
     // In case we have any lock actions in future:
     this.lock();
@@ -2104,10 +2407,8 @@ export class PgSelectStep<
         const $details = $pgSelect.getMeta(
           identifier,
         ) as Step<PgSelectInlineViaJoinDetails>;
-        return lambda(
-          [$details, $pgSelectSingle],
-          pgInlineViaJoinTransform,
-          true,
+        return new PgInlineCollectionStep(
+          lambda([$details, $pgSelectSingle], pgInlineViaJoinTransform, true),
         );
       } else {
         /*
@@ -2151,10 +2452,8 @@ export class PgSelectStep<
             identifier,
           ) as Step<PgSelectInlineViaSubqueryDetails>;
 
-          return lambda(
-            [$details, $__item],
-            pgInlineViaSubqueryTransform,
-            true,
+          return new PgInlineCollectionStep(
+            lambda([$details, $__item], pgInlineViaSubqueryTransform, true),
           );
         }
       }
@@ -2330,6 +2629,44 @@ export class PgSelectStep<
   static getStaticInfo<
     TResource extends PgResource<any, any, any, any, any, any, any>,
   >($source: PgSelectStep<TResource>): StaticInfo<TResource> {
+    // A boundary-only query is safe only when no selection needs page rows.
+    // Derive the requested boundaries from the actual GMC selections, since
+    // multiple connection fields can share this producer.
+    let pageRequirements: PgSelectQueryInfo["pageRequirements"] = null;
+    if (
+      $source.mode === "normal" &&
+      !$source.hasSideEffects &&
+      $source.dependents.length > 0
+    ) {
+      let start = false;
+      let end = false;
+      let next = false;
+      let needsRows = false;
+      for (const { step } of $source.dependents) {
+        if (step instanceof __DataStep) {
+          if (step.key === "firstItem") start = true;
+          else if (step.key === "lastItem") end = true;
+          else if (step.key === "hasNextPage") next = true;
+        } else if (!(step instanceof __MetaStep)) {
+          needsRows = true;
+          break;
+        }
+      }
+      if (!needsRows) {
+        const staticBounds = [
+          $source.firstStepId,
+          $source.lastStepId,
+          $source.offsetStepId,
+          $source.beforeStepId,
+          $source.afterStepId,
+        ].every(
+          (id) =>
+            id === null ||
+            $source.getDepOptions(id).step instanceof ConstantStep,
+        );
+        pageRequirements = { start, end, next, staticBounds };
+      }
+    }
     return {
       sourceStepDescription: `PgSelectStep[${$source.id}]`,
       forceIdentity: $source.forceIdentity,
@@ -2344,6 +2681,7 @@ export class PgSelectStep<
       orders: $source.orders,
       selects: $source.selects,
       fetchOneExtra: $source.fetchOneExtra,
+      pageRequirements,
       isOrderUnique: $source.isOrderUnique,
       isUnique: $source.isUnique,
       isSimpleUnique:
@@ -2359,6 +2697,7 @@ export class PgSelectStep<
         !$source.fetchOneExtra,
       conditions: $source.conditions,
       from: $source.from,
+      fromPreservesResourceKeys: $source.fromPreservesResourceKeys,
       joins: $source.joins,
       needsCursor: $source.needsCursor,
       needsGroups: $source.needsGroups,
@@ -2375,7 +2714,8 @@ export class PgSelectStep<
 
 export class PgSelectRowsStep<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
-> extends Step {
+> extends __RowsStep<any> {
+  declare readonly _dataType: readonly any[];
   static $$export = {
     moduleName: "@dataplan/pg",
     exportName: "PgSelectRowsStep",
@@ -2384,33 +2724,19 @@ export class PgSelectRowsStep<
   public isSyncAndSafe = false;
 
   constructor($pgSelect: PgSelectStep<TResource>) {
-    super();
-    this.addStrongDependency($pgSelect);
+    super($pgSelect);
   }
 
   public getClassStep(): PgSelectStep<TResource> {
     return this.getDepOptions<PgSelectStep<TResource>>(0).step;
   }
 
+  getMeta(key: string) {
+    return this.getClassStep().getMeta(key);
+  }
+
   listItem(itemPlan: Step) {
     return this.getClassStep().listItem(itemPlan);
-  }
-
-  public deduplicate(_peers: readonly Step[]) {
-    // We don't have any properties, and dependencies is already checked, so we're the same as our kin.
-    return _peers;
-  }
-
-  optimize() {
-    if (this.getClassStep().mightHaveStream()) {
-      this.cloneStreams = true;
-    }
-    return this;
-  }
-
-  execute(executionDetails: ExecutionDetails) {
-    const pgSelect = executionDetails.values[0];
-    return executionDetails.indexMap((i) => pgSelect.at(i).items);
   }
 }
 
@@ -2447,43 +2773,55 @@ function joinMatches(
   }
 }
 
-/**
- * Apply a default order in case our default is not unique.
- */
+function resultPreservesResourceKeys(
+  info: Pick<PgSelectQueryInfo, "fromPreservesResourceKeys" | "joins">,
+) {
+  return (
+    info.fromPreservesResourceKeys &&
+    info.joins.every((join) => join.single === true)
+  );
+}
+
 function makeOrderUniqueIfPossible<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(info: MutablePgSelectQueryInfo<TResource>): void {
   // Never re-order aggregates
   if (info.mode === "aggregate") return;
   // If we're already uniquely ordered, no need to order
-  if (info.isOrderUnique) return;
+  if (info.isOrderUnique !== false) return;
   // No need to order a unique record
   if (info.isUnique) return;
-  const {
-    alias,
-    resource: {
-      uniques,
-      codec: { attributes },
-    },
-  } = info;
-  const unique = (uniques as PgResourceUnique[])[0];
-  // Nothing unique to order by
-  if (unique == null) return;
-
-  const firstDirection = info.orders[0]?.direction ?? "ASC";
-
-  for (const c of unique.attributes) {
-    // A callback can transform the attribute into a non-unique expression.
-    if (info.orders.some((order) => order.attribute === c && !order.callback)) {
-      continue;
+  const { resource, orders } = info;
+  const identifiers = resource.identifiers;
+  const defaultKey: PgResourceUnique | undefined = resource.uniques[0];
+  if (defaultKey === undefined) return;
+  if (orders.length === 0) {
+    for (const attribute of defaultKey.attributes)
+      orders.push({ attribute, direction: "ASC" });
+    if (identifiers.includes(defaultKey)) {
+      info.isOrderUnique = "resource";
+      return;
     }
-    info.orders.push({
-      fragment: sql`${alias}.${sql.identifier(c as string)}`,
-      codec: attributes![c].codec,
-      direction: firstDirection,
-    });
   }
-  info.isOrderUnique = true;
+  const includesAttribute = (name: string) =>
+    orders.some((order) => order.attribute === name && !order.callback);
+  if (
+    orders.length > 0 &&
+    identifiers.some((key) => key.attributes.every(includesAttribute))
+  ) {
+    info.isOrderUnique = "resource";
+    return;
+  }
+  const identifier = identifiers.find((key) => key.isPrimary) ?? identifiers[0];
+  // Retain the default ordering even when it cannot safely resume a page.
+  const orderKey: PgResourceUnique | undefined =
+    identifier ?? resource.uniques[0];
+  if (orderKey == null) return;
+  const direction = orders[0]?.direction ?? "ASC";
+  for (const attribute of orderKey.attributes) {
+    if (!includesAttribute(attribute)) orders.push({ attribute, direction });
+  }
+  info.isOrderUnique = identifier === undefined ? false : "resource";
 }
 
 export function pgSelect<
@@ -2918,7 +3256,9 @@ export function getFragmentAndCodecFromOrder(
         }
       }
     }
-    const colIsNullable = !col.notNull && !colCodec.notNull;
+    // A domain's not-null check does not exclude stored SQL nulls.
+    const colIsNullable =
+      !!colCodec.domainOfCodec || (!col.notNull && !colCodec.notNull);
     let colFrag: SQL;
     if (colVia) {
       // TODO: consider solving this with a subquery.
@@ -3006,13 +3346,14 @@ interface PgSelectQueryInfo<
   readonly isSimpleUnique: boolean;
   readonly joinAsLateral: boolean;
   /** Is the order that was established at planning time unique? */
-  readonly isOrderUnique: boolean;
+  readonly isOrderUnique: boolean | "resource";
   readonly fixedPlaceholderValues: ReadonlyMap<symbol, SQL>;
   readonly _symbolSubstitutes: ReadonlyMap<symbol, symbol>;
   readonly needsGroups: boolean;
 
   readonly selects: ReadonlyArray<SQL>;
   readonly from: SQL;
+  readonly fromPreservesResourceKeys: boolean;
   readonly joins: ReadonlyArray<PgSelectPlanJoin>;
   readonly conditions: ReadonlyArray<SQL>;
   readonly orders: ReadonlyArray<PgOrderSpec>;
@@ -3022,23 +3363,51 @@ interface PgSelectQueryInfo<
   >;
   readonly meta: { readonly [key: string]: any };
 
-  readonly streamDetailsDepIds: null | readonly number[];
+  readonly pageRequirements: {
+    start: boolean;
+    end: boolean;
+    next: boolean;
+    staticBounds: boolean;
+  } | null;
 }
 
 type CoreInfo<TResource extends PgResource<any, any, any, any, any, any, any>> =
   Readonly<Omit<PgSelectQueryInfo<TResource>, "placeholders" | "deferreds">>;
 
+function cursorPosition<
+  TResource extends PgResource<any, any, any, any, any, any, any>,
+>(info: MutablePgSelectQueryInfo<TResource>): SQL {
+  const ordering =
+    info.orders.length === 0
+      ? sql`partition by 1`
+      : calculateOrderBySQL({
+          reverse: false,
+          orders: info.orders,
+          alias: info.alias,
+          codec: info.resource.codec,
+        });
+  return sql`row_number() over (${ordering})`;
+}
+
+/** A legacy value cursor on a collection now using positional cursors.
+ * Apply its boundary after numbering, so returned positions stay absolute. */
+interface LegacyCursorWindow {
+  position: SQL;
+  conditions: SQL[];
+}
+
 interface MutablePgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     MutablePgStmtCommonQueryInfo {
+  legacyCursorWindow: LegacyCursorWindow | null;
   readonly selects: Array<SQL>;
   readonly joins: Array<PgSelectPlanJoin>;
   readonly conditions: Array<SQL>;
   readonly orders: Array<PgOrderSpec>;
   readonly groups: Array<PgGroupSpec>;
   readonly havingConditions: Array<SQL>;
-  isOrderUnique: boolean;
+  isOrderUnique: boolean | "resource";
   readonly relationJoins: Map<keyof GetPgResourceRelations<TResource>, SQL>;
   readonly meta: Record<string, any>;
   readonly groupIndicies: Array<{
@@ -3051,15 +3420,20 @@ interface ResolvedPgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     ResolvedPgStmtCommonQueryInfo {
+  readonly legacyCursorWindow: LegacyCursorWindow | null;
   readonly groups: ReadonlyArray<PgGroupSpec>;
   readonly havingConditions: ReadonlyArray<SQL>;
 }
 
 function buildTheQueryCore<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
->(rawInfo: CoreInfo<TResource>) {
+>(
+  rawInfo: Omit<CoreInfo<TResource>, "executionDetails">,
+  executionDetails: PgStmtCommonQueryInfo["executionDetails"],
+) {
   const info: MutablePgSelectQueryInfo<TResource> = {
     ...rawInfo,
+    executionDetails,
 
     // Make mutable:
     selects: [...rawInfo.selects],
@@ -3072,6 +3446,7 @@ function buildTheQueryCore<
     meta: { __proto__: null, ...rawInfo.meta },
 
     // Will be populated by applyConditionFromCursor
+    legacyCursorWindow: null,
     cursorLower: null,
     cursorUpper: null,
     cursorDigest: null,
@@ -3095,7 +3470,7 @@ function buildTheQueryCore<
   }
 
   const meta = info.meta;
-  const queryBuilder: PgSelectQueryBuilder & SQLable = {
+  const makeBuilder = (): PgSelectQueryBuilder & SQLable => ({
     mode: info.mode,
     alias: info.alias,
     [$$toSQL]() {
@@ -3119,12 +3494,12 @@ function buildTheQueryCore<
         // Maybe later we can use it in the aggregates themself - e.g. `array_agg(... order by <blah>)`
       }
     },
-    setOrderIsUnique() {
-      info.isOrderUnique = true;
+    setOrderIsUnique(scope) {
+      if (info.isOrderUnique !== true) info.isOrderUnique = scope ?? true;
     },
     /** @experimental */
     getOrderIsUnique() {
-      return info.isOrderUnique;
+      return info.isOrderUnique !== false;
     },
     singleRelation(relationIdentifier) {
       // NOTE: this is almost an exact copy of the same method on PgSelectStep,
@@ -3162,6 +3537,7 @@ function buildTheQueryCore<
       }
       info.joins.push({
         type: "left",
+        single: true,
         from: remoteResource.from,
         alias,
         conditions: localAttributes.map(
@@ -3218,44 +3594,30 @@ function buildTheQueryCore<
     havingBuilder() {
       return new PgCondition(this, true);
     },
-  };
+  });
 
   const { count, values } = info.executionDetails;
-  let stream: ExecutionDetailsStream | null = null;
-  if (info.executionDetails.stream != null) {
-    stream = info.executionDetails.stream;
-  } else if (
-    rawInfo.streamDetailsDepIds != null &&
-    rawInfo.streamDetailsDepIds.length > 0
-  ) {
-    for (const depId of rawInfo.streamDetailsDepIds) {
-      const deets = values[depId].unaryValue() as ExecutionDetailsStream | null;
-      if (deets == null) {
-        // Null wins
-        stream = null;
-        break;
+  if (info.applyDepIds.length > 0) {
+    const builder = makeBuilder();
+    for (const applyDepId of info.applyDepIds) {
+      const val = values[applyDepId].unaryValue();
+      if (Array.isArray(val)) {
+        val.forEach((v) => v?.(builder));
       } else {
-        if (stream == null) {
-          stream = { ...deets };
-        } else if (deets.initialCount > stream.initialCount) {
-          // Higher initial count wins
-          stream.initialCount = deets.initialCount;
-        }
+        val?.(builder);
       }
-    }
-  }
-
-  for (const applyDepId of info.applyDepIds) {
-    const val = values[applyDepId].unaryValue();
-    if (Array.isArray(val)) {
-      val.forEach((v) => v?.(queryBuilder));
-    } else {
-      val?.(queryBuilder);
     }
   }
 
   // beforeLock("orderBy"): Now the runtime orders/etc have been added, mutate `orders` to be unique
   makeOrderUniqueIfPossible(info);
+
+  // A key on the base relation cannot identify copies introduced by a
+  // replacement FROM or a multiplying join. Keep the requested ordering for
+  // materialization and number the actual result when a public cursor is used.
+  if (info.isOrderUnique === "resource") {
+    info.isOrderUnique = resultPreservesResourceKeys(info);
+  }
 
   // afterLock("orderBy"): Now the runtime orders/etc have been performed,
 
@@ -3263,19 +3625,35 @@ function buildTheQueryCore<
   const before = getUnary<any[] | null>(values, info.beforeStepId);
 
   if (info.needsCursor || after != null || before != null) {
-    info.cursorDigest = getOrderByDigest(info);
+    const digest = getOrderByDigest(info);
+    info.cursorDigest =
+      info.orders.length > 0 &&
+      !info.isOrderUnique &&
+      info.resource.uniques.length > 0
+        ? `position-${digest}`
+        : digest;
   }
-  // PERF: only calculate this if needed
-  const { sql: trueOrderBySQL } = buildOrderBy(info, false);
+
+  if (
+    info.cursorDigest?.startsWith("position-") &&
+    ((after != null && after[0] !== info.cursorDigest) ||
+      (before != null && before[0] !== info.cursorDigest))
+  ) {
+    info.legacyCursorWindow = {
+      position: cursorPosition(info),
+      conditions: [],
+    };
+  }
+
   if (info.cursorIndicies) {
     // PERF: calculate cursorDigest here instead?
-    if (info.orders.length > 0) {
+    if (info.orders.length > 0 && !info.cursorDigest?.startsWith("position-")) {
       for (const o of info.orders) {
-        const { fragment: frag, codec } = getFragmentAndCodecFromOrder(
-          info.alias,
-          o,
-          info.resource.codec,
-        );
+        const {
+          fragment: frag,
+          codec,
+          isNullable,
+        } = getFragmentAndCodecFromOrder(info.alias, o, info.resource.codec);
         info.cursorIndicies.push({
           index: selectAndReturnIndex(
             codec.castFromPg
@@ -3283,14 +3661,15 @@ function buildTheQueryCore<
               : sql`${frag}::text`,
           ),
           codec,
+          nullable: info.isOrderUnique && isNullable,
         });
       }
     } else {
-      // No ordering; so use row number
+      // A materialized collection without a total order uses positional cursors.
+      const position =
+        info.legacyCursorWindow?.position ?? cursorPosition(info);
       info.cursorIndicies.push({
-        index: selectAndReturnIndex(
-          sql`(row_number() over (partition by 1))::text`,
-        ),
+        index: selectAndReturnIndex(sql`(${position})::text`),
         codec: TYPES.int,
       });
     }
@@ -3328,24 +3707,20 @@ function buildTheQueryCore<
 
   return {
     count,
-    trueOrderBySQL,
     info,
-    stream,
     meta,
   };
 }
 
 function buildTheQuery<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
->(rawInfo: Readonly<PgSelectQueryInfo<TResource>>): QueryBuildResult {
-  const {
-    placeholders,
-    deferreds,
-    fixedPlaceholderValues,
-    _symbolSubstitutes,
-  } = rawInfo;
-  const { count, trueOrderBySQL, info, stream, meta } = runtimeScopedSQL(() =>
-    buildTheQueryCore(rawInfo),
+>(
+  rawInfo: Omit<PgSelectQueryInfo<TResource>, "executionDetails">,
+  executionDetails: PgStmtCommonQueryInfo["executionDetails"],
+): QueryBuildResult {
+  const { placeholders, deferreds, fixedPlaceholderValues } = rawInfo;
+  const { count, info, meta } = runtimeScopedSQL(() =>
+    buildTheQueryCore(rawInfo, executionDetails),
   );
 
   const {
@@ -3362,98 +3737,73 @@ function buildTheQuery<
     groupIndicies,
   } = info;
 
-  const combinedInfo = {
-    ...info,
-    // Merge things necessary only for query building back in
-    placeholders,
-    deferreds,
-    fixedPlaceholderValues,
-    _symbolSubstitutes,
-  };
-
   const {
     queryValues,
     placeholderValues,
     identifiersSymbol,
     identifiersAlias,
-  } = makeValues(combinedInfo, name);
+  } = makeValues({ executionDetails, placeholders, deferreds }, name);
 
   // Handle fixed placeholder values
   for (const [key, value] of fixedPlaceholderValues) {
     placeholderValues.set(key, value);
   }
-  const forceOrder = (stream && info.shouldReverseOrder) || false;
-
-  const makeQuery = ({
-    limit,
-    offset,
-    options,
-  }: {
-    limit?: number;
-    offset?: number;
-    options?: Parameters<typeof sql.compile>[1];
-  } = {}): {
-    text: string;
-    rawSqlValues: SQLRawValue[];
-    identifierIndex: number | null;
-  } => {
-    if (
-      queryValues.length > 0 ||
-      (count !== 1 && (forceIdentity || hasSideEffects))
-    ) {
-      const extraSelects: SQL[] = [];
-
-      const identifierIndexOffset =
-        extraSelects.push(sql`${identifiersAlias}.idx`) - 1;
-      // PERF: try and re-use existing trueOrderBySQL selection?
-      const rowNumberIndexOffset =
-        forceOrder || limit != null || offset != null
-          ? extraSelects.push(
-              sql`row_number() over (${sql.indent(trueOrderBySQL)})`,
-            ) - 1
-          : -1;
-
-      const { sql: baseQuery, extraSelectIndexes } = buildQuery(info, {
-        extraSelects,
-        forceOrder,
-      });
-      const identifierIndex = extraSelectIndexes[identifierIndexOffset];
-
-      const rowNumberIndex =
-        rowNumberIndexOffset >= 0
-          ? extraSelectIndexes[rowNumberIndexOffset]
-          : null;
-      const innerWrapper = sql.identifier(Symbol("stream_wrapped"));
-
-      /*
-       * This wrapper around the inner query is for @stream:
-       *
-       * - stream must be in the correct order, so if we have
-       *   `shouldReverseOrder` then we must reverse the order
-       *   ourselves here;
-       * - stream can have an `initialCount` - we want to satisfy all
-       *   `initialCount` records from _each identifier group_ before we then
-       *   resolve the remaining records.
-       *
-       * NOTE: if neither of the above cases apply then we can skip this,
-       * even for @stream.
-       */
-      const wrappedInnerQuery =
-        rowNumberIndex != null ||
-        limit != null ||
-        (offset != null && offset > 0)
-          ? sql`select *\nfrom (${sql.indent(
-              baseQuery,
-            )}) ${innerWrapper}\norder by ${innerWrapper}.${sql.identifier(
-              String(rowNumberIndex),
-            )}${
-              limit != null ? sql`\nlimit ${sql.literal(limit)}` : sql.blank
-            }${
-              offset != null && offset > 0
-                ? sql`\noffset ${sql.literal(offset)}`
-                : sql.blank
-            }`
-          : baseQuery;
+  const usesIdentifiers =
+    queryValues.length > 0 ||
+    (count !== 1 && (forceIdentity || hasSideEffects));
+  const canPaginate =
+    info.isOrderUnique === true &&
+    info.orders.length > 0 &&
+    info.mode === "normal" &&
+    last == null &&
+    !shouldReverseOrder;
+  let pageKeys: ReturnType<typeof getFragmentAndCodecFromOrder>[] | undefined;
+  const keyStart = info.selects.length;
+  const makeQuery: MakeSelectQuery = ({
+    pageOffset,
+    pageSize,
+    readKeys,
+    resume,
+  }) => {
+    const keys = readKeys
+      ? (pageKeys ??= info.orders.map((order) =>
+          getFragmentAndCodecFromOrder(info.alias, order, info.resource.codec),
+        ))
+      : undefined;
+    const sourceInfo =
+      keys !== undefined
+        ? {
+            ...info,
+            selects: [
+              ...info.selects,
+              ...keys.map(({ fragment }) => sql`${fragment}::text`),
+            ],
+            conditions: resume
+              ? [
+                  ...info.conditions,
+                  sql`${identifiersAlias}.active is true`,
+                  orderBoundary(
+                    info,
+                    "after",
+                    (i) =>
+                      sql`${identifiersAlias}.${sql.identifier("key" + i)}`,
+                  ),
+                ]
+              : info.conditions,
+            offset: resume ? null : info.offset,
+          }
+        : info;
+    const options = { placeholderValues };
+    if (usesIdentifiers || resume) {
+      const rowIdentifierIndex = sourceInfo.selects.length;
+      const query = buildQueryFromParts(
+        buildQueryParts(sourceInfo, {
+          pageSize,
+          pageOffset,
+          identifier: sql`${identifiersAlias}.idx`,
+        }),
+      );
+      const identifierIndex = rowIdentifierIndex;
 
       // PERF: if the query does not have a limit/offset; should we use an
       // `inner join` in a flattened query instead of a wrapped query with
@@ -3467,7 +3817,7 @@ function buildTheQuery<
         values: rawSqlValues,
         [$$symbolToIdentifier]: symbolToIdentifier,
       } = sql.compile(
-        sql`lateral (${sql.indent(wrappedInnerQuery)}) as ${wrapperAlias}`,
+        sql`lateral (${sql.indent(query)}) as ${wrapperAlias}`,
         options,
       );
 
@@ -3492,7 +3842,7 @@ with ${identifiersAliasText} as materialized (
           })
           .join(", ")}`
       : ""
-  } from json_array_elements($${
+  }${resume ? keys!.map(({ codec }, i) => `, (ids.value->>${queryValues.length + i})::${sql.compile(codec.sqlType).text} as "key${i}"`).join("") + `, (ids.value->>${queryValues.length + keys!.length})::bool as active` : ""} from json_array_elements($${
     rawSqlValues.length + 1
   }::json) with ordinality as ids
 )
@@ -3501,64 +3851,10 @@ from ${identifiersAliasText},
 ${lateralText};`;
 
       return { text, rawSqlValues, identifierIndex };
-    } else if (
-      (limit != null && limit >= 0) ||
-      (offset != null && offset > 0)
-    ) {
-      // ENHANCEMENT: make this nicer; combine with the `if` branch above?
-
-      const extraSelects: SQL[] = [];
-      const rowNumberIndexOffset =
-        forceOrder || limit != null || offset != null
-          ? extraSelects.push(
-              sql`row_number() over (${sql.indent(trueOrderBySQL)})`,
-            ) - 1
-          : -1;
-
-      const { sql: baseQuery, extraSelectIndexes } = buildQuery(info, {
-        extraSelects,
-      });
-      const rowNumberIndex =
-        rowNumberIndexOffset >= 0
-          ? extraSelectIndexes[rowNumberIndexOffset]
-          : null;
-      const innerWrapper = sql.identifier(Symbol("stream_wrapped"));
-      /*
-       * This wrapper around the inner query is for @stream:
-       *
-       * - stream must be in the correct order, so if we have
-       *   `shouldReverseOrder` then we must reverse the order
-       *   ourselves here;
-       * - stream can have an `initialCount` - we want to satisfy all
-       *   `initialCount` records from _each identifier group_ before we then
-       *   resolve the remaining records.
-       *
-       * NOTE: if neither of the above cases apply then we can skip this,
-       * even for @stream.
-       */
-      const wrappedInnerQuery =
-        rowNumberIndex != null ||
-        limit != null ||
-        (offset != null && offset > 0)
-          ? sql`select *\nfrom (${sql.indent(
-              baseQuery,
-            )}) ${innerWrapper}\norder by ${innerWrapper}.${sql.identifier(
-              String(rowNumberIndex),
-            )}${
-              limit != null ? sql`\nlimit ${sql.literal(limit)}` : sql.blank
-            }${
-              offset != null && offset > 0
-                ? sql`\noffset ${sql.literal(offset)}`
-                : sql.blank
-            };`
-          : sql`${baseQuery};`;
-      const { text, values: rawSqlValues } = sql.compile(
-        wrappedInnerQuery,
-        options,
-      );
-      return { text, rawSqlValues, identifierIndex: null };
     } else {
-      const { sql: query } = buildQuery(info, {});
+      const query = buildQueryFromParts(
+        buildQueryParts(sourceInfo, { pageSize, pageOffset }),
+      );
       const { text, values: rawSqlValues } = sql.compile(
         sql`${query};`,
         options,
@@ -3569,120 +3865,31 @@ ${lateralText};`;
 
   const cursorDetails: PgCursorDetails | undefined =
     cursorDigest != null && cursorIndicies != null
-      ? { digest: cursorDigest, indicies: cursorIndicies }
+      ? {
+          digest: cursorDigest,
+          indicies: cursorIndicies,
+        }
       : undefined;
   const groupDetails: PgGroupDetails | undefined = groupIndicies
     ? { indicies: groupIndicies }
     : undefined;
 
-  const initialCount = stream?.initialCount;
-  if (initialCount != null) {
-    // PERF: should use the queryForSingle optimization in here too
-
-    // When streaming we can't reverse order in JS - we must do it in the DB.
-    if (initialCount > 0) {
-      /*
-       * Here our stream is constructed of two parts - an
-       * `initialFetchQuery` to satisfy the `initialCount` and then a
-       * `streamQuery` to build the PostgreSQL cursor for fetching the
-       * remaining results across all groups.
-       */
-      const {
-        text,
-        rawSqlValues,
-        identifierIndex: initialFetchIdentifierIndex,
-      } = makeQuery({
-        limit: initialCount,
-        options: { placeholderValues },
-      });
-      const {
-        text: textForDeclare,
-        rawSqlValues: rawSqlValuesForDeclare,
-        identifierIndex: streamIdentifierIndex,
-      } = makeQuery({
-        offset: initialCount,
-        options: { placeholderValues },
-      });
-      if (initialFetchIdentifierIndex !== streamIdentifierIndex) {
-        throw new Error(
-          `GrafastInternalError<3760b02e-dfd0-4924-bf62-2e0ef9399605>: expected identifier indexes to match`,
-        );
-      }
-      const identifierIndex = initialFetchIdentifierIndex;
-      return {
-        meta,
-        text,
-        rawSqlValues,
-        textForDeclare,
-        rawSqlValuesForDeclare,
-        identifierIndex,
-        shouldReverseOrder: false,
-        streamInitialCount: initialCount,
-        queryValues,
-        first,
-        last,
-        offset,
-        cursorDetails,
-        groupDetails,
-      };
-    } else {
-      /*
-       * Unlike the above case, here we have an `initialCount` of zero so
-       * we can skip the `initialFetchQuery` and jump straight to the
-       * `streamQuery`.
-       */
-      const {
-        text: textForDeclare,
-        rawSqlValues: rawSqlValuesForDeclare,
-        identifierIndex: streamIdentifierIndex,
-      } = makeQuery({
-        offset: 0,
-        options: {
-          placeholderValues,
-        },
-      });
-      return {
-        meta,
-        // This is a hack since this is the _only_ place we don't want
-        // `text`; loosening the types would risk us forgetting in more
-        // places (and cause us to do excessive type safety checks) so we
-        // use an explicit empty string to mark this.
-        text: "",
-        rawSqlValues: [],
-        textForDeclare,
-        rawSqlValuesForDeclare,
-        identifierIndex: streamIdentifierIndex,
-        shouldReverseOrder: false,
-        streamInitialCount: 0,
-        queryValues,
-        first,
-        last,
-        offset,
-        cursorDetails,
-        groupDetails,
-      };
-    }
-  } else {
-    const { text, rawSqlValues, identifierIndex } = makeQuery({
-      options: {
-        placeholderValues,
-      },
-    });
-    return {
-      meta,
-      text,
-      rawSqlValues,
-      identifierIndex,
-      shouldReverseOrder,
-      name: hash(text),
-      queryValues,
-      first,
-      last,
-      offset,
-      cursorDetails,
-      groupDetails,
-    };
-  }
+  return {
+    meta,
+    makeQuery: needsNoPageRows(info) ? null : makeQuery,
+    usesIdentifiers,
+    keyStart,
+    keyLength: canPaginate ? info.orders.length : 0,
+    canPaginate,
+    visibleBoundaryCount: visibleBoundaryCount(info),
+    shouldReverseOrder,
+    queryValues,
+    first,
+    last,
+    offset,
+    cursorDetails,
+    groupDetails,
+  };
 }
 
 type StaticKeys =
@@ -3699,6 +3906,8 @@ type StaticKeys =
   | "orders"
   | "selects"
   | "fetchOneExtra"
+  | "pageRequirements"
+  | "fromPreservesResourceKeys"
   | "isOrderUnique"
   | "isUnique"
   | "isSimpleUnique"
@@ -3795,7 +4004,6 @@ class PgSelectInlineApplyStep<
           afterStepId: this.afterStepId,
           beforeStepId: this.beforeStepId,
           applyDepIds: this.applyDepIds,
-          streamDetailsDepIds: null,
 
           // Data that's independent of dependencies
           ...this.staticInfo,
@@ -3805,7 +4013,10 @@ class PgSelectInlineApplyStep<
         const { cursorDigest, cursorIndicies, groupIndicies } = info;
         const cursorDetails: PgCursorDetails | undefined =
           cursorDigest != null && cursorIndicies != null
-            ? { digest: cursorDigest, indicies: cursorIndicies }
+            ? {
+                digest: cursorDigest,
+                indicies: cursorIndicies,
+              }
             : undefined;
         const groupDetails: PgGroupDetails | undefined =
           groupIndicies != null ? { indicies: groupIndicies } : undefined;
@@ -3820,15 +4031,15 @@ class PgSelectInlineApplyStep<
             shouldReverseOrder,
             isSimpleUnique,
           } = info;
-          const { sql: baseQuery } = buildQueryFromParts(parts, {
-            asArray: true,
-          });
-          const selectIndex = queryBuilder.selectAndReturnIndex(
-            // 's' for 'subquery'
-            isSimpleUnique
-              ? sql`(${sql.indent(baseQuery)})::text`
-              : sql`array(${sql.indent(baseQuery)})::text`,
-          );
+          let selectIndex: number | null = null;
+          if (!needsNoPageRows(info)) {
+            const baseQuery = buildQueryFromParts(parts, true);
+            selectIndex = queryBuilder.selectAndReturnIndex(
+              isSimpleUnique
+                ? sql`(${sql.indent(baseQuery)})::text`
+                : sql`array(${sql.indent(baseQuery)})::text`,
+            );
+          }
 
           const details: PgSelectInlineViaSubqueryDetails = {
             cursorDetails,
@@ -3836,6 +4047,7 @@ class PgSelectInlineApplyStep<
             shouldReverseOrder,
             fetchOneExtra,
             selectIndex,
+            visibleBoundaryCount: visibleBoundaryCount(info),
             first,
             last,
             offset,
@@ -3853,6 +4065,7 @@ class PgSelectInlineApplyStep<
           if (!this.skipJoin) {
             queryBuilder.join({
               type: "left",
+              single: true,
               from,
               alias,
               attributeNames: resource.codec.attributes ? sql.blank : sql`(v)`,
@@ -3888,11 +4101,12 @@ interface PgSelectInlineViaJoinDetails {
   meta: Record<string, any>;
 }
 interface PgSelectInlineViaSubqueryDetails {
-  selectIndex: number;
+  selectIndex: number | null;
   cursorDetails: PgCursorDetails | undefined;
   groupDetails: PgGroupDetails | undefined;
   meta: Record<string, any>;
   fetchOneExtra: boolean;
+  visibleBoundaryCount: number | null;
   first: Maybe<number>;
   last: Maybe<number>;
   offset: Maybe<number>;
@@ -3903,10 +4117,10 @@ interface PgSelectInlineViaSubqueryDetails {
 function buildPartsForInlining<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 >(rawInfo: CoreInfo<TResource>) {
-  const coreResult = buildTheQueryCore(rawInfo);
+  const coreResult = buildTheQueryCore(rawInfo, rawInfo.executionDetails);
   return {
     ...coreResult,
-    parts: buildQueryParts(coreResult.info, {}),
+    parts: buildQueryParts(coreResult.info),
   };
 }
 
@@ -3918,32 +4132,109 @@ function applyConditionFromCursor<
   parsedCursor: Maybe<any[]>,
 ): void {
   if (parsedCursor == null) return;
-  const { orders, isOrderUnique, alias, resource, cursorDigest } = info;
+  const { orders, cursorDigest } = info;
   if (cursorDigest == null) {
     throw new Error(`Cursor passed, but could not determine order digest.`);
   }
   const orderCount = orders.length;
 
-  // Cursor validity check
-  validateParsedCursor(parsedCursor, cursorDigest, orderCount, beforeOrAfter);
+  const supplied = parsedCursor.length - 1;
+  const prefix =
+    supplied > 0 && supplied < orderCount ? orders.slice(0, supplied) : orders;
+  const positional =
+    parsedCursor[0] === cursorDigest && cursorDigest.startsWith("position-");
+  if (supplied > orderCount && orderCount > 0 && info.isOrderUnique === true) {
+    // Earlier releases appended the default unique even when the requested
+    // order already contained another complete identifier.
+    const legacyOrders = orders.slice();
+    const key: PgResourceUnique | undefined = info.resource.uniques[0];
+    for (const attribute of key?.attributes ?? []) {
+      if (
+        !orders.some(
+          (order) => order.attribute === attribute && !order.callback,
+        )
+      ) {
+        legacyOrders.push({ attribute, direction: orders[0].direction });
+      }
+    }
+    validateParsedCursor(
+      parsedCursor,
+      getOrderByDigest(info, legacyOrders),
+      legacyOrders.length,
+      beforeOrAfter,
+    );
+  } else {
+    const digest =
+      !positional && (prefix !== orders || cursorDigest.startsWith("position-"))
+        ? getOrderByDigest(info, prefix)
+        : cursorDigest;
+    validateParsedCursor(
+      parsedCursor,
+      digest,
+      positional ? 1 : prefix.length,
+      beforeOrAfter,
+    );
+  }
 
-  if (orderCount === 0) {
+  if (orderCount === 0 || positional) {
     // Natural pagination `['natural', N]`
     const n = parsedCursor[1];
-    if (beforeOrAfter === "after") {
+    if (!Number.isSafeInteger(n) || n < 0)
+      throw new SafeError("Invalid positional cursor");
+    if (info.legacyCursorWindow !== null) {
+      const { position, conditions } = info.legacyCursorWindow;
+      conditions.push(
+        sql`${position} ${beforeOrAfter === "after" ? sql`>` : sql`<`} ${sql.value(n)}::bigint`,
+      );
+    } else if (beforeOrAfter === "after") {
       info.cursorLower = n;
     } else {
       info.cursorUpper = n;
     }
     return;
   }
-  if (!isOrderUnique) {
-    // ENHANCEMENT: make this smarter
-    throw new SafeError(
-      `Can only use '${beforeOrAfter}' cursor when there is a unique defined order.`,
-    );
+  if (prefix !== orders || info.isOrderUnique === false) {
+    // Older cursors can omit a newly appended tie-breaker. A complete
+    // unique key with non-null components still identifies its boundary.
+    const unambiguous =
+      resultPreservesResourceKeys(info) &&
+      (info.resource.uniques as readonly PgResourceUnique[]).some(
+        (key) =>
+          key.isIdentifier !== false &&
+          key.attributes.every((attribute) =>
+            prefix.some(
+              (order, i) =>
+                order.attribute === attribute &&
+                !order.callback &&
+                parsedCursor[i + 1] != null,
+            ),
+          ),
+      );
+    if (!unambiguous) {
+      throw new SafeError(
+        `Ambiguous '${beforeOrAfter}' cursor. Restart pagination with the current ordering.`,
+      );
+    }
   }
 
+  (info.legacyCursorWindow?.conditions ?? info.conditions).push(
+    orderBoundary(
+      info,
+      beforeOrAfter,
+      (i, codec) => sql`${sql.value(parsedCursor[i + 1])}::${codec.sqlType}`,
+      prefix,
+    ),
+  );
+}
+
+function orderBoundary(
+  info: ResolvedPgSelectQueryInfo | MutablePgSelectQueryInfo,
+  beforeOrAfter: "before" | "after",
+  boundaryValue: (index: number, codec: PgCodec) => SQL,
+  orders = info.orders,
+): SQL {
+  const { alias, resource } = info;
+  const orderCount = orders.length;
   const orderFragmentAndCodecs = orders.map((order) =>
     getFragmentAndCodecFromOrder(alias, order, resource.codec),
   );
@@ -3972,17 +4263,14 @@ function applyConditionFromCursor<
     for (let i = 0; i < orderCount; i++) {
       const { fragment: orderFragment, codec: orderCodec } =
         orderFragmentAndCodecs[i];
-      const sqlValue = sql`${sql.value(parsedCursor[i + 1])}::${
-        orderCodec.sqlType
-      }`;
+      const sqlValue = boundaryValue(i, orderCodec);
       expressionTuple.push(orderFragment);
       valueTuple.push(sqlValue);
     }
     const sqlExpressions = sql.join(expressionTuple, ", ");
     const sqlValues = sql.join(valueTuple, ", ");
     const finalCondition = sql`${sql.parens(sqlExpressions, true)} ${comparator} ${sql.parens(sqlValues, true)}`;
-    info.conditions.push(finalCondition);
-    return;
+    return finalCondition;
   }
 
   const condition = (i = 0): SQL => {
@@ -3993,9 +4281,7 @@ function applyConditionFromCursor<
       isNullable: nullable,
     } = orderFragmentAndCodecs[i];
     const { nulls, direction } = order;
-    const sqlValue = sql`${sql.value(parsedCursor[i + 1])}::${
-      orderCodec.sqlType
-    }`;
+    const sqlValue = boundaryValue(i, orderCodec);
 
     // For the truth-table of this code, have a look at this spreadsheet:
     // https://docs.google.com/spreadsheets/d/1m5H-4IRAjhx_Z8v7nd2wMTbmx1dOBof9IroW3WUYE7s/edit?usp=sharing
@@ -4057,8 +4343,7 @@ and ${sql.indent(sql.parens(condition(i + 1)))}`}
     );
     const finalCondition = sql`(${condition()}) or (${cursorIsNullPlaceholder} is true)`;
     */
-  const finalCondition = condition();
-  info.conditions.push(finalCondition);
+  return condition();
 }
 
 /**
@@ -4068,14 +4353,13 @@ and ${sql.indent(sql.parens(condition(i + 1)))}`}
  */
 function getOrderByDigest<
   TResource extends PgResource<any, any, any, any, any, any, any>,
->(info: MutablePgSelectQueryInfo<TResource>) {
+>(info: MutablePgSelectQueryInfo<TResource>, orders = info.orders) {
   const {
     placeholderSymbols,
     deferredSymbols,
     alias,
     resource,
     fixedPlaceholderValues,
-    orders,
   } = info;
   if (orders.length === 0) {
     return "natural";
@@ -4109,15 +4393,39 @@ function getOrderByDigest<
   return digest;
 }
 
+function needsNoPageRows(info: ResolvedPgSelectQueryInfo<any>): boolean {
+  const page = info.pageRequirements;
+  return (
+    page !== null &&
+    info.last == null &&
+    (info.first === 0 ||
+      (!page.start && !page.end && (!page.next || info.first == null)))
+  );
+}
+
+// Keep the ordinary cursor/offset/ordering logic for the page itself. Only
+// its first and last visible rows (and the possible lookahead) are needed by
+// a connection whose lists were omitted.
+function visibleBoundaryCount(
+  info: ResolvedPgSelectQueryInfo<any>,
+): number | null {
+  const requirements = info.pageRequirements;
+  if (requirements === null || info.last != null) return null;
+  return Math.min(
+    info.first ?? Infinity,
+    Number(requirements.start) + Number(requirements.end),
+  );
+}
+
 function buildQueryParts<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(
   info: ResolvedPgSelectQueryInfo<TResource>,
-  options: {
-    withIdentifiers?: boolean;
-    extraSelects?: SQL[];
-    forceOrder?: boolean;
-  } = Object.create(null),
+  {
+    identifier,
+    pageSize,
+    pageOffset,
+  }: { identifier?: SQL; pageSize?: number; pageOffset?: number } = {},
 ) {
   const { alias, resource, selects: baseSelects, _symbolSubstitutes } = info;
 
@@ -4148,26 +4456,33 @@ function buildQueryParts<
   // then we do the last artificially later.
   // https://relay.dev/graphql/connections.htm#EdgesToReturn()
 
-  const [limitAndOffsetSQL] = calculateLimitAndOffsetSQLFromInfo(info);
-
-  function buildLimitAndOffset() {
-    return {
-      sql: limitAndOffsetSQL,
-    };
+  let pageRequirements = info.last == null ? info.pageRequirements : null;
+  let limit = pageSize;
+  let offset = pageOffset;
+  if (pageRequirements !== null && !pageRequirements.end) {
+    const { start, next } = pageRequirements;
+    if (!start || !next || info.first == null || info.first === 0) {
+      // Only the first row or only the lookahead is needed.
+      limit = 1;
+      offset = start ? 0 : (info.first ?? 0);
+      pageRequirements = null;
+    }
   }
+  const parameterize =
+    pageSize !== undefined ||
+    (limit !== undefined && info.pageRequirements?.staticBounds !== true);
+  const [limitAndOffset] = calculateLimitAndOffsetSQL(
+    info,
+    limit,
+    offset,
+    parameterize,
+  );
 
   const { sql: from } = buildFrom();
   const { sql: groupBy } = buildGroupBy();
-  const { sql: orderBy } = buildOrderBy(
-    info,
-    options.forceOrder ? false : info.shouldReverseOrder,
-  );
-  const { sql: limitAndOffset } = buildLimitAndOffset();
-
-  const { extraSelects = EMPTY_ARRAY } = options;
-  const selects = [...baseSelects, ...extraSelects];
-  const l = baseSelects.length;
-  const extraSelectIndexes = extraSelects.map((_, i) => i + l);
+  const { sql: orderBy } = buildOrderBy(info, info.shouldReverseOrder);
+  const selects =
+    identifier === undefined ? baseSelects : [...baseSelects, identifier];
 
   return {
     comment: sql.comment(
@@ -4182,30 +4497,17 @@ function buildQueryParts<
     havingConditions: info.havingConditions,
     orderBy,
     limitAndOffset,
-    extraSelectIndexes,
+    legacyCursorWindow: info.legacyCursorWindow,
+    reverse: info.shouldReverseOrder,
+    pageRequirements,
+    first: info.first,
     _symbolSubstitutes,
   };
 }
 
-function buildQuery<
-  TResource extends PgResource<any, any, any, any, any, any, any>,
->(
-  info: MutablePgSelectQueryInfo<TResource>,
-  options: {
-    withIdentifiers?: boolean;
-    extraSelects?: SQL[];
-    forceOrder?: boolean;
-  } = Object.create(null),
-): {
-  sql: SQL;
-  extraSelectIndexes: number[];
-} {
-  return buildQueryFromParts(buildQueryParts(info, options));
-}
-
 function buildQueryFromParts(
   parts: ReturnType<typeof buildQueryParts>,
-  options: { asArray?: boolean } = {},
+  asArray = false,
 ) {
   const {
     comment,
@@ -4217,16 +4519,62 @@ function buildQueryFromParts(
     havingConditions,
     orderBy,
     limitAndOffset,
-    extraSelectIndexes,
   } = parts;
-  const select = buildSelect(selects, options.asArray);
+  const select = buildSelect(selects, asArray);
   const aliases = buildAliases(parts._symbolSubstitutes);
   const join = buildJoin(joins);
   const where = buildWhereOrHaving(sql`where`, whereConditions);
   const having = buildWhereOrHaving(sql`having`, havingConditions);
 
-  const baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
-  return { sql: baseQuery, extraSelectIndexes };
+  const window = parts.legacyCursorWindow;
+  let baseQuery: SQL;
+  if (window === null) {
+    baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
+  } else {
+    const alias = sql.identifier(Symbol("numbered"));
+    const field = (i: number) => sql`${alias}.${sql.identifier(String(i))}`;
+    const numbered = buildSelect([
+      ...selects,
+      window.position,
+      ...window.conditions,
+    ]);
+    const visible = buildSelect(
+      selects.map((_, i) => field(i)),
+      asArray,
+    );
+    const filter = buildWhereOrHaving(
+      sql`where`,
+      window.conditions.map((_, i) => field(selects.length + 1 + i)),
+    );
+    baseQuery = sql`${comment}${aliases}${visible}
+      from (${numbered}${from}${join}${where}${groupBy}${having}) as ${alias}${filter}
+      order by ${field(selects.length)} ${parts.reverse ? sql`desc` : sql`asc`}${limitAndOffset}`;
+  }
+  const { pageRequirements, first } = parts;
+  if (pageRequirements === null) return baseQuery;
+  const { start, end, next } = pageRequirements;
+  const lookahead = next && first != null && first > 0;
+  // lead only needs the following row, including when the page is short.
+  // Project the original tuple back out so cursor column indexes stay valid.
+  const positions: SQL[] = [];
+  if (start) {
+    positions.push(sql`pos = 1`);
+  }
+  if (end) {
+    positions.push(
+      first == null
+        ? sql`at_end`
+        : sql`(pos = ${sql.literal(first)} or (at_end and pos < ${sql.literal(first)}))`,
+    );
+  }
+  if (lookahead) {
+    positions.push(sql`pos = ${sql.literal(first + 1)}`);
+  }
+  return sql`select (bounds.row_data).* from (
+      select page as row_data, row_number() over () as pos,
+        not lead(true, 1, false) over () as at_end
+      from (${baseQuery}) as page
+    ) as bounds where ${sql.join(positions, " or ")} order by pos`;
 }
 
 function buildOrderBy<
@@ -4264,8 +4612,9 @@ export interface PgSelectQueryBuilder<
       RuntimeEmbeddable
     >,
   ): void;
-  /** Inform that the resulting order is now unique */
-  setOrderIsUnique(): void;
+  /** An omitted scope declares the complete result order unique. Pass "resource"
+   * for a guarantee inferred from the base relation's constraints. */
+  setOrderIsUnique(scope?: "resource"): void;
   /**
    * True if we've been told the order is unique. At plan-time this being false is somewhat irrelevant, since any `.apply(...)` callbacks might make it unique later.
    *
@@ -4384,12 +4733,52 @@ function buildAliases(_symbolSubstitutes: ReadonlyMap<symbol, symbol>) {
   return sql.join(sqlAliases, "");
 }
 
+/** SQL inlining has already fetched the child lists in the parent query. */
+class PgInlineCollectionStep extends MaterializableCollectionStep<
+  unknown[],
+  PgCollectionData,
+  PgCollectionMeta
+> {
+  override isSyncAndSafe = true;
+
+  constructor(result: Step) {
+    super();
+    this.addDependency(result);
+  }
+
+  execute({
+    indexMap,
+    count,
+    values: [values],
+  }: ExecutionDetails<[PgSelectStepResult]>) {
+    const { m, cursorDetails, groupDetails } = values.at(0);
+    return new SinglePageCollection<
+      PgSelectStepResult,
+      unknown[],
+      PgCollectionData,
+      PgCollectionMeta
+    >(
+      count,
+      { m, cursorDetails, groupDetails },
+      values.isBatch ? values.entries : indexMap(() => values.unaryValue()),
+      pgPageProjections,
+    );
+  }
+}
+
+const pgPageProjections = { items: materializedItems, data: pgDataValue };
+
+function materializedItems(entry: PgSelectStepResult) {
+  return entry?.items ?? entry;
+}
+
 function createSelectResult(
   allVals: ExecutionResultValue<null | readonly any[]>,
   {
     first,
     last,
     fetchOneExtra,
+    visibleBoundaryCount,
     shouldReverseOrder,
     meta,
     cursorDetails,
@@ -4400,6 +4789,7 @@ function createSelectResult(
     last: Maybe<number> | null;
     offset: Maybe<number> | null;
     fetchOneExtra: boolean;
+    visibleBoundaryCount: number | null;
     shouldReverseOrder: boolean;
     meta: Record<string, any>;
     cursorDetails: PgCursorDetails | undefined;
@@ -4409,7 +4799,7 @@ function createSelectResult(
   if (allVals == null || !Array.isArray(allVals)) {
     return allVals as never;
   }
-  const limit = first ?? last;
+  const limit = visibleBoundaryCount ?? first ?? last;
   const firstAndLast = first != null && last != null && last < first;
   const hasMore = fetchOneExtra && limit != null && allVals.length > limit;
   const trimFromStart = !shouldReverseOrder && last != null && first == null;
@@ -4468,7 +4858,7 @@ function pgInlineViaSubqueryTransform([details, item]: readonly [
   PgSelectInlineViaSubqueryDetails,
   Maybe<readonly string[]>,
 ]) {
-  if (item == null) {
+  if (item == null || details.selectIndex === null) {
     return createSelectResult([], details);
   }
   const result = item[details.selectIndex];

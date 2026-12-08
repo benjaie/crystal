@@ -100,7 +100,7 @@ other features is indicated via the flags:
 
   ```ts
   {
-    items: ReadonlyArray<TItem> | AsyncIterable<TItem>,
+    items: ReadonlyArray<TItem>,
     hasNextPage: boolean,
     hasPreviousPage: boolean
   }
@@ -120,8 +120,6 @@ a `PaginationParams` object containing:
 - `after: string | null` — exclusive lower bound cursor (or upper bound in
   reverse mode); `null` if no cursor was provided, or if you didn’t indicate
   support for `cursor`
-- `stream: ExecutionDetailsStream | null` — streaming hints (e.g.
-  `stream?.initialCount`)
 
 There are other properties in this object starting with `__` — these **must** be
 ignored, and may change over time. They're used internally by `connection()`.

@@ -4,65 +4,86 @@ from "c"."person" as __person__
 order by __person__."id" asc
 limit 1;
 
-select *
-from (
+select
+  __post__."id"::text as "0",
+  __post__."headline" as "1",
+  __post__."id"::text as "2"
+from "a"."post" as __post__
+where (
+  __post__."author_id" = $1::"int4"
+)
+order by __post__."id" asc
+limit $2
+offset $3;
+
+with __post_identifiers__ as materialized (
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"int4" as "key0", (ids.value->>1)::bool as active from json_array_elements($3::json) with ordinality as ids
+)
+select __post_result__.*
+from __post_identifiers__,
+lateral (
   select
     __post__."id"::text as "0",
     __post__."headline" as "1",
-    row_number() over (
-      order by __post__."id" asc
-    ) as "2"
+    __post__."id"::text as "2",
+    __post_identifiers__.idx as "3"
   from "a"."post" as __post__
-  where (
-    __post__."author_id" = $1::"int4"
-  )
+  where
+    (
+      __post__."author_id" = $1::"int4"
+    ) and (
+      __post_identifiers__.active is true
+    ) and (
+      __post__."id" > __post_identifiers__."key0"
+    )
   order by __post__."id" asc
-) __stream_wrapped__
-order by __stream_wrapped__."2"
-limit 2;
+  limit $2
+) as __post_result__;
 
-begin; /*fake*/
-
-declare __SNAPSHOT_CURSOR_0__ insensitive no scroll cursor without hold for
-select *
-from (
+with __post_identifiers__ as materialized (
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"int4" as "key0", (ids.value->>1)::bool as active from json_array_elements($3::json) with ordinality as ids
+)
+select __post_result__.*
+from __post_identifiers__,
+lateral (
   select
     __post__."id"::text as "0",
     __post__."headline" as "1",
-    row_number() over (
-      order by __post__."id" asc
-    ) as "2"
+    __post__."id"::text as "2",
+    __post_identifiers__.idx as "3"
   from "a"."post" as __post__
-  where (
-    __post__."author_id" = $1::"int4"
-  )
+  where
+    (
+      __post__."author_id" = $1::"int4"
+    ) and (
+      __post_identifiers__.active is true
+    ) and (
+      __post__."id" > __post_identifiers__."key0"
+    )
   order by __post__."id" asc
-) __stream_wrapped__
-order by __stream_wrapped__."2"
-offset 2;
+  limit $2
+) as __post_result__;
 
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-close __SNAPSHOT_CURSOR_0__
-
-commit; /*fake*/
+with __post_identifiers__ as materialized (
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"int4" as "key0", (ids.value->>1)::bool as active from json_array_elements($3::json) with ordinality as ids
+)
+select __post_result__.*
+from __post_identifiers__,
+lateral (
+  select
+    __post__."id"::text as "0",
+    __post__."headline" as "1",
+    __post__."id"::text as "2",
+    __post_identifiers__.idx as "3"
+  from "a"."post" as __post__
+  where
+    (
+      __post__."author_id" = $1::"int4"
+    ) and (
+      __post_identifiers__.active is true
+    ) and (
+      __post__."id" > __post_identifiers__."key0"
+    )
+  order by __post__."id" asc
+  limit $2
+) as __post_result__;

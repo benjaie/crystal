@@ -4588,14 +4588,14 @@ const PeopleOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const PeopleOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const resource_frmcdc_nestedCompoundTypePgResource = registry.pgResources["frmcdc_nestedCompoundType"];
 function toInt(expr) {
@@ -4699,20 +4699,6 @@ const resource_frmcdc_postPgResource = registry.pgResources["frmcdc_post"];
 const PersonCondition_idApply = ($condition, val) => applyAttributeCondition("id", TYPES.int, $condition, val);
 const resource_edge_case_computedPgResource = registry.pgResources["edge_case_computed"];
 const LeftArmCondition_personIdApply = ($condition, val) => applyAttributeCondition("person_id", TYPES.int, $condition, val);
-const LeftArmsOrderBy_PERSON_ID_ASCApply = queryBuilder => {
-  queryBuilder.orderBy({
-    attribute: "person_id",
-    direction: "ASC"
-  });
-  queryBuilder.setOrderIsUnique();
-};
-const LeftArmsOrderBy_PERSON_ID_DESCApply = queryBuilder => {
-  queryBuilder.orderBy({
-    attribute: "person_id",
-    direction: "DESC"
-  });
-  queryBuilder.setOrderIsUnique();
-};
 const argDetailsSimple_int_set_mutation = [{
   graphqlArgName: "x",
   pgCodec: TYPES.int,
@@ -4730,7 +4716,7 @@ const makeCustomMutationPlan = (makeArgs, resource) => ($root, args, _info) => {
   const selectArgs = makeArgs(args, ["input"]);
   const $result = resource.execute(selectArgs, "mutation");
   return object({
-    result: $result
+    result: $result instanceof PgSelectStep ? $result.items() : $result
   });
 };
 function pgSelectFromPayload($payload) {
@@ -10260,7 +10246,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         compound_keyUniques[0].attributes.forEach(attributeName => {
@@ -10269,7 +10255,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -10350,7 +10336,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         issue756Uniques[0].attributes.forEach(attributeName => {
@@ -10359,7 +10345,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TS_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -10403,8 +10389,18 @@ export const enums = {
           direction: "DESC"
         });
       },
-      PERSON_ID_ASC: LeftArmsOrderBy_PERSON_ID_ASCApply,
-      PERSON_ID_DESC: LeftArmsOrderBy_PERSON_ID_DESCApply,
+      PERSON_ID_ASC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "person_id",
+          direction: "ASC"
+        });
+      },
+      PERSON_ID_DESC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "person_id",
+          direction: "DESC"
+        });
+      },
       PRIMARY_KEY_ASC(queryBuilder) {
         left_armUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
@@ -10412,7 +10408,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         left_armUniques[0].attributes.forEach(attributeName => {
@@ -10421,7 +10417,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -10448,7 +10444,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         my_tableUniques[0].attributes.forEach(attributeName => {
@@ -10457,7 +10453,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -10508,7 +10504,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         null_test_recordUniques[0].attributes.forEach(attributeName => {
@@ -10517,7 +10513,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -10570,14 +10566,14 @@ export const enums = {
           attribute: "email",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       EMAIL_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "email",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       FIRST_NAME_ASC(queryBuilder) {
         applyOrderByCustomField(resource_person_first_namePgResource, "asc", queryBuilder);
@@ -10630,7 +10626,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         personUniques[0].attributes.forEach(attributeName => {
@@ -10639,7 +10635,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       SITE_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -10669,8 +10665,20 @@ export const enums = {
   },
   PersonSecretsOrderBy: {
     values: {
-      PERSON_ID_ASC: LeftArmsOrderBy_PERSON_ID_ASCApply,
-      PERSON_ID_DESC: LeftArmsOrderBy_PERSON_ID_DESCApply,
+      PERSON_ID_ASC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "person_id",
+          direction: "ASC"
+        });
+        queryBuilder.setOrderIsUnique("resource");
+      },
+      PERSON_ID_DESC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "person_id",
+          direction: "DESC"
+        });
+        queryBuilder.setOrderIsUnique("resource");
+      },
       PRIMARY_KEY_ASC(queryBuilder) {
         person_secretUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
@@ -10678,7 +10686,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         person_secretUniques[0].attributes.forEach(attributeName => {
@@ -10687,7 +10695,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       SECRET_ASC(queryBuilder) {
         queryBuilder.orderBy({

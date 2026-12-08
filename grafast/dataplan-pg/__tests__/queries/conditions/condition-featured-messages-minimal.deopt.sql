@@ -17,27 +17,6 @@ select __messages_result__.*
 from __messages_identifiers__,
 lateral (
   select
-    __messages_identifiers__.idx as "0"
-  from app_public.messages as __messages__
-  where
-    (
-      __messages__."forum_id" = __messages_identifiers__."id0"
-    ) and (
-      __messages__.featured = $1::"bool"
-    ) and (
-      (__messages__.archived_at is null) = (__messages_identifiers__."id1" is null)
-    )
-  order by __messages__."id" asc
-  limit 6
-) as __messages_result__;
-
-with __messages_identifiers__ as materialized (
-  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($2::json) with ordinality as ids
-)
-select __messages_result__.*
-from __messages_identifiers__,
-lateral (
-  select
     (count(*))::text as "0",
     __messages_identifiers__.idx as "1"
   from app_public.messages as __messages__
@@ -49,4 +28,26 @@ lateral (
     ) and (
       (__messages__.archived_at is null) = (__messages_identifiers__."id1" is null)
     )
+) as __messages_result__;
+
+with __messages_identifiers__ as materialized (
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($2::json) with ordinality as ids
+)
+select __messages_result__.*
+from __messages_identifiers__,
+lateral (
+  select
+    __messages_identifiers__.idx as "0"
+  from app_public.messages as __messages__
+  where
+    (
+      __messages__."forum_id" = __messages_identifiers__."id0"
+    ) and (
+      __messages__.featured = $1::"bool"
+    ) and (
+      (__messages__.archived_at is null) = (__messages_identifiers__."id1" is null)
+    )
+  order by __messages__."id" asc
+  limit 1
+  offset 5
 ) as __messages_result__;

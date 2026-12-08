@@ -1,10 +1,7 @@
-import { isAsyncIterable, isIterable } from "iterall";
-
 import * as assert from "../assert.ts";
-import { batchInMeta } from "../batch/batchInMeta.ts";
+import { makeBatch } from "../batch/batchInMeta.ts";
 import type { Bucket, RequestTools, SharedBucketState } from "../bucket.ts";
 import {
-  $$streamMore,
   $$timeout,
   FLAG_ERROR,
   FLAG_INHIBITED,
@@ -13,45 +10,75 @@ import {
   NO_FLAGS,
 } from "../constants.ts";
 import { isDev } from "../dev.ts";
-import { flagError, isFlaggedValue, SafeError } from "../error.ts";
+import { isFlaggedValue, SafeError } from "../error.ts";
 import { inspect } from "../inspect.ts";
 import type {
+  AwaitedExecutionResults,
   BatchExecutionValue,
-  BatchFunction,
   ExecuteStepEvent,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEntryFlags,
   ExecutionExtra,
-  ExecutionResults,
   ExecutionValue,
   ForcedValues,
-  GrafastInternalResultsOrStream,
+  GrafastInternalResults,
   IndexForEach,
   IndexMap,
   PromiseOrDirect,
-  StreamMaybeMoreableArray,
   UnaryExecutionValue,
   UnbatchedExecutionExtra,
 } from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
 import { __ItemStep } from "../steps/__item.ts";
 import { __ValueStep } from "../steps/__value.ts";
+import {
+  __RowsStep,
+  MaterializableCollectionStep,
+} from "../steps/collection.ts";
+import { GraphQLResolverStep } from "../steps/graphqlResolver.ts";
 import { timeSource } from "../timeSource.ts";
 import {
   arrayOfLength,
+  consume,
+  isLegacyList,
   isPhaseTransitionLayerPlan,
   isPromiseLike,
+  readCachedList,
+  resolveListArray,
   sudo,
+  warnIterableList,
 } from "../utils.ts";
-import type { DistributorOptions } from "./distributor.ts";
-import {
-  distributor,
-  isDistributor,
-  resolveDistributorOptions,
-} from "./distributor.ts";
+import { CollectionScope, destroyCollection } from "./CollectionExecution.ts";
 import type { LayerPlan } from "./LayerPlan.ts";
+import { $$listContinuation } from "./ListDelivery.ts";
 import type { MetaByMetaKey } from "./OperationPlan.ts";
+import { completeMutationField } from "./OutputPlan.ts";
+import { replayStreamItems, StreamItemReplay } from "./replayStreamItems.ts";
+
+class StepExecutionDetails implements ExecutionDetails<readonly any[]> {
+  readonly count: number;
+  readonly values: readonly ExecutionValue[];
+  readonly batch: ExecutionDetails["batch"];
+  readonly extra: ExecutionExtra;
+  readonly indexMap: IndexMap;
+  readonly indexForEach: IndexForEach;
+  constructor(
+    count: number,
+    values: readonly ExecutionValue[],
+    batch: ExecutionDetails["batch"],
+    extra: ExecutionExtra,
+  ) {
+    this.count = count;
+    this.values = values;
+    this.batch = batch;
+    this.extra = extra;
+    this.indexMap = makeIndexMap(count);
+    this.indexForEach = makeIndexForEach(count);
+  }
+  get abortSignal() {
+    return this.extra._requestContext.abortSignal;
+  }
+}
 
 /** Default recoverable/trappable flags (excluding NULL) */
 const INHIBIT_OR_ERROR_FLAGS = FLAG_INHIBITED | FLAG_ERROR;
@@ -81,7 +108,7 @@ function mergeErrorsBackIn(
   results: ReadonlyArray<any>,
   forcedValues: ForcedValues,
   resultCount: number,
-): GrafastInternalResultsOrStream<any> {
+): GrafastInternalResults<any> {
   const finalFlags: ExecutionEntryFlags[] = [];
   const finalResults: any[] = [];
   /** The index within `results`, which is shorter than `resultCount` */
@@ -105,11 +132,8 @@ function mergeErrorsBackIn(
 export function executeBucket(
   bucket: Bucket,
   requestContext: RequestTools,
+  sharedStepsOnly = false,
 ): PromiseOrDirect<void> {
-  const distributorOptions = resolveDistributorOptions(
-    requestContext.args.resolvedPreset?.grafast,
-  );
-
   /**
    * Execute the step directly; since there's no errors we can pass the
    * dependencies through verbatim.
@@ -119,8 +143,8 @@ export function executeBucket(
     step: Step,
     dependencies: ReadonlyArray<ExecutionValue>,
     extra: ExecutionExtra,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
-    const results = executeOrStream(size, step, dependencies, extra);
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
+    const results = invokeStep(size, step, dependencies, extra);
     const flags = arrayOfLength(size, NO_FLAGS);
     if (isPromiseLike(results)) {
       return results.then((results) => ({ flags, results }));
@@ -138,14 +162,18 @@ export function executeBucket(
     layerPlan: { phases, operationPlan },
   } = bucket;
 
-  const batch: BatchFunction = (executor, keysets, options?) =>
-    batchInMeta(
-      operationPlan.schema,
-      metaByMetaKey,
-      executor,
-      keysets,
-      options,
-    );
+  if (bucket.layerPlan.replayParentSteps !== undefined) {
+    const scope = bucket.sharedState.collectionScope;
+    for (const step of bucket.layerPlan.replayParentSteps) {
+      const parents = Array.from(
+        { length: size },
+        () => new StreamItemReplay(step.streamItemTargets!),
+      );
+      for (const parent of parents) (scope.replayParents ??= []).push(parent);
+      store.set(step.id, batchExecutionValue(parents));
+    }
+  }
+  const batch = makeBatch(operationPlan.schema, metaByMetaKey);
   const phaseCount = phases.length;
 
   // Like a `for(i = 0; i < phaseCount; i++)` loop with some `await`s in it, except it does promise
@@ -164,12 +192,10 @@ export function executeBucket(
      */
     let indexesPendingLoopOver: Array<number> = [];
 
-    let executePromises:
-      | PromiseLike<GrafastInternalResultsOrStream<any>>[]
-      | null = null;
+    let executePromises: PromiseLike<GrafastInternalResults<any>>[] | null =
+      null;
     let executePromiseResultIndex: number[] | null = null;
-    const resultList: Array<GrafastInternalResultsOrStream<any> | undefined> =
-      [];
+    const resultList: Array<GrafastInternalResults<any> | undefined> = [];
     if (
       phase.checkTimeout &&
       stopTime !== null &&
@@ -286,9 +312,6 @@ export function executeBucket(
       // **DO NOT THROW, DO NOT ALLOW AN ERROR TO BE RAISED!**
       // **USE DEFENSIVE PROGRAMMING HERE!**
 
-      /** PROMISES ADDED HERE MUST NOT REJECT */
-      let promises: PromiseLike<void>[] | undefined = undefined;
-
       // TODO: it seems that if this throws an error it results in a permanent
       // hang of defers? In the mean time... Don't throw any errors here!
       const success = (
@@ -320,186 +343,51 @@ export function executeBucket(
           return;
         }
 
-        // PERF: do we want to handle arrays differently?
-        let valueIsIterable = false;
-        let valueIsAsyncIterable = false;
+        const isArray = Array.isArray(rawValue);
         if (
-          finishedStep.cloneStreams ||
-          finishedStep._stepOptions.walkIterable
+          isArray &&
+          (finishedStep instanceof __RowsStep || $$listContinuation in rawValue)
         ) {
-          valueIsIterable = isIterable(rawValue);
-          valueIsAsyncIterable = !valueIsIterable && isAsyncIterable(rawValue);
-        }
-
-        let stream: ExecutionDetailsStream | null = null;
-        if (
-          finishedStep._stepOptions.walkIterable &&
-          (valueIsAsyncIterable || valueIsIterable)
-        ) {
-          // PERF: we've already calculated this once; can we reference that again here?
-          stream = evaluateStream(bucket, finishedStep, distributorOptions);
-        }
-
-        if (!stream && !valueIsAsyncIterable && Array.isArray(rawValue)) {
-          // Fast mode
-          const value = rawValue;
-
-          const valueCount = value.length;
-          /** We only create a duplicate array if the source array contains promises */
-          let replacement: Array<any> | null = null;
-          for (let i = 0; i < valueCount; i++) {
-            const item = value[i];
-            if (isPromiseLike(item)) {
-              if (replacement === null) {
-                // Copy up to here!
-                replacement = value.slice(0, i);
-              }
-              replacement[i] = null;
-              const index = i;
-              // Must not reject
-              const promise = item.then(
-                (v) => void (replacement![index] = v),
-                (e) => void (replacement![index] = flagError(e)),
-              );
-              if (promises === undefined) {
-                promises = [promise];
-              } else {
-                promises.push(promise);
-              }
-            } else if (replacement !== null) {
-              replacement[i] = item;
-            }
-          }
-          const list = replacement === null ? value : replacement;
-          bucket.setResult(finishedStep, resultIndex, list, flags);
+          bucket.setResult(finishedStep, resultIndex, rawValue, flags);
           return;
         }
-
-        const willConsumeAsIterator =
-          finishedStep._stepOptions.walkIterable &&
-          (valueIsAsyncIterable || valueIsIterable);
-
-        /**
-         * If 'cloneStreams' is set, we clone iff it's an iterable and we're
-         * not walking it ourselves.
-         */
-        const shouldUseDistributor =
-          finishedStep.cloneStreams &&
-          (valueIsIterable || valueIsAsyncIterable) &&
-          !Array.isArray(rawValue) &&
-          // A single `__ItemStep` is fine, but more than that and we need a distributor
-          finishedStep.dependents.length > 1;
-
-        if (shouldUseDistributor) {
-          if (finishedStep._stepOptions.walkIterable) {
-            const error = new Error(
-              `GrafastInternalError<ea0665f6-1b5c-4f7f-bcf0-92ddc112dcf3>: ${finishedStep} needs to be walked (it is used for a list field or subscription), but should use a distributor (it's dependend on by other steps too). We should be using a wrapping 'cloneStream' step for this, but we don't seem to be doing so.`,
-            );
-            bucket.setResult(
-              finishedStep,
-              resultIndex,
-              error,
-              flags | FLAG_ERROR,
-            );
-          } else {
-            const value = distributor(
-              rawValue as AsyncIterable<any> | Iterable<any>,
-              finishedStep.dependents.map((d) => d.step),
-              requestContext.abortSignal,
-              distributorOptions,
-            );
-            // TODO: add distributor to cleanup
-            bucket.setResult(finishedStep, resultIndex, value, flags);
-          }
-        } else if (willConsumeAsIterator) {
-          const value = rawValue;
-          const initialCount = stream?.initialCount ?? Infinity;
-
-          let iterator: Iterator<any, any, any> | AsyncIterator<any, any, any>;
-          try {
-            iterator = valueIsAsyncIterable
-              ? (value as AsyncIterable<any>)[Symbol.asyncIterator]()
-              : (value as Iterable<any>)[Symbol.iterator]();
-          } catch (e) {
-            bucket.setResult(finishedStep, resultIndex, e, flags | FLAG_ERROR);
-            return;
-          }
-
-          // Here we track the iterator via the bucket, this allows us to
-          // ensure that the iterator is terminated even if the stream is never
-          // consumed (e.g. if an error is thrown/caught during execution of
-          // the output plan).
-          if (!bucket.iterators[resultIndex]) {
-            bucket.iterators[resultIndex] = new Set();
-          }
-          bucket.iterators[resultIndex]!.add(iterator);
-
-          if (initialCount === 0) {
-            // Optimization - defer everything
-            const arr: StreamMaybeMoreableArray<any> = [];
-            arr[$$streamMore] = iterator;
-            bucket.setResult(finishedStep, resultIndex, arr, flags);
-          } else {
-            // Evaluate the first initialCount entries, rest is streamed.
-            const promise = (async () => {
-              try {
-                let valuesSeen = 0;
-                const arr: StreamMaybeMoreableArray<any> = [];
-
-                /*
-                 * We need to "shift" a few entries off the top of the
-                 * iterator, but still keep it iterable for the later
-                 * stream. To accomplish this we have to do manual
-                 * looping
-                 */
-
-                let resultPromise:
-                  | Promise<IteratorResult<any, any>>
-                  | IteratorResult<any, any>;
-                while ((resultPromise = iterator.next())) {
-                  const resolvedResult = await resultPromise;
-                  if (resolvedResult.done) {
-                    break;
-                  }
-                  try {
-                    const v = resolvedResult.value;
-                    if (isPromiseLike(v)) {
-                      arr.push(await v);
-                    } else {
-                      arr.push(v);
-                    }
-                  } catch (e) {
-                    arr.push(flagError(e));
-                  }
-                  if (++valuesSeen >= initialCount) {
-                    // This is safe to do in the `while` since we checked
-                    // the `0` entries condition in the optimization
-                    // above.
-                    arr[$$streamMore] = iterator;
-                    break;
-                  }
-                }
-
-                bucket.setResult(finishedStep, resultIndex, arr, flags);
-              } catch (e) {
+        const stepOptions = finishedStep._stepOptions;
+        const list = stepOptions.walkIterable;
+        if (stepOptions.subscriptionSource) {
+          bucket.setResult(finishedStep, resultIndex, rawValue, flags);
+          return;
+        }
+        const storeList = (items: readonly any[]) => {
+          bucket.setResult(finishedStep, resultIndex, items, flags);
+        };
+        if (isArray) {
+          const items = resolveListArray(rawValue);
+          return isPromiseLike(items)
+            ? items.then(storeList)
+            : storeList(items);
+        }
+        if (list) {
+          if (isLegacyList(rawValue)) {
+            if (!(finishedStep instanceof GraphQLResolverStep)) {
+              warnIterableList(finishedStep);
+            }
+            return readCachedList(rawValue, requestContext.abortSignal).then(
+              storeList,
+              (e) =>
                 bucket.setResult(
                   finishedStep,
                   resultIndex,
                   e,
                   flags | FLAG_ERROR,
-                );
-              }
-            })();
-            if (promises === undefined) {
-              promises = [promise];
-            } else {
-              promises.push(promise);
-            }
+                ),
+            );
           }
-        } else {
-          bucket.setResult(finishedStep, resultIndex, rawValue, flags);
         }
+        bucket.setResult(finishedStep, resultIndex, rawValue, flags);
       };
+
+      /** PROMISES ADDED HERE MUST NOT REJECT */
+      let promises: PromiseLike<void>[] | undefined = undefined;
 
       for (const allStepsIndex of indexesToProcess) {
         const step = _allSteps[allStepsIndex];
@@ -521,21 +409,15 @@ export function executeBucket(
               )})`,
             );
           }
-          if (step.isSyncAndSafe || !isPromiseLike(val)) {
-            success(step, bucket, dataIndex, val, valFlags);
-          } else {
-            // Must not reject!
-            const valSuccess = val.then(
-              (val) => success(step, bucket, dataIndex, val, valFlags),
-              (error) => bucket.setResult(step, dataIndex, error, FLAG_ERROR),
-            );
-
-            if (promises === undefined) {
-              promises = [valSuccess];
-            } else {
-              promises.push(valSuccess);
-            }
-          }
+          const completion =
+            step.isSyncAndSafe || !isPromiseLike(val)
+              ? success(step, bucket, dataIndex, val, valFlags)
+              : val.then(
+                  (value) => success(step, bucket, dataIndex, value, valFlags),
+                  (error) =>
+                    bucket.setResult(step, dataIndex, error, FLAG_ERROR),
+                );
+          if (completion !== undefined) (promises ??= []).push(completion);
         }
       }
 
@@ -568,7 +450,6 @@ export function executeBucket(
           stopTime,
           meta,
           eventEmitter,
-          stream: evaluateStream(bucket, step, distributorOptions),
           _bucket: bucket,
           _requestContext: requestContext,
         };
@@ -704,24 +585,7 @@ export function executeBucket(
                     }
                     continue stepLoop;
                   }
-                  if ($dep.cloneStreams) {
-                    // if (isDistributor(depVal)) {
-                    //   deps.push(depVal.iterableFor(step.id));
-                    // }
-                    const err = new Error(
-                      `It's not safe for an unbatched isSyncAndSafe step (${step}) to consume a step that has cloneStreams=true (${$dep})`,
-                    );
-                    if (step._isUnary) {
-                      const uev = unaryExecutionValue(err, FLAG_ERROR);
-                      bucket.store.set(step.id, uev);
-                      bucket.flagUnion |= FLAG_ERROR;
-                    } else {
-                      bucket.setResult(step, dataIndex, err, FLAG_ERROR);
-                    }
-                    continue stepLoop;
-                  } else {
-                    deps.push(depVal);
-                  }
+                  deps.push(depVal);
                 }
               }
             }
@@ -768,9 +632,6 @@ export function executeBucket(
           }
         }
       }
-      // Note: we don't need to release the distributors for sync steps because
-      // we specifically forbid isSyncAndSafe steps from having distributors as
-      // deps.
       return next();
     };
 
@@ -796,7 +657,11 @@ export function executeBucket(
           }),
         );
       }
-      return Promise.all(processedPromises).then(runSyncSteps);
+      const ready =
+        processedPromises.length === 1
+          ? processedPromises[0]
+          : Promise.all(processedPromises);
+      return ready.then(runSyncSteps);
     } else {
       const promiseOrNot = loopOverResults();
       if (isPromiseLike(promiseOrNot)) {
@@ -807,7 +672,11 @@ export function executeBucket(
     }
   };
 
-  const promise = nextPhase(0);
+  const ranges = bucket.streamItemRanges;
+  const promise =
+    ranges === undefined
+      ? nextPhase(0)
+      : replayStreamItems(bucket, ranges, requestContext);
 
   if (isPromiseLike(promise)) {
     return promise.then(executeSamePhaseChildren);
@@ -817,12 +686,12 @@ export function executeBucket(
 
   // Function definitions below here
 
-  function executeOrStream(
+  function invokeStep(
     count: number,
     step: Step,
     values: ReadonlyArray<ExecutionValue>,
     extra: ExecutionExtra,
-  ): ExecutionResults<any> {
+  ): PromiseOrDirect<AwaitedExecutionResults<any>> {
     if (isDev) {
       if (step._isUnary && count !== 1) {
         throw new Error(
@@ -835,24 +704,31 @@ export function executeBucket(
         );
       }
     }
-    const executeDetails: ExecutionDetails<readonly any[]> = {
+    const executeDetails = new StepExecutionDetails(
       count,
       values,
-      indexMap: makeIndexMap(count),
-      indexForEach: makeIndexForEach(count),
       batch,
-      stream: evaluateStream(bucket, step, distributorOptions),
       extra,
-    };
-    if (!step.isSyncAndSafe && middleware != null) {
-      return middleware.run(
-        "executeStep",
-        { args, step, executeDetails },
-        executeStepFromEvent,
+    );
+    const result =
+      !step.isSyncAndSafe && middleware != null
+        ? middleware.run(
+            "executeStep",
+            { args, step, executeDetails },
+            executeStepFromEvent,
+          )
+        : step.execute(executeDetails);
+    if (!(step instanceof MaterializableCollectionStep)) return result;
+    const receive = (source: any) =>
+      step._receiveCollection(source, executeDetails);
+    if (!isPromiseLike(result)) return receive(result);
+    if (step.isSyncAndSafe) {
+      consume(Promise.resolve(result).then(destroyCollection));
+      throw new Error(
+        `${step}.execute() must return its collection spec synchronously when isSyncAndSafe`,
       );
-    } else {
-      return step.execute(executeDetails);
     }
+    return result.then(receive);
   }
 
   // Slow mode...
@@ -868,7 +744,7 @@ export function executeBucket(
     dependencyOnReject: ReadonlyArray<Error | null | undefined>,
     polymorphicPathList: readonly (string | null)[],
     extra: ExecutionExtra,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
     const expectedSize = step._isUnary ? 1 : size;
     const forcedValues: ForcedValues = {
       flags: arrayOfLength(expectedSize, undefined),
@@ -1016,9 +892,9 @@ export function executeBucket(
 
     if (newSize === 0) {
       // Everything is errors; we can skip execution
-      return forcedValues as GrafastInternalResultsOrStream<any>;
+      return forcedValues as GrafastInternalResults<any>;
     } else if (needsTransform) {
-      const resultWithoutErrors = executeOrStream(
+      const resultWithoutErrors = invokeStep(
         newSize,
         step,
         dependencies,
@@ -1056,7 +932,7 @@ export function executeBucket(
    */
   function executeStep(
     step: Step,
-  ): PromiseOrDirect<GrafastInternalResultsOrStream<any>> {
+  ): PromiseOrDirect<GrafastInternalResults<any>> {
     // DELIBERATE SHADOWING!
     const size = step._isUnary ? 1 : bucket.size;
     try {
@@ -1066,7 +942,6 @@ export function executeBucket(
         stopTime,
         meta,
         eventEmitter,
-        stream: evaluateStream(bucket, step, distributorOptions),
         _bucket: bucket,
         _requestContext: requestContext,
       };
@@ -1087,48 +962,11 @@ export function executeBucket(
             `GrafastInternalError<58bc38e2-8722-4c19-ba38-fd01a020654b>: unary step ${step} cannot be made dependent on non-unary step ${$dep}!`,
           );
         }
-        const rawExecutionValue = store.get($dep.id);
-        if (rawExecutionValue === undefined) {
+        const executionValue = store.get($dep.id);
+        if (executionValue === undefined) {
           throw new Error(
             `GrafastInternalError<d9e9eb37-4251-4659-a545-4730826ecf0e>: ${$dep} data couldn't be found, but required by ${step} (with side effect ${step.implicitSideEffectStep})!`,
           );
-        }
-
-        let executionValue: ExecutionValue;
-        if ($dep.cloneStreams) {
-          // Need to check if the EV contains distributors
-          if (rawExecutionValue.isBatch) {
-            const firstDistributorIndex =
-              rawExecutionValue.entries.findIndex(isDistributor);
-            if (firstDistributorIndex >= 0) {
-              const entries = [];
-              for (let i = 0; i < size; i++) {
-                const val = rawExecutionValue.entries[i];
-                if (i < firstDistributorIndex || !isDistributor(val)) {
-                  entries.push(val);
-                } else {
-                  entries.push(val.iterableFor(step.id));
-                }
-              }
-              executionValue = batchExecutionValue(
-                entries,
-                rawExecutionValue._flags,
-              );
-            } else {
-              executionValue = rawExecutionValue;
-            }
-          } else {
-            if (isDistributor(rawExecutionValue.value)) {
-              executionValue = unaryExecutionValue(
-                rawExecutionValue.value.iterableFor(step.id),
-                rawExecutionValue._entryFlags,
-              );
-            } else {
-              executionValue = rawExecutionValue;
-            }
-          }
-        } else {
-          executionValue = rawExecutionValue;
         }
 
         _rawDependencies.push(executionValue);
@@ -1219,6 +1057,12 @@ export function executeBucket(
   }
 
   function executeSamePhaseChildren(): PromiseOrDirect<void> {
+    if (sharedStepsOnly) {
+      // The delivery host schedules the branches once it has copied their inputs.
+      bucket.sharedState.release(bucket);
+      bucket.isComplete = true;
+      return;
+    }
     const result = completeBucketAndExecuteSamePhaseChildren(
       bucket,
       requestContext,
@@ -1286,11 +1130,26 @@ function markLayerPlanAsDone(
     }
     return result;
   };
-  const { children: childLayerPlans } = layerPlan;
+  const childLayerPlans =
+    layerPlan.sharedStreamItems !== undefined &&
+    layerPlan.sharedStreamItems.itemLayer !== layerPlan
+      ? layerPlan.sharedStreamItems.targets.get(layerPlan)!.branches
+      : layerPlan.children;
 
   // PERF: create a JIT factory for this at planning time
   loop: for (const childLayerPlan of childLayerPlans) {
+    if (
+      childLayerPlan.streamItemHost !== undefined &&
+      childLayerPlan.streamItemHost !== layerPlan
+    )
+      continue;
+    if (
+      childLayerPlan.reason.type === "listItem" &&
+      childLayerPlan.reason.streamTail
+    )
+      continue;
     switch (childLayerPlan.reason.type) {
+      case "streamBranch":
       case "nullableBoundary":
       case "listItem":
       case "polymorphic":
@@ -1307,25 +1166,38 @@ function markLayerPlanAsDone(
                 childLayerPlan,
                 null,
               );
+        const publish = sharedState.streamBranches?.get(childLayerPlan.id);
         if (isPromiseLike(result)) {
-          childPromises.push(result);
+          childPromises.push(
+            publish === undefined ? result : result.then(publish),
+          );
+        } else {
+          publish?.();
         }
         break;
       }
       case "mutationField": {
-        const childBucket =
-          bucket == null ? null : childLayerPlan.newBucket(bucket);
         // Enqueue for execution (mutations must run in order)
-        const promise: PromiseOrDirect<void> = enqueue(() =>
-          childBucket !== null
-            ? executeBucket(childBucket, requestContext)
-            : markLayerPlanAsDone(
-                requestContext,
-                sharedState,
-                childLayerPlan,
-                null,
-              ),
-        );
+        const key = childLayerPlan.reason.completeResponseKey;
+        const promise = enqueue(() => {
+          const childBucket =
+            bucket == null ? null : childLayerPlan.newBucket(bucket);
+          if (childBucket === null) {
+            return markLayerPlanAsDone(
+              requestContext,
+              sharedState,
+              childLayerPlan,
+              null,
+            );
+          }
+          const work = executeBucket(childBucket, requestContext);
+          if (key === null) return work;
+          const complete = () => {
+            completeMutationField(requestContext, bucket!, key);
+            delete bucket!.children[childLayerPlan.id];
+          };
+          return isPromiseLike(work) ? work.then(complete) : complete();
+        });
         if (isPromiseLike(promise)) {
           childPromises.push(promise);
         }
@@ -1399,7 +1271,10 @@ function markLayerPlanAsDone(
   }
 }
 
-function makeSharedState(layerPlan: LayerPlan): SharedBucketState {
+function makeSharedState(
+  layerPlan: LayerPlan,
+  collectionScope: CollectionScope,
+): SharedBucketState {
   // This is from a stream/defer/similar.
   // There might be combined layer plans in it.
   // These combined layer plans might reference other layer plans which will
@@ -1408,6 +1283,8 @@ function makeSharedState(layerPlan: LayerPlan): SharedBucketState {
   const _doneBucketIds = new Set<number>(layerPlan.outOfBoundsLayerPlanIds);
 
   return {
+    collectionScope,
+    streamBranches: undefined,
     _doneBucketIds,
     _retainedBuckets: new Map(),
     retain(bucket) {
@@ -1437,15 +1314,22 @@ export function newBucket(
     | "flagUnion"
     | "polymorphicPathList"
     | "polymorphicType"
-    | "iterators"
   >,
+  deliveryBatch = false,
 ): Bucket {
   const parentMetaByMetaKey = parent?.metaByMetaKey;
   const sharedState: SharedBucketState =
     // Do not copy state across phase transitions
+    deliveryBatch ||
+    parent === null ||
     isPhaseTransitionLayerPlan(spec.layerPlan)
-      ? makeSharedState(spec.layerPlan)
-      : (parent?.sharedState ?? makeSharedState(spec.layerPlan));
+      ? makeSharedState(
+          spec.layerPlan,
+          deliveryBatch || parent === null
+            ? new CollectionScope()
+            : parent.sharedState.collectionScope,
+        )
+      : parent.sharedState;
   if (isDev) {
     // Some validations
     if (!(spec.size > 0)) {
@@ -1481,9 +1365,6 @@ export function newBucket(
         );
       }
     }
-    if (!spec.iterators) {
-      throw new Error(`newBucket called but no iterators array was specified`);
-    }
   }
   const type = spec.layerPlan.reason.type;
   const metaByMetaKey =
@@ -1502,7 +1383,6 @@ export function newBucket(
     flagUnion,
     polymorphicPathList,
     polymorphicType,
-    iterators,
   } = spec;
   const children = Object.create(null);
   const bucket: Bucket = {
@@ -1515,9 +1395,9 @@ export function newBucket(
     flagUnion,
     polymorphicPathList,
     polymorphicType,
-    iterators,
     metaByMetaKey,
     isComplete: false,
+    streamItemRanges: undefined,
     children,
     setResult(step, index, value, flags) {
       const stepId = step.id;
@@ -1577,6 +1457,28 @@ export function bucketToString(this: Bucket) {
 // This is also evidence that you shouldn't trust ChatGPT for performance
 // advice, and should always run your own benchmarks instead:
 // https://chatgpt.com/share/67d1746f-4da8-8012-bdf8-707e54a4238e
+
+/** Copy complete execution values by reference, or gather selected positions and flags. */
+export function copyBucketInputs(
+  source: Bucket["store"],
+  stepIds: readonly number[],
+  indexes: readonly number[] | undefined,
+): Bucket["store"] {
+  const store: Bucket["store"] = new Map();
+  for (const id of stepIds) {
+    const value = source.get(id)!;
+    if (indexes !== undefined && value.isBatch) {
+      const copy = batchExecutionValue([], []);
+      for (let i = 0; i < indexes.length; i++) {
+        copy._copyResult(i, value, indexes[i]);
+      }
+      store.set(id, copy);
+    } else {
+      store.set(id, value);
+    }
+  }
+  return store;
+}
 
 // TODO: memoize?
 export function batchExecutionValue<TData>(
@@ -1746,31 +1648,4 @@ function makeIndexForEach(count: number) {
 }
 function executeStepFromEvent(event: ExecuteStepEvent) {
   return event.step.execute(event.executeDetails);
-}
-
-function evaluateStream(
-  bucket: Bucket,
-  step: Step,
-  distributorOptions: DistributorOptions,
-): ExecutionDetailsStream | null {
-  const stream = step._stepOptions.stream;
-  if (stream === null) return null;
-
-  const shouldStream =
-    stream === true || stream.ifStepId == null
-      ? true
-      : (bucket.store.get(stream.ifStepId)?.unaryValue() ?? true);
-  if (!shouldStream) return null;
-
-  const initialCount =
-    stream === true || stream.initialCountStepId == null
-      ? 0
-      : (bucket.store.get(stream.initialCountStepId)?.unaryValue() ?? 0);
-  if (initialCount >= distributorOptions.distributorTargetBufferSize) {
-    // Streaming this would cause a delay, so let's just fetch it all up front.
-    // (Really a user should have a validation cap on the maximum size of an
-    // incremental initialCount.)
-    return null;
-  }
-  return { initialCount };
 }

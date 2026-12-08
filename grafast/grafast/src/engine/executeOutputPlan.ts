@@ -2,18 +2,22 @@ import debugFactory from "debug";
 import type { GraphQLError } from "graphql";
 
 import * as assert from "../assert.ts";
-import type { Bucket, RequestTools } from "../bucket.ts";
+import type { Bucket, BucketInputs, RequestTools } from "../bucket.ts";
 import { isDev } from "../dev.ts";
+import type { DeferUsage } from "../graphqlCollectFields.ts";
 import type { ErrorBehavior, JSONValue } from "../interfaces.ts";
+import type { LayerPlan } from "./LayerPlan.ts";
+import type {
+  ListContinuation,
+  ListDelivery,
+  ReplayAncestors,
+} from "./ListDelivery.ts";
 import type { OutputPlan } from "./OutputPlan.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
 const debugVerbose = debug.extend("verbose");
 
 export type OutputPath = Array<string | number>;
-export interface OutputStream {
-  asyncIterable: AsyncIterableIterator<any>;
-}
 
 /**
  * PayloadRoot handles the root-level of a payload, it's ultimately responsible
@@ -30,6 +34,7 @@ export interface OutputStream {
  * @internal
  */
 export interface PayloadRoot {
+  replayAncestors: ReplayAncestors | undefined;
   errorBehavior: ErrorBehavior;
 
   /**
@@ -71,25 +76,32 @@ export interface SubsequentPayloadSpec {
   // TODO: abort this stream if an error occurred in this path
   // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
 
-  root: PayloadRoot;
+  /** Stream whose initial items scheduled this work. */
+  prefixOwner: ListDelivery | undefined;
+  replayAncestors: ReplayAncestors | undefined;
   path: ReadonlyArray<string | number>;
-  bucket: Bucket;
+  /** Transferred to the defer batch when this position is scheduled. */
+  parentBucket: Bucket | null;
   bucketIndex: number;
   outputPlan: OutputPlan;
-  label: string | undefined;
+  usages: readonly DeferUsage[];
 }
 
 export interface SubsequentStreamSpec {
   // TODO: abort this stream if an error occurred in this path
   // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
 
-  root: PayloadRoot;
+  /** Stream whose initial items scheduled this work. */
+  prefixOwner: ListDelivery | undefined;
+  replayAncestors: ReplayAncestors | undefined;
   path: ReadonlyArray<string | number>;
-  bucket: Bucket;
+  inputs: BucketInputs;
+  itemLayer: LayerPlan;
   bucketIndex: number;
   outputPlan: OutputPlan;
   label: string | undefined;
-  stream: AsyncIterator<any> | Iterator<any>;
+  continuation: ListContinuation;
+  nonNullItem: boolean;
   startIndex: number;
 }
 
@@ -110,7 +122,7 @@ export function executeOutputPlan(
     assert.strictEqual(
       bucket.isComplete,
       true,
-      "Can only process an output plan for a completed bucket",
+      "Output requires a completed bucket",
     );
   }
   // PERF: feels like this path could be done more efficiently

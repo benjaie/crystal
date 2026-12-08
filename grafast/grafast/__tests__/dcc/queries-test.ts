@@ -1,12 +1,14 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
 import { readdirSync, readFileSync } from "node:fs";
 
+import { IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
-import type { AsyncExecutionResult, ExecutionResult } from "graphql";
+import type { ExecutionResult } from "graphql";
 import { Kind, parse, valueFromASTUntyped } from "graphql";
 import JSON5 from "json5";
 import { it } from "mocha";
 
+import type { AsyncExecutionResult } from "../../dist/index.js";
 import { grafast } from "../../dist/index.js";
 import { planToMermaid } from "../../dist/mermaid.js";
 import {
@@ -41,11 +43,17 @@ describe("queries", () => {
       operations.forEach((op, i) => {
         const operationName = op.name?.value;
         let expectIncremental = false;
+        let expectedPatchPaths: string[] | undefined;
         let variableValues: any;
         let expectedErrorCount = 0;
         for (const dir of op.directives ?? []) {
           if (dir.name.value === "incremental") {
             expectIncremental = true;
+            const paths = dir.arguments?.find(
+              (arg) => arg.name.value === "paths",
+            );
+            if (paths !== undefined)
+              expectedPatchPaths = valueFromASTUntyped(paths.value) as string[];
           }
           if (dir.name.value === "variables") {
             const values = dir.arguments?.find(
@@ -90,6 +98,20 @@ describe("queries", () => {
             });
             it("matched incremental signature", async function () {
               if (!Array.isArray(rawResult)) return this.skip();
+              if (expectedPatchPaths !== undefined) {
+                const paths: string[] = [];
+                const composed = new IncrementalResult();
+                for (const packet of rawResult)
+                  composed.apply(packet, (path, fields) => {
+                    for (const key of Object.keys(fields as object))
+                      paths.push([...path, key].join("."));
+                  });
+                composed.assertComplete();
+                expect(paths.sort()).to.deep.equal(
+                  expectedPatchPaths.toSorted(),
+                );
+                return;
+              }
               await snapshot(
                 JSON5.stringify(incsig(rawResult), null, 2) + "\n",
                 // incremental signature

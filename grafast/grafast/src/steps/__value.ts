@@ -1,3 +1,4 @@
+import type { LayerPlan } from "../engine/LayerPlan.ts";
 import type { GrafastResultsList, JSONValue } from "../interfaces.ts";
 import { $$noExec, Step } from "../step.ts";
 import type { AccessStep } from "./access.ts";
@@ -14,6 +15,8 @@ export class __ValueStep<TData> extends Step<TData> {
     exportName: "__ValueStep",
   };
   isSyncAndSafe = true;
+  /** Delivery targets reachable from each announcement holding this value. */
+  streamItemTargets: Map<number, LayerPlan[]> | undefined;
   [$$noExec] = true;
 
   constructor(isImmutable: boolean) {
@@ -36,7 +39,7 @@ export class __ValueStep<TData> extends Step<TData> {
       case this.operationPlan.contextStep as __ValueStep<unknown>:
         return "context";
       default:
-        return null;
+        return this.streamItemTargets === undefined ? null : "streamItemParent";
     }
   }
 

@@ -1,16 +1,17 @@
 import type {
   __InputStaticLeafStep,
-  ConnectionHandlingResult,
   ConnectionHandlingStep,
   ExecutionDetails,
   Maybe,
+  Step,
 } from "grafast";
 import {
+  access,
   applyTransforms,
   lambda,
   markSyncAndSafe,
+  MaterializableCollectionStep,
   SafeError,
-  Step,
 } from "grafast";
 import { type SQL, sql } from "pg-sql2";
 
@@ -57,8 +58,45 @@ export type PgStmtDeferredSQL = {
 const UNHANDLED_PLACEHOLDER = sql`(1/0) /* ERROR! Unhandled placeholder! */`;
 const UNHANDLED_DEFERRED = sql`(1/0) /* ERROR! Unhandled deferred! */`;
 
-export abstract class PgStmtBaseStep<T>
-  extends Step<Maybe<ConnectionHandlingResult<T>>>
+export interface PgCollectionData {
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+  firstItem: readonly unknown[] | null;
+  lastItem: readonly unknown[] | null;
+}
+interface MaterializedPgPage {
+  items: readonly (readonly unknown[])[];
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+}
+export function pgDataValue<TKey extends keyof PgCollectionData>(
+  result: MaterializedPgPage,
+  key: TKey,
+): PgCollectionData[TKey];
+export function pgDataValue(
+  result: MaterializedPgPage,
+  key: keyof PgCollectionData,
+) {
+  if (result == null || !Array.isArray(result.items)) return result;
+  switch (key) {
+    case "firstItem":
+      return result.items[0] ?? null;
+    case "lastItem":
+      return result.items.at(-1) ?? null;
+    case "hasNextPage":
+    case "hasPreviousPage":
+      return result[key];
+    default: {
+      const never: never = key;
+      throw new Error(`Unknown collection data key ${never}`);
+    }
+  }
+}
+
+export abstract class PgStmtBaseStep<
+    TMeta extends { m: Record<string, unknown> } = any,
+  >
+  extends MaterializableCollectionStep<unknown[], PgCollectionData, TMeta>
   implements
     PgQueryRootStep,
     ConnectionHandlingStep<
@@ -72,6 +110,13 @@ export abstract class PgStmtBaseStep<T>
     moduleName: "@dataplan/pg",
     exportName: "PgStmtBaseStep",
   };
+
+  getMeta(): Step<TMeta>;
+  getMeta(key: string): Step;
+  getMeta(key?: string) {
+    const $meta = super.getMeta();
+    return key === undefined ? $meta : access($meta, ["m", key]);
+  }
 
   public abstract alias: SQL;
 
@@ -315,19 +360,27 @@ export function getUnary<T>(
   return stepId == null ? undefined : (values[stepId].unaryValue() as T);
 }
 
-export function calculateLimitAndOffsetSQL(params: {
-  cursorLower: Maybe<number>;
-  cursorUpper: Maybe<number>;
-  first: Maybe<number>;
-  last: Maybe<number>;
-  offset: Maybe<number>;
-  fetchOneExtra: boolean;
-}) {
+export function limitSQL(limit: Maybe<number>): SQL {
+  return limit == null ? sql.blank : sql`\nlimit ${sql.literal(limit)}`;
+}
+
+export function calculateLimitAndOffsetSQL(
+  params: {
+    cursorLower: Maybe<number>;
+    cursorUpper: Maybe<number>;
+    first: Maybe<number>;
+    last: Maybe<number>;
+    offset: Maybe<number>;
+    fetchOneExtra: boolean;
+  },
+  pageSize?: number,
+  pageOffset = 0,
+  parameterize = pageSize !== undefined,
+) {
   const { cursorLower, cursorUpper, first, last, offset, fetchOneExtra } =
     params;
   let limitValue: Maybe<number>;
   let offsetValue: Maybe<number>;
-  let innerLimitValue: Maybe<number>;
   if (cursorLower != null || cursorUpper != null) {
     /*
      * When using cursor-base pagination with 'natural' cursors, we are actually
@@ -432,8 +485,6 @@ export function calculateLimitAndOffsetSQL(params: {
     // Calculate the final limit/offset
     limitValue = isFinite(upper0) ? Math.max(0, upper0 - lower0 + 1) : null;
     offsetValue = lower0;
-
-    innerLimitValue = limitValue != null ? limitValue + offsetValue : null;
   } else {
     limitValue =
       first != null
@@ -442,26 +493,32 @@ export function calculateLimitAndOffsetSQL(params: {
           ? last + (fetchOneExtra ? 1 : 0)
           : null;
     offsetValue = offset;
-
-    innerLimitValue =
-      first != null || last != null
-        ? (first ?? last ?? 0) + (offset ?? 0) + (fetchOneExtra ? 1 : 0)
-        : null;
   }
-  // PERF: consider changing from `${sql.literal(v)}` to
-  // `${sql.value(v)}::"int4"`. (The advantage being that fewer SQL queries are
-  // generated, and thus chances of reusing a query are greater.)
+  // Leave invalid connection bounds intact so PostgreSQL reports the error.
+  if (
+    pageSize !== undefined &&
+    (limitValue ?? 0) >= 0 &&
+    (offsetValue ?? 0) >= 0
+  ) {
+    // Slice within the connection's bounds, including its optional lookahead.
+    limitValue = Math.min(
+      pageSize,
+      Math.max(0, (limitValue ?? Infinity) - pageOffset),
+    );
+    offsetValue = (offsetValue ?? 0) + pageOffset;
+  }
+  // Bind read sizes so different page demands can reuse the statement.
+  const bound = parameterize ? sql.value : sql.literal;
   const limitSql =
-    limitValue == null ? sql.blank : sql`\nlimit ${sql.literal(limitValue)}`;
+    limitValue == null ? sql.blank : sql`\nlimit ${bound(limitValue)}`;
   const offsetSql =
     offsetValue == null || offsetValue === 0
       ? sql.blank
-      : sql`\noffset ${sql.literal(offsetValue)}`;
+      : sql`\noffset ${bound(offsetValue)}`;
   const limitAndOffset = sql`${limitSql}${offsetSql}`;
-  const innerLimitSQL: SQL =
-    innerLimitValue != null
-      ? sql`\nlimit ${sql.literal(innerLimitValue)}`
-      : sql.blank;
+  const innerLimitSQL = limitSQL(
+    limitValue == null ? null : limitValue + (offsetValue ?? 0),
+  );
   return [limitAndOffset, innerLimitSQL];
 }
 
@@ -470,7 +527,7 @@ export interface PgStmtCommonQueryInfo {
   readonly alias: SQL;
   readonly hasSideEffects: boolean;
 
-  readonly executionDetails: ExecutionDetails;
+  readonly executionDetails: Pick<ExecutionDetails, "count" | "values">;
   readonly placeholderSymbols: ReadonlyArray<symbol>;
   readonly deferredSymbols: ReadonlyArray<symbol>;
   readonly fetchOneExtra: boolean;
@@ -507,6 +564,7 @@ export interface MutablePgStmtCommonQueryInfo {
   readonly cursorIndicies: Array<{
     readonly index: number;
     readonly codec: PgCodec;
+    readonly nullable?: boolean;
   }> | null;
 }
 
@@ -523,6 +581,7 @@ export interface ResolvedPgStmtCommonQueryInfo {
   readonly cursorIndicies: ReadonlyArray<{
     readonly index: number;
     readonly codec: PgCodec;
+    readonly nullable?: boolean;
   }> | null;
 }
 
@@ -576,7 +635,10 @@ export function applyCommonPaginationStuff(
 }
 
 export function makeValues(
-  info: PgStmtCommonQueryInfo & PgStmtCompileQueryInfo,
+  info: Pick<
+    PgStmtCommonQueryInfo & PgStmtCompileQueryInfo,
+    "executionDetails" | "placeholders" | "deferreds"
+  >,
   name: string,
 ) {
   const { executionDetails, placeholders, deferreds } = info;

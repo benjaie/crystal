@@ -8,12 +8,12 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/interfaces-single-table/nested"
-    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[102]<br />ᐳ: 6, 8, 9, 10<br />2: PgSelectInlineApply[106]<br />3: PgSelect[7]<br />ᐳ: Access[107]<br />4: PgSelectRows[11]"):::bucket
-    Bucket1("Bucket 1 (listItem)<br />Deps: 107<br /><br />ROOT __Item{1}ᐸ11ᐳ[12]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 13, 107, 12<br /><br />ROOT PgSelectSingle{1}ᐸpeopleᐳ[13]<br />1: <br />ᐳ: 14, 108, 109<br />2: PgSelectRows[20]"):::bucket
-    Bucket3("Bucket 3 (listItem)<br />Deps: 109<br /><br />ROOT __Item{3}ᐸ20ᐳ[21]<br />1: <br />ᐳ: 22, 103, 23, 26, 27, 28, 78, 104, 105<br />2: PgSelectRows[34]<br />ᐳ: 33, 35, 85, 86, 97"):::bucket
-    Bucket4("Bucket 4 (polymorphic)<br />__typename: Lambda[27]<br />Deps: 27, 86, 22, 23, 26, 78, 35, 28, 85, 97"):::bucket
-    Bucket5("Bucket 5 (polymorphic)<br />__typename: Lambda[86]<br />Deps: 86, 35, 28, 85, 97"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: PgSelectInlineApply[105]<br />ᐳ: 6, 8, 9, 10<br />2: PgSelectInlineApply[111]<br />3: PgSelect[7]<br />4: PgSelectRows[11], __Meta[112]<br />ᐳ: Access[113]"):::bucket
+    Bucket1("Bucket 1 (listItem)<br />Deps: 113<br /><br />ROOT __Item{1}ᐸ11ᐳ[13]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 14, 113, 13<br /><br />ROOT PgSelectSingle{1}ᐸpeopleᐳ[14]<br />1: <br />ᐳ: 15, 114, 115<br />2: PgInlineCollection[116]<br />3: PgSelectRows[21]"):::bucket
+    Bucket3("Bucket 3 (listItem)<br />Deps: 116<br /><br />ROOT __Item{3}ᐸ21ᐳ[23]<br />1: __Meta[106]<br />ᐳ: 24, 25, 28, 29, 30, 80, 107, 108, 109<br />2: PgInlineCollection[110]"):::bucket
+    Bucket4("Bucket 4 (polymorphic)<br />__typename: Lambda[29]<br />Deps: 110, 29, 24, 25, 28, 80, 30"):::bucket
+    Bucket5("Bucket 5 (polymorphic)<br />__typename: Lambda[89]<br />Deps: 89, 37, 30, 88, 100"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket2
@@ -24,10 +24,10 @@ graph TD
     %% plan dependencies
     PgSelect7[["PgSelect[7∈0] ➊<br />ᐸpeopleᐳ<br />More deps:<br />- Constantᐸundefinedᐳ[6]"]]:::plan
     Object10{{"Object[10∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ"}}:::plan
-    PgSelectInlineApply106["PgSelectInlineApply[106∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸundefinedᐳ[6]"]:::plan
-    Object10 & PgSelectInlineApply106 --> PgSelect7
-    PgSelectInlineApply102["PgSelectInlineApply[102∈0] ➊"]:::plan
-    PgSelectInlineApply102 --> PgSelectInlineApply106
+    PgSelectInlineApply111["PgSelectInlineApply[111∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸundefinedᐳ[6]"]:::plan
+    Object10 & PgSelectInlineApply111 --> PgSelect7
+    PgSelectInlineApply105["PgSelectInlineApply[105∈0] ➊"]:::plan
+    PgSelectInlineApply105 --> PgSelectInlineApply111
     Access8{{"Access[8∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access9{{"Access[9∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
     Access8 & Access9 --> Object10
@@ -36,64 +36,72 @@ graph TD
     __Value2 --> Access9
     PgSelectRows11[["PgSelectRows[11∈0] ➊"]]:::plan
     PgSelect7 --> PgSelectRows11
-    Access107{{"Access[107∈0] ➊<br />ᐸ7.m.subqueryDetailsFor16ᐳ"}}:::plan
-    PgSelect7 --> Access107
-    __Item12[/"__Item[12∈1]<br />ᐸ11ᐳ"\]:::itemplan
-    PgSelectRows11 ==> __Item12
-    PgSelectSingle13{{"PgSelectSingle[13∈1]<br />ᐸpeopleᐳ"}}:::plan
-    __Item12 --> PgSelectSingle13
-    List108{{"List[108∈2]<br />ᐸ107,12ᐳ"}}:::plan
-    Access107 & __Item12 --> List108
-    PgClassExpression14{{"PgClassExpression[14∈2]<br />ᐸ__people__.”username”ᐳ"}}:::plan
-    PgSelectSingle13 --> PgClassExpression14
-    PgSelectRows20[["PgSelectRows[20∈2]"]]:::plan
-    Lambda109{{"Lambda[109∈2]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
-    Lambda109 --> PgSelectRows20
+    __Meta112[["__Meta[112∈0] ➊"]]:::plan
+    PgSelect7 --> __Meta112
+    Access113{{"Access[113∈0] ➊<br />ᐸ112.m.subqueryDetailsFor17ᐳ"}}:::plan
+    __Meta112 --> Access113
+    __Item13[/"__Item[13∈1]<br />ᐸ11ᐳ"\]:::itemplan
+    PgSelectRows11 ==> __Item13
+    PgSelectSingle14{{"PgSelectSingle[14∈1]<br />ᐸpeopleᐳ"}}:::plan
+    __Item13 --> PgSelectSingle14
+    List114{{"List[114∈2]<br />ᐸ113,13ᐳ"}}:::plan
+    Access113 & __Item13 --> List114
+    PgClassExpression15{{"PgClassExpression[15∈2]<br />ᐸ__people__.”username”ᐳ"}}:::plan
+    PgSelectSingle14 --> PgClassExpression15
+    PgSelectRows21[["PgSelectRows[21∈2]"]]:::plan
+    PgInlineCollection116["PgInlineCollection[116∈2]"]:::plan
+    PgInlineCollection116 --> PgSelectRows21
+    Lambda115{{"Lambda[115∈2]<br />ᐸpgInlineViaSubqueryTransformᐳ"}}:::plan
+    List114 --> Lambda115
+    Lambda115 --> PgInlineCollection116
+    List108{{"List[108∈3]<br />ᐸ107,24ᐳ"}}:::plan
+    Access107{{"Access[107∈3]<br />ᐸ106.m.joinDetailsFor31ᐳ"}}:::plan
+    PgSelectSingle24{{"PgSelectSingle[24∈3]<br />ᐸsingle_table_itemsᐳ"}}:::plan
+    Access107 & PgSelectSingle24 --> List108
+    __Item23[/"__Item[23∈3]<br />ᐸ21ᐳ"\]:::itemplan
+    PgSelectRows21 ==> __Item23
+    __Item23 --> PgSelectSingle24
+    PgClassExpression25{{"PgClassExpression[25∈3]<br />ᐸ__single_t...ems__.”id”ᐳ"}}:::plan
+    PgSelectSingle24 --> PgClassExpression25
+    PgClassExpression28{{"PgClassExpression[28∈3]<br />ᐸ__single_t...s__.”type”ᐳ"}}:::plan
+    PgSelectSingle24 --> PgClassExpression28
+    Lambda29{{"Lambda[29∈3]"}}:::plan
+    PgClassExpression28 --> Lambda29
+    PgClassExpression30{{"PgClassExpression[30∈3]<br />ᐸ__single_t...parent_id”ᐳ"}}:::plan
+    PgClassExpression25 o--o PgClassExpression30
+    PgClassExpression80{{"PgClassExpression[80∈3]<br />ᐸ__single_t...__.”type2”ᐳ"}}:::plan
+    PgClassExpression30 o--o PgClassExpression80
+    __Meta106[["__Meta[106∈3]"]]:::plan
+    PgInlineCollection116 --> __Meta106
+    __Meta106 --> Access107
+    Lambda109{{"Lambda[109∈3]<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
     List108 --> Lambda109
-    List104{{"List[104∈3]<br />ᐸ103,22ᐳ"}}:::plan
-    Access103{{"Access[103∈3]<br />ᐸ109.m.joinDetailsFor29ᐳ"}}:::plan
-    PgSelectSingle22{{"PgSelectSingle[22∈3]<br />ᐸsingle_table_itemsᐳ"}}:::plan
-    Access103 & PgSelectSingle22 --> List104
-    __Item21[/"__Item[21∈3]<br />ᐸ20ᐳ"\]:::itemplan
-    PgSelectRows20 ==> __Item21
-    __Item21 --> PgSelectSingle22
-    PgClassExpression23{{"PgClassExpression[23∈3]<br />ᐸ__single_t...ems__.”id”ᐳ"}}:::plan
-    PgSelectSingle22 --> PgClassExpression23
-    PgClassExpression26{{"PgClassExpression[26∈3]<br />ᐸ__single_t...s__.”type”ᐳ"}}:::plan
-    PgSelectSingle22 --> PgClassExpression26
-    Lambda27{{"Lambda[27∈3]"}}:::plan
-    PgClassExpression26 --> Lambda27
-    PgClassExpression28{{"PgClassExpression[28∈3]<br />ᐸ__single_t...parent_id”ᐳ"}}:::plan
-    PgClassExpression23 o--o PgClassExpression28
-    First33{{"First[33∈3]"}}:::plan
-    PgSelectRows34[["PgSelectRows[34∈3]"]]:::plan
-    PgSelectRows34 --> First33
-    Lambda105{{"Lambda[105∈3]<br />ᐸpgInlineViaJoinTransformᐳ"}}:::plan
-    Lambda105 --> PgSelectRows34
-    PgSelectSingle35{{"PgSelectSingle[35∈3]<br />ᐸsingle_table_itemsᐳ"}}:::plan
-    First33 --> PgSelectSingle35
-    PgClassExpression78{{"PgClassExpression[78∈3]<br />ᐸ__single_t...__.”type2”ᐳ"}}:::plan
-    PgClassExpression28 o--o PgClassExpression78
-    PgClassExpression85{{"PgClassExpression[85∈3]<br />ᐸ__single_t...s__.”type”ᐳ"}}:::plan
-    PgSelectSingle35 --> PgClassExpression85
-    Lambda86{{"Lambda[86∈3]"}}:::plan
-    PgClassExpression85 --> Lambda86
-    PgClassExpression97{{"PgClassExpression[97∈3]<br />ᐸ__single_t...__.”type2”ᐳ"}}:::plan
-    PgSelectSingle35 --> PgClassExpression97
-    Lambda109 --> Access103
-    List104 --> Lambda105
+    PgInlineCollection110["PgInlineCollection[110∈3]"]:::plan
+    Lambda109 --> PgInlineCollection110
+    First35{{"First[35∈4]^"}}:::plan
+    PgSelectRows36[["PgSelectRows[36∈4]<br />ᐳSingleTableChecklistItem<br />ᐳSingleTableChecklist<br />ᐳSingleTableDivider<br />ᐳSingleTablePost<br />ᐳSingleTableTopic"]]:::plan
+    PgSelectRows36 --> First35
+    PgInlineCollection110 --> PgSelectRows36
+    PgSelectSingle37{{"PgSelectSingle[37∈4]^<br />ᐸsingle_table_itemsᐳ"}}:::plan
+    First35 --> PgSelectSingle37
+    PgClassExpression88{{"PgClassExpression[88∈4]<br />ᐸ__single_t...s__.”type”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle37 --> PgClassExpression88
+    Lambda89{{"Lambda[89∈4]^"}}:::plan
+    PgClassExpression88 --> Lambda89
+    PgClassExpression100{{"PgClassExpression[100∈4]<br />ᐸ__single_t...__.”type2”ᐳ<br />ᐳSingleTableTopic<br />ᐳSingleTablePost<br />ᐳSingleTableDivider<br />ᐳSingleTableChecklist<br />ᐳSingleTableChecklistItem"}}:::plan
+    PgSelectSingle37 --> PgClassExpression100
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect7,Access8,Access9,Object10,PgSelectRows11,PgSelectInlineApply102,PgSelectInlineApply106,Access107 bucket0
+    class Bucket0,__Value2,PgSelect7,Access8,Access9,Object10,PgSelectRows11,PgSelectInlineApply105,PgSelectInlineApply111,__Meta112,Access113 bucket0
     classDef bucket1 stroke:#00bfff
-    class Bucket1,__Item12,PgSelectSingle13 bucket1
+    class Bucket1,__Item13,PgSelectSingle14 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,PgClassExpression14,PgSelectRows20,List108,Lambda109 bucket2
+    class Bucket2,PgClassExpression15,PgSelectRows21,List114,Lambda115,PgInlineCollection116 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,__Item21,PgSelectSingle22,PgClassExpression23,PgClassExpression26,Lambda27,PgClassExpression28,First33,PgSelectRows34,PgSelectSingle35,PgClassExpression78,PgClassExpression85,Lambda86,PgClassExpression97,Access103,List104,Lambda105 bucket3
+    class Bucket3,__Item23,PgSelectSingle24,PgClassExpression25,PgClassExpression28,Lambda29,PgClassExpression30,PgClassExpression80,__Meta106,Access107,List108,Lambda109,PgInlineCollection110 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4 bucket4
+    class Bucket4,First35,PgSelectRows36,PgSelectSingle37,PgClassExpression88,Lambda89,PgClassExpression100 bucket4
     classDef bucket5 stroke:#7fff00
     class Bucket5 bucket5
 

@@ -1,5 +1,4 @@
 import type {
-  ArgumentNode,
   ConstObjectFieldNode,
   ConstValueNode,
   DirectiveNode,
@@ -14,7 +13,6 @@ import type {
   GraphQLNamedType,
   GraphQLObjectTypeConfig,
   GraphQLSchema,
-  SelectionNode,
   ValueNode,
 } from "graphql";
 import * as graphql from "graphql";
@@ -28,11 +26,12 @@ import type {
   LayerPlanReasonSubscription,
 } from "./engine/LayerPlan.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
-import { SafeError } from "./error.ts";
+import { flagError, SafeError } from "./error.ts";
 import { inspect } from "./inspect.ts";
 import type {
   BaseGraphQLArguments,
   ExecutionEntryFlags,
+  ExecutionResultValue,
   GrafastFieldConfig,
   GrafastInputFieldConfig,
   Maybe,
@@ -853,108 +852,41 @@ export function findVariableNamesUsedInValueNode(
   }
 }
 
-function findVariableNamesUsedInDirectives(
-  directives: readonly DirectiveNode[] | undefined,
-  variableNames: Set<string>,
-) {
-  if (directives !== undefined) {
-    for (const dir of directives) {
-      if (dir.arguments !== undefined) {
-        for (const arg of dir.arguments) {
-          findVariableNamesUsedInValueNode(arg.value, variableNames);
-        }
-      }
-    }
-  }
-}
-
-function findVariableNamesUsedInArguments(
-  args: readonly ArgumentNode[] | undefined,
-  variableNames: Set<string>,
-) {
-  if (args !== undefined) {
-    for (const arg of args) {
-      findVariableNamesUsedInValueNode(arg.value, variableNames);
-    }
-  }
-}
-
-function findVariableNamesUsedInSelectionNode(
-  operationPlan: OperationPlan,
-  selection: SelectionNode,
-  variableNames: Set<string>,
-) {
-  findVariableNamesUsedInDirectives(selection.directives, variableNames);
-  switch (selection.kind) {
-    case Kind.FIELD: {
-      findVariableNamesUsedInFieldNode(operationPlan, selection, variableNames);
-      return;
-    }
-    case Kind.INLINE_FRAGMENT: {
-      findVariableNamesUsedInDirectives(selection.directives, variableNames);
-      for (const innerSelection of selection.selectionSet.selections) {
-        findVariableNamesUsedInSelectionNode(
-          operationPlan,
-          innerSelection,
-          variableNames,
-        );
-      }
-      return;
-    }
-    case Kind.FRAGMENT_SPREAD: {
-      findVariableNamesUsedInDirectives(selection.directives, variableNames);
-      const fragmentName = selection.name.value;
-      const fragment = operationPlan.fragments[fragmentName];
-      findVariableNamesUsedInDirectives(fragment.directives, variableNames);
-      if (fragment.variableDefinitions?.length) {
-        throw new SafeError(
-          "Grafast doesn't support variable definitions on fragments yet.",
-        );
-      }
-      for (const innerSelection of fragment.selectionSet.selections) {
-        findVariableNamesUsedInSelectionNode(
-          operationPlan,
-          innerSelection,
-          variableNames,
-        );
-      }
-      return;
-    }
-    default: {
-      const never: never = selection;
-      throw new Error(`Unsupported selection ${(never as any).kind}`);
-    }
-  }
-}
-function findVariableNamesUsedInFieldNode(
+/** The cached executeSync introspection path can only handle a single payload. */
+export function introspectionCacheVariables(
   operationPlan: OperationPlan,
   field: FieldNode,
-  variableNames: Set<string>,
-) {
-  findVariableNamesUsedInArguments(field.arguments, variableNames);
-  findVariableNamesUsedInDirectives(field.directives, variableNames);
-  if (field.selectionSet !== undefined) {
-    for (const selection of field.selectionSet.selections) {
-      findVariableNamesUsedInSelectionNode(
-        operationPlan,
-        selection,
-        variableNames,
+): string[] | null {
+  const variables = new Set<string>();
+  const fragments = new Set<string>();
+  let incremental = false;
+  const visitor: graphql.ASTVisitor = {
+    Variable(node) {
+      variables.add(node.name.value);
+    },
+    FragmentSpread(node) {
+      fragments.add(node.name.value);
+    },
+    Directive(node) {
+      if (node.name.value === "defer" || node.name.value === "stream") {
+        incremental = true;
+        return graphql.BREAK;
+      }
+    },
+  };
+  graphql.visit(field, visitor);
+  // Visiting a fragment can append further referenced names to this set.
+  for (const name of fragments) {
+    if (incremental) break;
+    const fragment = operationPlan.fragments[name];
+    if (fragment.variableDefinitions?.length) {
+      throw new SafeError(
+        "Grafast doesn't support variable definitions on fragments yet.",
       );
     }
+    graphql.visit(fragment, visitor);
   }
-}
-
-/**
- * Given a FieldNode, recursively walks and finds all the variable references,
- * returning a list of the (unique) variable names used.
- */
-export function findVariableNamesUsed(
-  operationPlan: OperationPlan,
-  field: FieldNode,
-): string[] {
-  const variableNames = new Set<string>();
-  findVariableNamesUsedInFieldNode(operationPlan, field, variableNames);
-  return [...variableNames].sort();
+  return incremental ? null : [...variables].sort();
 }
 
 export function isTypePlanned(
@@ -1114,7 +1046,7 @@ export function stepAMayDependOnStepB($a: Step, $b: Step): boolean {
   if ($a._isUnaryLocked && $a._isUnary && !$b._isUnary) {
     return false;
   }
-  if (!$a.layerPlan.ancestry.includes($b.layerPlan)) {
+  if (!$a.layerPlan.canReadFrom($b.layerPlan)) {
     return false;
   }
   return !stepADependsOnStepB($b, $a);
@@ -1176,6 +1108,12 @@ export function pathsFromAncestorToTargetLayerPlan(
     return [[]];
   }
 
+  const host = lp.streamItemHost;
+  if (host !== undefined && host.ancestry[ancestor.depth] === ancestor) {
+    const paths = pathsFromAncestorToTargetLayerPlan(ancestor, host);
+    for (const path of paths) path.push(lp);
+    return paths;
+  }
   if (lp.reason.type === "root") {
     // No paths found - lp doesn't inherit from ancestor.
     return [];
@@ -1297,14 +1235,10 @@ export function stepsAreInSamePhase(ancestor: Step, descendent: Step) {
         // together (generally).
         return false;
       }
+      case "streamBranch":
       case "listItem": {
-        if (currentLayerPlan.reason.stream) {
-          // It's streamed, but we can still inline the step into its parent since its the parent that is being streamed (so it should not add to the initial execution overhead).
-          // OPTIMIZE: maybe we should only allow this if the parent actually has `stream` support, and disable it otherwise?
-          continue;
-        } else {
-          continue;
-        }
+        // The parent delivers the list. Each batch runs its own item steps.
+        continue;
       }
       case "root":
       case "nullableBoundary":
@@ -1346,6 +1280,7 @@ export function isPhaseTransitionLayerPlan(
     case "polymorphicPartition":
     case "root":
     case "nullableBoundary":
+    case "streamBranch":
     case "subroutine":
     case "combined": // TODO: CHECK ME!
     case "mutationField": {
@@ -1547,8 +1482,147 @@ export function asyncIteratorWithCleanup<T>(
   };
 }
 
+type LegacyList<T> = Iterable<T> | AsyncIterable<T>;
+
+export function isLegacyList(value: unknown): value is LegacyList<any> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (typeof (value as AsyncIterable<any>)[Symbol.asyncIterator] ===
+      "function" ||
+      typeof (value as Iterable<any>)[Symbol.iterator] === "function")
+  );
+}
+
+const warnedIterableSteps = new WeakSet<Step>();
+
+/** @internal */
+export function warnIterableList(step: Step): void {
+  if (!warnedIterableSteps.has(step)) {
+    warnedIterableSteps.add(step);
+    console.warn(
+      `Returning a synchronous or async iterable from a Grafast list step is deprecated (${step}). This will be an error in the next release. Return an array for a complete list or use a materializable collection for incremental fetching.`,
+    );
+  }
+}
+
+/** Return the original array if its items are already available. */
+export function resolveListArray<T>(
+  values: readonly PromiseOrDirect<T>[],
+): PromiseOrDirect<readonly ExecutionResultValue<T>[]> {
+  let items: ExecutionResultValue<T>[] | undefined;
+  let pending: PromiseLike<void>[] | undefined;
+  for (let i = 0; i < values.length; i++) {
+    const item = values[i];
+    if (isPromiseLike(item)) {
+      items ??= values.slice() as ExecutionResultValue<T>[];
+      (pending ??= []).push(
+        item.then(
+          (value) => {
+            items![i] = value;
+          },
+          (error) => {
+            items![i] = flagError(error);
+          },
+        ),
+      );
+    }
+  }
+  return pending === undefined
+    ? (values as readonly T[])
+    : Promise.all(pending).then(() => items!);
+}
+
+// Cached loaders can yield the same single-use iterator for several parents
+// or in later buckets. Collect it once per request, including any failure.
+const cachedLists = new WeakMap<
+  AbortSignal,
+  WeakMap<LegacyList<unknown>, Promise<unknown[]>>
+>();
+
+export function readCachedList<TItem>(
+  source: LegacyList<TItem>,
+  signal: AbortSignal,
+) {
+  let lists = cachedLists.get(signal);
+  if (lists === undefined) {
+    lists = new WeakMap();
+    cachedLists.set(signal, lists);
+  }
+  let rows = lists.get(source);
+  if (rows === undefined) {
+    rows = collectList(source, signal);
+    lists.set(source, rows);
+  }
+  return rows as Promise<TItem[]>;
+}
+
+// Attach the rejection handler before advancing the iterator again. A later
+// item can take arbitrarily long to arrive.
+export function appendListItem<T>(
+  items: ExecutionResultValue<T>[],
+  item: PromiseOrDirect<T>,
+  pending: PromiseLike<void>[] | undefined,
+) {
+  if (isPromiseLike(item)) {
+    const index = items.length++;
+    const promises = pending ?? [];
+    promises.push(
+      Promise.resolve(item).then(
+        (value) => {
+          items[index] = value;
+        },
+        (error) => {
+          items[index] = flagError(error);
+        },
+      ),
+    );
+    return promises;
+  }
+  items.push(item);
+  return pending;
+}
+
+async function collectList<T>(source: LegacyList<T>, signal: AbortSignal) {
+  const iterator =
+    Symbol.asyncIterator in source
+      ? source[Symbol.asyncIterator]()
+      : source[Symbol.iterator]();
+  let closed = false;
+  const close = () => {
+    if (!closed) {
+      closed = true;
+      terminateIterable(iterator);
+    }
+  };
+  signal.addEventListener("abort", close, { once: true });
+  try {
+    const items: ExecutionResultValue<T>[] = [];
+    let pending: PromiseLike<void>[] | undefined;
+    for (;;) {
+      signal.throwIfAborted();
+      const read = iterator.next();
+      const entry = isPromiseLike(read) ? await read : read;
+      if (entry.done) break;
+      pending = appendListItem(items, entry.value, pending);
+    }
+    if (pending !== undefined) await Promise.all(pending);
+    signal.throwIfAborted();
+    return items;
+  } catch (error) {
+    close();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", close);
+  }
+}
+
 export function terminateIterable(
-  iterable: readonly any[] | Iterable<any> | AsyncIterable<any>,
+  iterable:
+    | Iterable<any>
+    | AsyncIterable<any>
+    | Iterator<any>
+    | AsyncIterator<any>,
 ) {
   if ("return" in iterable && typeof iterable.return === "function") {
     try {

@@ -11,54 +11,19 @@ where
   )
 order by __forums__."id" asc;
 
-select *
-from (
-  select
-    __messages__."body" as "0",
-    __messages__."author_id" as "1",
-    row_number() over (
-      order by __messages__."id" asc
-    ) as "2"
-  from app_public.messages as __messages__
-  where
-    (
-      __messages__."forum_id" = $1::"uuid"
-    ) and (
-      (__messages__.archived_at is null) = ($2::"timestamptz" is null)
-    )
-  order by __messages__."id" asc
-) __stream_wrapped__
-order by __stream_wrapped__."2"
-limit 2;
-
-begin; /*fake*/
-
-declare __SNAPSHOT_CURSOR_0__ insensitive no scroll cursor without hold for
-select *
-from (
-  select
-    __messages__."body" as "0",
-    __messages__."author_id" as "1",
-    row_number() over (
-      order by __messages__."id" asc
-    ) as "2"
-  from app_public.messages as __messages__
-  where
-    (
-      __messages__."forum_id" = $1::"uuid"
-    ) and (
-      (__messages__.archived_at is null) = ($2::"timestamptz" is null)
-    )
-  order by __messages__."id" asc
-) __stream_wrapped__
-order by __stream_wrapped__."2"
-offset 2;
-
-fetch forward 100 from __SNAPSHOT_CURSOR_0__
-
-close __SNAPSHOT_CURSOR_0__
-
-commit; /*fake*/
+select
+  __messages__."body" as "0",
+  __messages__."author_id" as "1",
+  __messages__."id"::text as "2"
+from app_public.messages as __messages__
+where
+  (
+    __messages__."forum_id" = $1::"uuid"
+  ) and (
+    (__messages__.archived_at is null) = ($2::"timestamptz" is null)
+  )
+order by __messages__."id" asc
+limit $3;
 
 with __users_identifiers__ as materialized (
   select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0" from json_array_elements($1::json) with ordinality as ids
@@ -78,6 +43,32 @@ lateral (
       true /* authorization checks */
     )
 ) as __users_result__;
+
+with __messages_identifiers__ as materialized (
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "key0", (ids.value->>1)::bool as active from json_array_elements($4::json) with ordinality as ids
+)
+select __messages_result__.*
+from __messages_identifiers__,
+lateral (
+  select
+    __messages__."body" as "0",
+    __messages__."author_id" as "1",
+    __messages__."id"::text as "2",
+    __messages_identifiers__.idx as "3"
+  from app_public.messages as __messages__
+  where
+    (
+      __messages__."forum_id" = $1::"uuid"
+    ) and (
+      (__messages__.archived_at is null) = ($2::"timestamptz" is null)
+    ) and (
+      __messages_identifiers__.active is true
+    ) and (
+      __messages__."id" > __messages_identifiers__."key0"
+    )
+  order by __messages__."id" asc
+  limit $3
+) as __messages_result__;
 
 select
   __users__."username" as "0",

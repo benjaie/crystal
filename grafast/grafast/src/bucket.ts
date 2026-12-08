@@ -1,7 +1,9 @@
 // import type { GraphQLScalarType } from "graphql";
 
+import type { CollectionScope } from "./engine/CollectionExecution.ts";
 import type { LayerPlan } from "./engine/LayerPlan.ts";
 import type { MetaByMetaKey } from "./engine/OperationPlan.ts";
+import type { StreamItemRange } from "./engine/replayStreamItems.ts";
 import type { ErrorBehavior, Step } from "./index.ts";
 import type {
   ExecutionEntryFlags,
@@ -16,6 +18,8 @@ import type {
 export interface RequestTools {
   /** @internal */
   args: GrafastInternalExecutionArgs;
+  /** Coerced operation variables, including defaults. */
+  variableValues: Record<string, unknown>;
   /** @internal */
   onError: ErrorBehavior;
   /** The `timeSource.now()` at which the request started executing */
@@ -40,10 +44,15 @@ export interface RequestTools {
    * Called when the request either completes or is aborted.
    */
   readonly abortSignal: AbortSignal;
+  /** Check cancellation without allocating an unobserved abort signal. */
+  throwIfAborted(): void;
 }
 
 /** @internal */
 export interface SharedBucketState {
+  readonly collectionScope: CollectionScope;
+  /** Publish an active branch after its synchronous output subtree has executed. */
+  streamBranches: Map<number, () => void> | undefined;
   _retainedBuckets: Map<LayerPlan["id"], Bucket>;
   _doneBucketIds: Set<LayerPlan["id"]>;
 
@@ -105,17 +114,6 @@ export interface Bucket {
    */
   polymorphicType: null | readonly string[];
 
-  // PERF: this is only required when stream is enabled (and only for buckets
-  // that may contain streamed things, directly or indirectly) - we should only
-  // set it in those cases.
-  /**
-   * These are the iterators the bucket (or its descendents, without crossing a
-   * stream/defer boundary) have created (if any). Each of these must either be
-   * processed via `processRoot`, or must be manually released (via
-   * `releaseUnusedIterators`) otherwise a memory leak could occur.
-   */
-  iterators: Array<Set<AsyncIterator<any> | Iterator<any>>>;
-
   /**
    * `metaByMetaKey` belongs to the bucket rather than the request context
    * because mutations and subscriptions shouldn't re-use caches.
@@ -147,6 +145,7 @@ export interface Bucket {
    * Initialize it to false.
    */
   isComplete: boolean;
+  streamItemRanges: StreamItemRange[] | undefined;
 
   /**
    * A union of all the ExecutionEntryStates in this bucket. Generally, if it's
@@ -166,3 +165,9 @@ export interface Bucket {
     };
   };
 }
+
+/** Inputs retained for a later item bucket after its parent has completed. */
+export type BucketInputs = Pick<
+  Bucket,
+  "size" | "store" | "flagUnion" | "polymorphicPathList"
+>;

@@ -11,6 +11,7 @@ import {
 } from "../constants.ts";
 import { isDev } from "../dev.ts";
 import { isFlaggedValue } from "../error.ts";
+import type { DeferUsage } from "../graphqlCollectFields.ts";
 import { inspect } from "../inspect.ts";
 import type {
   BatchExecutionValue,
@@ -18,9 +19,12 @@ import type {
   UnaryExecutionValue,
 } from "../interfaces.ts";
 import type { Step, UnbatchedStep } from "../step.ts";
-import type { __ValueStep } from "../steps/index.ts";
+import { __ValueStep } from "../steps/__value.ts";
+import {
+  type __DataStep,
+  MaterializableCollectionStep,
+} from "../steps/collection.ts";
 import { arrayOfLength, arraysMatch, setsMatch } from "../utils.ts";
-import { isDistributor } from "./distributor.ts";
 import { batchExecutionValue, newBucket } from "./executeBucket.ts";
 import type { OperationPlan } from "./OperationPlan.ts";
 
@@ -100,6 +104,14 @@ export interface LayerPlanReasonListItem {
    * If this listItem is to be streamed, the configuration for that streaming.
    */
   stream?: LayerPlanReasonListItemStream;
+  /** Populated only by the incremental executor for subsequent stream items. */
+  streamTail: boolean;
+}
+
+/** An independently scheduled selection over the shared list-item positions. */
+export interface LayerPlanReasonStreamBranch {
+  type: "streamBranch";
+  parentLayerPlan: LayerPlan;
 }
 
 /** Non-branching, deferred */
@@ -113,11 +125,13 @@ export interface LayerPlanReasonMutationField {
   type: "mutationField";
   parentLayerPlan: LayerPlan;
   mutationIndex: number;
+  completeResponseKey: string | null;
 }
 
 /** Non-branching, deferred */
 export interface LayerPlanReasonDefer {
   type: "defer";
+  usages: readonly DeferUsage[];
   parentLayerPlan: LayerPlan;
   // TODO: change to labelStepId, also add ifStepId. See listItem.stream for
   // examples.
@@ -212,6 +226,7 @@ export type LayerPlanReason =
   | LayerPlanReasonRoot
   | LayerPlanReasonNullableField
   | LayerPlanReasonListItem
+  | LayerPlanReasonStreamBranch
   | LayerPlanReasonSubscription
   | LayerPlanReasonMutationField
   | LayerPlanReasonDefer
@@ -276,6 +291,17 @@ export interface LayerPlanPhase {
   _allSteps: Step[];
 }
 
+export interface SharedStreamItems {
+  readonly itemLayer: LayerPlan;
+  readonly parentStep: __ValueStep<unknown>;
+  readonly targets: Map<
+    LayerPlan,
+    { branches: LayerPlan[]; copyStepIds: number[] }
+  >;
+  readonly collectionIds: Set<number>;
+  readonly copyStepIds: number[];
+}
+
 /**
  * A LayerPlan represents (via "reason") either the root (root), when something
  * happens at a later time (mutationField, defer), when plurality changes
@@ -331,14 +357,21 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
    * @internal
    */
   public copyStepIds: number[] = [];
+  public collectionCopyIds: number[] = [];
+  public waitForCollectionIds: number[] | undefined;
+  /** Shared full-list reads that become runnable when this defer is scheduled. */
+  public materializeCollectionIds: number[] | undefined;
+  public collectionDataSteps: __DataStep<unknown>[] | undefined;
 
   /** @internal */
   public children: LayerPlan[] = [];
 
-  public distributorDependencies: null | {
-    // Map of all the dependent stepIds for a given distributor step
-    [distributorStepId: number]: number[];
-  } = null;
+  /** The host supplies positions at its delivery phase. The shared list-item
+   * layer supplies values computed once across those deliveries. */
+  sharedStreamItems: SharedStreamItems | undefined;
+  streamItemHost: LayerPlan | undefined;
+  replayParentSteps: __ValueStep<unknown>[] | undefined;
+  replayCopyIds: number[] | undefined;
 
   /** @internal */
   steps: Step[] = [];
@@ -546,6 +579,27 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     }
   }
 
+  /** @internal Can a list reader in the ancestor serve this layer without
+   * multiplying its entries or crossing an independent delivery boundary? */
+  canShareListWith(ancestor: LayerPlan, allowDefer = false): boolean {
+    if (this.ancestry[ancestor.depth] !== ancestor) return false;
+    for (let i = ancestor.depth + 1; i <= this.depth; i++) {
+      const type = this.ancestry[i].reason.type;
+      if (type !== "nullableBoundary" && !(allowDefer && type === "defer")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** A delayed stream branch can also use inputs supplied by its defer. */
+  canReadFrom(ancestor: LayerPlan): boolean {
+    if (this.ancestry[ancestor.depth] === ancestor) return true;
+    return this.ancestry.some(
+      (layer) => layer.streamItemHost?.ancestry[ancestor.depth] === ancestor,
+    );
+  }
+
   toString() {
     let chain = "";
     // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -607,6 +661,17 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
   }
 
   public finalize(): void {
+    for (const id of this.copyStepIds) {
+      const step = this.operationPlan.stepTracker.getStepById(id);
+      if (step instanceof MaterializableCollectionStep) {
+        this.collectionCopyIds.push(id);
+      } else if (
+        step instanceof __ValueStep &&
+        step.streamItemTargets !== undefined
+      ) {
+        (this.replayCopyIds ??= []).push(id);
+      }
+    }
     this.finalCombinations = this.combinations.map((c) => {
       const { targetStepId, sources } = c;
       const sourceStepsByLayerPlanId = Object.create(null) as Record<
@@ -631,13 +696,12 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     const { copyStepIds } = this;
     const store: Bucket["store"] = new Map();
     const polymorphicPathList: (string | null)[] =
-      this.reason.type === "mutationField"
+      this.reason.type === "mutationField" ||
+      this.reason.type === "streamBranch"
         ? (parentBucket.polymorphicPathList as string[])
         : [];
     const polymorphicType =
       this.reason.type === "polymorphic" ? ([] as string[]) : null;
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> =
-      this.reason.type === "mutationField" ? parentBucket.iterators : [];
     const map: Map<number, number | number[]> = new Map();
     let flagUnion = parentBucket.flagUnion;
 
@@ -648,13 +712,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     } else {
       parentSideEffectValue = null;
     }
-
-    const skippedIndicies =
-      this.distributorDependencies === null ? null : ([] as number[]);
-    const skipIndex =
-      skippedIndicies === null
-        ? null
-        : skippedIndicies.push.bind(skippedIndicies);
 
     let size = 0;
     switch (this.reason.type) {
@@ -707,12 +764,9 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
                 map.set(originalIndex, newIndex);
                 polymorphicPathList[newIndex] =
                   parentBucket.polymorphicPathList[originalIndex];
-                iterators[newIndex] = parentBucket.iterators[originalIndex];
                 for (const { orig, ev } of batchCopy) {
                   ev._copyResult(newIndex, orig, originalIndex);
                 }
-              } else {
-                skipIndex?.(originalIndex);
               }
             }
           }
@@ -738,7 +792,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             map.set(originalIndex, newIndex);
             polymorphicPathList[newIndex] =
               parentBucket.polymorphicPathList[originalIndex];
-            iterators[newIndex] = parentBucket.iterators[originalIndex];
           }
         } else {
           const ev = batchExecutionValue([]);
@@ -787,12 +840,9 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
-              iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
                 ev._copyResult(newIndex, orig, originalIndex);
               }
-            } else {
-              skipIndex?.(originalIndex);
             }
           }
         }
@@ -872,18 +922,16 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
               polymorphicPathList[newIndex] =
                 parentBucket.polymorphicPathList[originalIndex];
-              iterators[newIndex] = parentBucket.iterators[originalIndex];
               for (const { orig, ev } of batchCopy) {
                 ev._copyResult(newIndex, orig, originalIndex);
               }
             }
-          } else {
-            skipIndex?.(originalIndex);
           }
         }
 
         break;
       }
+      case "streamBranch":
       case "mutationField": {
         // This is a 1-to-1 map, so we can mostly just copy from parent bucket
         size = parentBucket.size;
@@ -935,21 +983,18 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         ) {
           const flags = typenameEV._flagsAt(originalIndex);
           if ((flags & NO_TYPENAME_FLAGS) !== 0) {
-            skipIndex?.(originalIndex);
             continue;
           }
           if (
             parentSideEffectValue !== null &&
             parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR
           ) {
-            skipIndex?.(originalIndex);
             continue;
           }
           const polymorphicPath =
             parentBucket.polymorphicPathList.at(originalIndex);
           const typeName = typenameEV.at(originalIndex);
           if (!this.reason.typeNames.includes(typeName)) {
-            skipIndex?.(originalIndex);
             // Search: InvalidConcreteTypeName
             // TODO: should we throw an error?
 
@@ -961,7 +1006,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
           polymorphicPathList[newIndex] =
             (polymorphicPath ?? "") + ">" + typeName;
           polymorphicType![newIndex] = typeName;
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
             ev._copyResult(newIndex, orig, originalIndex);
           }
@@ -1001,19 +1045,16 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
             parentSideEffectValue !== null &&
             parentSideEffectValue._flagsAt(originalIndex) & FLAG_ERROR
           ) {
-            skipIndex?.(originalIndex);
             continue;
           }
           const typeName = parentBucket.polymorphicType!.at(originalIndex)!;
           if (!this.reason.typeNames.includes(typeName)) {
-            skipIndex?.(originalIndex);
             continue;
           }
           const newIndex = size++;
           map.set(originalIndex, newIndex);
           polymorphicPathList[newIndex] =
             parentBucket.polymorphicPathList.at(originalIndex)!;
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
           for (const { orig, ev } of batchCopy) {
             ev._copyResult(newIndex, orig, originalIndex);
           }
@@ -1050,38 +1091,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
     }
 
     if (size > 0) {
-      if (this.distributorDependencies !== null) {
-        if (isDev) {
-          if (this.reason.type === "listItem") {
-            throw new Error(
-              `distributorDependencies should not be set on ${this}`,
-            );
-          }
-          assert.strictEqual(
-            skippedIndicies?.length,
-            parentBucket.size - size,
-            "Incorrectly populated skippedIndicies",
-          );
-        }
-        if (skippedIndicies !== null && skippedIndicies.length > 0) {
-          for (const [distributorStepId, consumerStepIds] of Object.entries(
-            this.distributorDependencies,
-          )) {
-            const distribEV = parentBucket.store.get(
-              Number(distributorStepId),
-            )!;
-            for (const originalIndex of skippedIndicies) {
-              const v = distribEV.at(originalIndex);
-              if (isDistributor(v)) {
-                for (const consumerStepId of consumerStepIds) {
-                  v.releaseIfUnused(consumerStepId);
-                }
-              }
-            }
-          }
-        }
-      }
-
       // Reference
       const childBucket = newBucket(parentBucket, {
         layerPlan: this,
@@ -1091,8 +1100,23 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         flagUnion,
         polymorphicPathList,
         polymorphicType,
-        iterators,
       });
+      if (this.sharedStreamItems !== undefined) {
+        const positions = parentBucket.store.get(
+          this.sharedStreamItems.parentStep.id,
+        )!;
+        const ranges: NonNullable<Bucket["streamItemRanges"]> = [];
+        childBucket.streamItemRanges = ranges;
+        for (const [index, items] of map) {
+          if (Array.isArray(items) && items.length > 0)
+            ranges.push({
+              position: positions.at(index),
+              first: 0,
+              offset: items[0],
+              length: items.length,
+            });
+        }
+      }
       parentBucket.children[this.id] = {
         bucket: childBucket,
         map,
@@ -1100,27 +1124,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
       return childBucket;
     } else {
-      if (this.distributorDependencies !== null) {
-        const parentBucketSize = parentBucket.size;
-        for (const [distributorStepId, consumerStepIds] of Object.entries(
-          this.distributorDependencies!,
-        )) {
-          const distribEV = parentBucket.store.get(Number(distributorStepId))!;
-          for (
-            let originalIndex = 0;
-            originalIndex < parentBucketSize;
-            originalIndex++
-          ) {
-            const v = distribEV.at(originalIndex);
-            if (isDistributor(v)) {
-              for (const consumerStepId of consumerStepIds) {
-                v.releaseIfUnused(consumerStepId);
-              }
-            }
-          }
-        }
-      }
-
       return null;
     }
   }
@@ -1142,7 +1145,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
 
     const store: Bucket["store"] = new Map();
     const polymorphicPathList: (string | null)[] = [];
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [];
     const mapByParentLayerPlanId: Record<
       number,
       Map<number, number>
@@ -1292,8 +1294,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
               fallbackErrorSource._flagsAt(originalIndex) | FLAG_STOPPED,
             );
           }
-
-          iterators[newIndex] = parentBucket.iterators[originalIndex];
         }
         offset += parentBucket.size;
       }
@@ -1315,7 +1315,6 @@ export class LayerPlan<TReason extends LayerPlanReason = LayerPlanReason> {
         flagUnion,
         polymorphicPathList,
         polymorphicType: null,
-        iterators,
       },
     );
     for (const plp of this.reason.parentLayerPlans) {

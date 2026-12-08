@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
+import type { AsyncExecutionResult } from "grafast";
 import { isAsyncIterable, isDev, isSafeError } from "grafast";
-import type { AsyncExecutionResult, ExecutionResult } from "grafast/graphql";
+import type { ExecutionResult } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 
 import type { MaskErrorFn } from "./interfaces.ts";

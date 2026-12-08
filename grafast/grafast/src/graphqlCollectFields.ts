@@ -101,6 +101,47 @@ export function evalDirectiveArgDirect<T = unknown>(
   }
 }
 
+/** Execution can be invoked on a document that has skipped validation. */
+export function checkIncrementalArgument(
+  plan: OperationPlan,
+  directive: DirectiveNode,
+  name: "if" | "initialCount",
+) {
+  const value = directive.arguments?.find(
+    (arg) => arg.name.value === name,
+  )?.value;
+  if (value === undefined) return;
+  const boolean = name === "if";
+  const type = boolean ? "Boolean" : "Int";
+  if (value.kind === graphql.Kind.VARIABLE) {
+    const variable = value.name.value;
+    const declared = plan.operation.variableDefinitions?.find(
+      (def) => def.variable.name.value === variable,
+    )?.type;
+    const nonNull = declared?.kind === graphql.Kind.NON_NULL_TYPE;
+    const inner = nonNull ? declared.type : declared;
+    if (
+      inner?.kind === graphql.Kind.NAMED_TYPE &&
+      inner.name.value === type &&
+      (nonNull ||
+        !plan.withRootLayerPlan(() =>
+          plan.trackedVariableValuesStep.get(variable).evalIs(null),
+        ))
+    )
+      return;
+  } else if (
+    boolean
+      ? value.kind === graphql.Kind.BOOLEAN
+      : value.kind === graphql.Kind.INT &&
+        graphql.GraphQLInt.parseLiteral(value) !== undefined
+  ) {
+    return;
+  }
+  throw new SafeError(
+    `@${directive.name.value}(${name}:) requires a value of type ${type}`,
+  );
+}
+
 /**
  * Implements the `DoesFragmentTypeApply` algorithm from the GraphQL
  * specification.
@@ -132,18 +173,62 @@ function graphqlDoesFragmentTypeApply(
 /**
  * @internal
  */
+export interface DeferUsage {
+  /** Shared fields split this directive across output positions. */
+  ragged: boolean;
+  readonly parent: DeferUsage | undefined;
+  readonly label: string | undefined;
+  /** Number of field names in the path to the directive (excludes list indices). */
+  readonly depth: number;
+}
+
+interface ScopedSelections {
+  readonly active: readonly DeferUsage[];
+  readonly sources: readonly {
+    scopes: readonly DeferUsage[];
+    selections: readonly SelectionNode[];
+  }[];
+}
+
+export type FieldSelections = readonly SelectionNode[] | ScopedSelections;
+
 export interface SelectionSetDigest {
-  label: string | undefined;
+  usages: readonly DeferUsage[];
+  depth: number;
   fields: Map<string, FieldNode[]>;
+  children: Map<string, ScopedSelections> | undefined;
   deferred: SelectionSetDigest[] | undefined;
   resolverEmulation: boolean;
+}
+
+function deferredGroup(
+  parent: SelectionSetDigest,
+  usages: readonly DeferUsage[],
+  fresh = false,
+) {
+  const groups = (parent.deferred ??= []);
+  if (!fresh) {
+    const existing = groups.find((group) => sameUsages(group.usages, usages));
+    if (existing !== undefined) return existing;
+  }
+  const group = newSelectionSetDigest(
+    parent.resolverEmulation,
+    parent.depth,
+    usages,
+  );
+  groups.push(group);
+  return group;
+}
+
+function sameUsages(a: readonly DeferUsage[], b: readonly DeferUsage[]) {
+  return a.length === b.length && a.every((usage) => b.includes(usage));
 }
 
 const processFragment = (
   operationPlan: OperationPlan,
   parentStepId: number,
   objectType: graphql.GraphQLObjectType,
-  isMutation: boolean,
+  eager: boolean,
   selectionSetDigest: SelectionSetDigest,
   selection: SelectionNode,
   fragmentSelectionSet: SelectionSetNode,
@@ -151,6 +236,7 @@ const processFragment = (
 ) => {
   const trackedVariableValuesStep = operationPlan.trackedVariableValuesStep;
   const defer = selection.directives?.find((d) => d.name.value === "defer");
+  if (defer !== undefined) checkIncrementalArgument(operationPlan, defer, "if");
   const deferIf = defer
     ? (evalDirectiveArgDirect<boolean | null>(
         defer,
@@ -167,40 +253,178 @@ const processFragment = (
         null,
       ) ?? undefined)
     : undefined;
-  const deferredDigest: SelectionSetDigest | null =
-    deferIf === true
-      ? {
-          label,
-          fields: new Map(),
-          deferred: undefined,
-          resolverEmulation: selectionSetDigest.resolverEmulation,
-        }
-      : null;
-  if (deferredDigest !== null) {
-    if (selectionSetDigest.deferred === undefined) {
-      selectionSetDigest.deferred = [deferredDigest];
-    } else {
-      selectionSetDigest.deferred.push(deferredDigest);
-    }
-  }
+  const deferredDigest =
+    !eager && deferIf === true
+      ? deferredGroup(
+          selectionSetDigest,
+          [
+            {
+              ragged: false,
+              parent: selectionSetDigest.usages[0],
+              label,
+              depth: selectionSetDigest.depth,
+            },
+          ],
+          true,
+        )
+      : selectionSetDigest;
   graphqlCollectFields(
     operationPlan,
     parentStepId,
     objectType,
     fragmentSelectionSet.selections,
-    deferredDigest ?? selectionSetDigest,
-    isMutation,
+    deferredDigest,
+    eager,
     visitedFragments,
   );
 };
 
-export function newSelectionSetDigest(resolverEmulation: boolean) {
+const NO_DEFER_USAGES: readonly DeferUsage[] = [];
+
+export function newSelectionSetDigest(
+  resolverEmulation: boolean,
+  depth = 0,
+  usages: readonly DeferUsage[] = NO_DEFER_USAGES,
+): SelectionSetDigest {
   return {
-    label: undefined,
+    usages,
+    depth,
     fields: new Map(),
+    children: undefined,
     deferred: undefined,
     resolverEmulation,
   };
+}
+
+/** Plan a shared field once. Only its own execution moves to the common
+ * group, its subfields are collected with their original defer scopes. */
+function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
+  const occurrences = new Map<string, SelectionSetDigest[]>();
+  const parents = new Map<SelectionSetDigest, SelectionSetDigest>();
+  function visit(group: SelectionSetDigest) {
+    for (const key of group.fields.keys()) {
+      const groups = occurrences.get(key);
+      if (groups === undefined) occurrences.set(key, [group]);
+      else groups.push(group);
+    }
+    for (const child of group.deferred ?? []) {
+      parents.set(child, group);
+      visit(child);
+    }
+  }
+  visit(root);
+  for (const [key, groups] of occurrences) {
+    if (groups.length === 1) continue;
+    for (const group of groups) {
+      for (const usage of group.usages) usage.ragged = true;
+    }
+    const paths = groups.map((group) => {
+      const path = [group];
+      let parent = parents.get(group);
+      while (parent !== undefined) {
+        path.unshift(parent);
+        parent = parents.get(parent);
+      }
+      return path;
+    });
+    let commonIndex = 0;
+    while (
+      paths[0].length > commonIndex + 1 &&
+      paths.every((path) => path[commonIndex + 1] === paths[0][commonIndex + 1])
+    ) {
+      commonIndex++;
+    }
+    const common = paths[0][commonIndex];
+    let owner = common;
+    if (!groups.includes(common)) {
+      // If a field is selected only by sibling fragments, any of them can
+      // deliver it. A descendant of another owner adds no earlier demand.
+      const members = new Set(groups);
+      const usages = groups.flatMap((group, i) =>
+        paths[i].slice(0, -1).some((ancestor) => members.has(ancestor))
+          ? []
+          : group.usages,
+      );
+      if (!sameUsages(common.usages, usages))
+        owner = deferredGroup(common, usages);
+    }
+    const merged: FieldNode[] = [];
+    const sources: ScopedSelections["sources"][number][] = [];
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+      const nodes = group.fields.get(key)!;
+      if (group !== owner) group.fields.delete(key);
+      merged.push(...nodes);
+      if (nodes[0].selectionSet !== undefined) {
+        sources.push({
+          scopes: paths[i]
+            .slice(commonIndex + 1)
+            .flatMap((entry) => entry.usages),
+          selections: nodes.flatMap((node) => node.selectionSet!.selections),
+        });
+      }
+    }
+    owner.fields.set(key, merged);
+    if (sources.length > 0) {
+      (owner.children ??= new Map()).set(key, {
+        active: owner.usages,
+        sources,
+      });
+    }
+  }
+  // A fragment containing only another defer has no fields of its own.
+  function prune(group: SelectionSetDigest) {
+    if (group.deferred === undefined) return;
+    const children: SelectionSetDigest[] = [];
+    for (const child of group.deferred) {
+      prune(child);
+      if (child.fields.size > 0) children.push(child);
+      else if (child.deferred !== undefined) children.push(...child.deferred);
+    }
+    group.deferred = children.length > 0 ? children : undefined;
+  }
+  prune(root);
+}
+
+export function collectSubfields(
+  operationPlan: OperationPlan,
+  parentStepId: number,
+  objectType: graphql.GraphQLObjectType,
+  selections: FieldSelections,
+  depth: number,
+  resolverEmulation: boolean,
+  eager: boolean,
+) {
+  const root = newSelectionSetDigest(
+    resolverEmulation,
+    depth,
+    "sources" in selections ? selections.active : undefined,
+  );
+  if ("sources" in selections) {
+    for (const source of selections.sources) {
+      let group = root;
+      for (const scope of source.scopes) group = deferredGroup(group, [scope]);
+      graphqlCollectFields(
+        operationPlan,
+        parentStepId,
+        objectType,
+        source.selections,
+        group,
+        eager,
+      );
+    }
+  } else {
+    graphqlCollectFields(
+      operationPlan,
+      parentStepId,
+      objectType,
+      selections,
+      root,
+      eager,
+    );
+  }
+  if (root.deferred !== undefined) mergeOverlappingDeferredFields(root);
+  return root;
 }
 
 export function selectionIsSkipped(
@@ -249,7 +473,7 @@ export function graphqlCollectFields(
   objectType: graphql.GraphQLObjectType,
   selections: readonly SelectionNode[],
   selectionSetDigest: SelectionSetDigest,
-  isMutation = false,
+  eager = false,
   // This is significantly faster than an array or a Set
   visitedFragments: { [fragmentName: string]: true } = Object.create(null),
 ): SelectionSetDigest {
@@ -320,7 +544,7 @@ export function graphqlCollectFields(
           operationPlan,
           parentStepId,
           objectType,
-          isMutation,
+          eager,
           selectionSetDigest,
           selection,
           fragmentSelectionSet,
@@ -365,7 +589,7 @@ export function graphqlCollectFields(
           operationPlan,
           parentStepId,
           objectType,
-          isMutation,
+          eager,
           selectionSetDigest,
           selection,
           fragmentSelectionSet,

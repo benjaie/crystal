@@ -1,23 +1,26 @@
 import * as graphql from "graphql";
-import type {
-  AsyncExecutionResult,
-  ExecutionResult,
-} from "graphql/execution/execute.js";
-import { isAsyncIterable } from "iterall";
+import type { ExecutionResult } from "graphql/execution/execute.js";
+import { isAsyncIterable, isIterable } from "iterall";
 
-import * as assert from "./assert.ts";
-import type { Bucket, RequestTools } from "./bucket.ts";
+import type { Bucket, BucketInputs, RequestTools } from "./bucket.ts";
 import {
   $$contextPlanCache,
   $$eventEmitter,
   $$extensions,
-  $$streamMore,
   FLAG_ERROR,
+  FLAG_NULL,
   NO_FLAGS,
 } from "./constants.ts";
 import { isDev } from "./dev.ts";
+import type {
+  CollectionExecution,
+  CollectionPosition,
+  CollectionScope,
+  ReplayTarget,
+} from "./engine/CollectionExecution.ts";
 import {
   batchExecutionValue,
+  copyBucketInputs,
   executeBucket,
   newBucket,
   unaryExecutionValue,
@@ -29,28 +32,35 @@ import type {
   SubsequentStreamSpec,
 } from "./engine/executeOutputPlan.ts";
 import { executeOutputPlan } from "./engine/executeOutputPlan.ts";
+import type { ListDelivery, ReplayAncestors } from "./engine/ListDelivery.ts";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import { POLYMORPHIC_ROOT_PATH } from "./engine/OperationPlan.ts";
 import type { OutputPlan } from "./engine/OutputPlan.ts";
 import {
   coerceError,
   getChildBucketAndIndex,
-  getDirectLayerPlanChild,
+  nonNullError,
 } from "./engine/OutputPlan.ts";
+import type { StreamItemReplay } from "./engine/replayStreamItems.ts";
+import { isFlaggedValue } from "./error.ts";
+import type { DeferUsage } from "./graphqlCollectFields.ts";
+import type {
+  AsyncExecutionResult,
+  CompletedResult,
+  IncrementalResult,
+  PendingResult,
+} from "./incrementalResult.ts";
 import type {
   ErrorBehavior,
   GrafastInternalExecutionArgs,
   GrafastTimeouts,
   JSONValue,
   PromiseOrDirect,
-  StreamMaybeMoreableArray,
-  StreamMoreableArray,
 } from "./interfaces.ts";
 import { _plan } from "./plan.ts";
 import { timeSource } from "./timeSource.ts";
 import {
   abortable,
-  arrayOfLength,
   asyncIteratorWithCleanup,
   consume,
   isPromiseLike,
@@ -97,9 +107,59 @@ export interface GrafastOperationOptions {
 
 function noop() {}
 
+/** Detach pending streams from the buckets that supplied their initial data. */
+function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
+  for (const [parent, siblings] of Map.groupBy(
+    streams,
+    (spec) => spec.inputs,
+  )) {
+    for (const [layer, specs] of Map.groupBy(
+      siblings,
+      (spec) => spec.itemLayer,
+    )) {
+      // Aliases can use the same parent position. Preserve the original indices
+      // when every position is used so we can share the execution values.
+      let indexes: number[] | undefined;
+      if (parent.size > 1) {
+        const positions = new Map<number, number>();
+        for (const spec of specs) {
+          if (!positions.has(spec.bucketIndex)) {
+            positions.set(spec.bucketIndex, positions.size);
+          }
+        }
+        if (positions.size < parent.size) {
+          indexes = Array.from(positions.keys());
+          for (const spec of specs) {
+            spec.bucketIndex = positions.get(spec.bucketIndex)!;
+          }
+        }
+      }
+      const inputs: BucketInputs = {
+        size: indexes?.length ?? parent.size,
+        store: copyBucketInputs(parent.store, layer.copyStepIds, indexes),
+        flagUnion: parent.flagUnion,
+        polymorphicPathList:
+          indexes === undefined
+            ? parent.polymorphicPathList
+            : indexes.map((i) => parent.polymorphicPathList[i]),
+      };
+      for (const spec of specs) {
+        spec.inputs = inputs;
+      }
+    }
+  }
+}
+
+function streamForSpec(spec: SubsequentStreamSpec) {
+  return spec.continuation.delivery;
+}
+
 function processRoot(
   // errors should already have been handled, and this ctx isn't suitable to be reused.
-  ctx: Omit<OutputPlanContext, "errors">,
+  ctx: {
+    requestContext: RequestTools;
+    root: Pick<PayloadRoot, "queue" | "streams">;
+  },
   iterator: ResultIterator,
   outputDataAsString: boolean,
 ): PromiseOrDirect<void> {
@@ -112,123 +172,96 @@ function processRoot(
     Object.freeze(queue);
   }
 
-  const promises: PromiseLike<void>[] = [];
-  for (const stream of streams) {
-    promises.push(
-      processStream(ctx.requestContext, iterator, stream, outputDataAsString),
-    );
+  if (streams.length === 0 && queue.length === 0) return;
+  const promises = new Set<PromiseLike<void>>();
+  const groups =
+    streams.length > 0 ? Map.groupBy(streams, streamForSpec) : undefined;
+  let prefixWork: Map<ListDelivery, Set<PromiseLike<void>>> | undefined;
+  let nestedStreams: Map<ListDelivery, PromiseWithResolvers<void>> | undefined;
+  function waitFor(owner: ListDelivery, work: PromiseLike<void>) {
+    const waits = (prefixWork ??= new Map());
+    const pending = waits.get(owner);
+    if (pending === undefined) waits.set(owner, new Set([work]));
+    else pending.add(work);
   }
   for (const deferred of queue) {
-    promises.push(
-      processDeferred(
+    const work = processDeferred(
+      ctx.requestContext,
+      iterator,
+      deferred,
+      outputDataAsString,
+    );
+    promises.add(work);
+    const owner = deferred.prefixOwner;
+    deferred.prefixOwner = undefined;
+    if (owner !== undefined && groups?.has(owner)) waitFor(owner, work);
+  }
+  if (groups !== undefined) {
+    // A shared reader can occur under several response paths. Establish its
+    // completion promise before starting any group that needs to wait for it.
+    for (const spec of streams) {
+      const owner = spec.prefixOwner;
+      if (owner === undefined) continue;
+      spec.prefixOwner = undefined;
+      if (!groups.has(owner)) continue;
+      const reader = streamForSpec(spec);
+      const completions = (nestedStreams ??= new Map());
+      let done = completions.get(reader);
+      if (done === undefined) {
+        done = Promise.withResolvers<void>();
+        completions.set(reader, done);
+      }
+      waitFor(owner, done.promise);
+    }
+    for (const [reader, group] of groups) {
+      const work = processStream(
         ctx.requestContext,
         iterator,
-        deferred,
+        group,
         outputDataAsString,
-      ),
-    );
+        prefixWork?.get(reader),
+      );
+      nestedStreams?.get(reader)?.resolve(work);
+      promises.add(work);
+    }
   }
 
-  // Terminate the iterator when we're done
-  if (promises.length !== 0) {
+  if (promises.size === 1) return promises.values().next().value;
+  if (promises.size > 1) {
     return Promise.all(promises).then(noop);
   }
 }
 
-function releaseUnusedIterators(
-  bucket: Bucket,
-  bucketIndex: number,
-  streams: SubsequentStreamSpec[] | null,
-) {
-  const allStreams = bucket.iterators[bucketIndex];
-  if (!allStreams) {
-    if (streams && streams.length > 0) {
-      console.error(
-        `GrafastInternalError<c3f57a2b-159d-49a9-924b-8e753696de06>: Untracked stream detected!`,
-      );
-    }
-    return;
-  }
-  if (streams) {
-    for (const streamSpec of streams) {
-      const { stream } = streamSpec;
-      if (!allStreams.delete(stream)) {
-        console.error(
-          `GrafastInternalError<1e43efdf-f901-43dd-8a82-768246e61478>: Stream was returned from an output plan, but that stream wasn't tracked via the bucket.`,
-        );
-      }
-    }
-  }
-  if (allStreams.size > 0) {
-    for (const stream of allStreams) {
-      if (stream.return) {
-        try {
-          consume(stream.return());
-        } catch {
-          /*noop*/
-        }
-      } else if (stream.throw) {
-        try {
-          consume(
-            stream.throw(
-              new Error(
-                `Iterator no longer needed (due to OutputPlan branch being skipped)`,
-              ),
-            ),
-          );
-        } catch {
-          /*noop*/
-        }
-      }
-    }
-  }
-}
-
 const finalize = (
+  scope: CollectionScope,
   data: JSONValue | null | undefined,
   ctx: OutputPlanContext,
   extensions: any,
-  outputDataAsString: boolean,
 ): ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void> => {
   if (ctx.root.streams.length > 0 || ctx.root.queue.length > 0) {
     // Return an async iterator
-    let _alive = true;
-    const iterator: ResultIterator = newIterator(() => {
-      // ENHANCE: AbortSignal or similar, feed into `processRoot`?
-      _alive = false;
-    });
+    const publisher = new IncrementalPublisher();
+    const iterator = publisher.iterator;
     const payload = Object.create(null);
-    if (data !== undefined) {
-      payload.data = data;
-    }
-    const errors = ctx.root.errors;
-    if (errors.length > 0) {
-      payload.errors = errors;
-    }
-    if (extensions != null) {
-      payload.extensions = extensions;
-    }
+    if (data !== undefined) payload.data = data;
+    if (ctx.root.errors.length > 0) payload.errors = ctx.root.errors;
+    if (extensions != null) payload.extensions = extensions;
+    payload.pending = publisher.announce(ctx.root);
+    scope.finish();
     payload.hasNext = true;
     iterator.push(payload);
-
-    const promise = processRoot(ctx, iterator, outputDataAsString);
-    if (isPromiseLike(promise)) {
-      promise.then(
-        () => {
-          iterator.push({ hasNext: false });
-          iterator.return(undefined).then(null, noop);
-        },
-        (e) => {
-          iterator.throw(e).then(null, noop);
-        },
+    const work = processRoot(ctx, publisher, false);
+    if (isPromiseLike(work)) {
+      work.then(
+        () => iterator.finish(),
+        (error) => consume(iterator.throw(error)),
       );
     } else {
-      iterator.push({ hasNext: false });
-      iterator.return(undefined).then(null, noop);
+      iterator.finish();
     }
-
     return iterator;
   } else {
+    scope.finish();
     const result = Object.create(null);
     if (data !== undefined) {
       result.data = data;
@@ -250,18 +283,19 @@ function outputBucket(
   rootBucketIndex: number,
   requestContext: RequestTools,
   path: readonly (string | number)[],
-  variables: { [key: string]: any },
   asString: boolean,
+  nonNull = false,
+  replayAncestors?: ReplayAncestors,
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 >*/ {
-  const operationPlan = rootBucket.layerPlan.operationPlan;
   const root: PayloadRoot = {
-    errorBehavior: requestContext.args.onError ?? "PROPAGATE",
+    replayAncestors,
+    errorBehavior: requestContext.onError,
     errors: [],
     queue: [],
     streams: [],
-    variables,
+    variables: requestContext.variableValues,
   };
   const ctx: OutputPlanContext = {
     requestContext,
@@ -296,17 +330,16 @@ function outputBucket(
       childBucketIndex,
       asString,
     );
+    if (nonNull && (result == null || (asString && result === "null"))) {
+      throw nonNullError(outputPlan.locationDetails, path);
+    }
     return [ctx, result ?? null];
   } catch (e) {
-    const error = coerceError(
-      e,
-      operationPlan.rootOutputPlan.locationDetails,
-      [],
-    );
+    const error = coerceError(e, outputPlan.locationDetails, path);
     ctx.root.errors.push(error);
+    ctx.root.streams.length = 0;
+    ctx.root.queue.length = 0;
     return [ctx, null];
-  } finally {
-    releaseUnusedIterators(rootBucket, rootBucketIndex, ctx.root.streams);
   }
 }
 
@@ -326,6 +359,10 @@ class RequestAbortController {
     return controller.signal;
   }
 
+  throwIfAborted() {
+    if (this.aborted) this.signal.throwIfAborted();
+  }
+
   abort(reason?: unknown): void {
     if (!this.aborted) {
       this.aborted = true;
@@ -337,30 +374,43 @@ class RequestAbortController {
 
 class ExecutionRequestTools implements RequestTools {
   readonly args: GrafastInternalExecutionArgs;
+  readonly variableValues: RequestTools["variableValues"];
   readonly onError: ErrorBehavior;
   readonly startTime: number;
   readonly stopTime: number | null;
   readonly eventEmitter: RequestTools["eventEmitter"];
+  private readonly combinedSignal: AbortSignal | undefined;
   private readonly abortController: RequestAbortController;
 
   constructor(
     args: GrafastInternalExecutionArgs,
+    variableValues: RequestTools["variableValues"],
     onError: ErrorBehavior,
     startTime: number,
     stopTime: number | null,
     abortController: RequestAbortController,
   ) {
     this.args = args;
+    this.variableValues = variableValues;
     this.onError = onError;
     this.startTime = startTime;
     this.stopTime = stopTime;
     this.eventEmitter = args[$$eventEmitter];
     this.abortController = abortController;
+    this.combinedSignal =
+      args.abortSignal == null
+        ? undefined
+        : AbortSignal.any([args.abortSignal, abortController.signal]);
+  }
+
+  throwIfAborted() {
+    if (this.combinedSignal !== undefined) this.combinedSignal.throwIfAborted();
+    else this.abortController.throwIfAborted();
   }
 
   // Keep the getter shared across requests so request tools use fast properties.
   get abortSignal(): AbortSignal {
-    return this.abortController.signal;
+    return this.combinedSignal ?? this.abortController.signal;
   }
 }
 
@@ -380,7 +430,6 @@ function executePreemptive(
   const size = 1;
 
   const polymorphicPathList = [POLYMORPHIC_ROOT_PATH];
-  const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [new Set()];
 
   const store: Bucket["store"] = new Map();
   store.set(
@@ -403,13 +452,13 @@ function executePreemptive(
     flagUnion: NO_FLAGS,
     polymorphicPathList,
     polymorphicType: null,
-    iterators,
   });
   const startTime = timeSource.now();
   const stopTime =
     executionTimeout !== null ? startTime + executionTimeout : null;
   const requestContext = new ExecutionRequestTools(
     args,
+    variableValues,
     onError,
     startTime,
     stopTime,
@@ -443,15 +492,18 @@ function executePreemptive(
       : batchExecutionValue([payload]);
     store.set(rootStep!.id, rootExecutionValue);
 
-    const subscriptionBucket = newBucket(rootBucket, {
-      layerPlan,
-      store,
-      flagUnion: rootBucket.flagUnion,
-      polymorphicPathList: [POLYMORPHIC_ROOT_PATH],
-      polymorphicType: null,
-      iterators: [new Set()],
-      size: 1, //store.size
-    });
+    const subscriptionBucket = newBucket(
+      rootBucket,
+      {
+        layerPlan,
+        store,
+        flagUnion: rootBucket.flagUnion,
+        polymorphicPathList: [POLYMORPHIC_ROOT_PATH],
+        polymorphicType: null,
+        size: 1, //store.size
+      },
+      true,
+    );
     const bucketPromise = executeBucket(subscriptionBucket, requestContext);
     function outputStreamBucket() {
       // NOTE: this is the root output plan for a subscription operation.
@@ -461,16 +513,13 @@ function executePreemptive(
         ZERO,
         requestContext,
         [],
-        rootBucket.store
-          .get(operationPlan.variableValuesStep.id)!
-          .at(rootBucketIndex),
         outputDataAsString,
       );
       return finalize(
+        subscriptionBucket.sharedState.collectionScope,
         result,
         ctx,
         index === 0 ? (args[$$extensions] ?? undefined) : undefined,
-        outputDataAsString,
       );
     }
     if (isPromiseLike(bucketPromise)) {
@@ -493,7 +542,6 @@ function executePreemptive(
     const bucketRootFlags =
       bucketRootEValue?._flagsAt(rootBucketIndex) ?? NO_FLAGS;
     if (bucketRootFlags & FLAG_ERROR) {
-      releaseUnusedIterators(rootBucket, rootBucketIndex, null);
       // Something major went wrong!
       const errors = [
         new GraphQLError(bucketRootValue.message, {
@@ -518,14 +566,12 @@ function executePreemptive(
     if (
       bucketRootValue != null &&
       subscriptionLayerPlan != null &&
-      Array.isArray(bucketRootValue) &&
-      (bucketRootValue as StreamMaybeMoreableArray)[$$streamMore]
+      (isAsyncIterable(bucketRootValue) || isIterable(bucketRootValue))
     ) {
-      // We expect exactly one streamable, we should not need to
-      // `releaseUnusedIterators(rootBucket, rootBucketIndex, null)` here.
-      const arr = bucketRootValue as StreamMoreableArray;
-      const stream = arr[$$streamMore];
-      const requestAbortSignal = requestAbortController.signal;
+      const stream = isAsyncIterable(bucketRootValue)
+        ? bucketRootValue[Symbol.asyncIterator]()
+        : bucketRootValue[Symbol.iterator]();
+      const requestAbortSignal = requestContext.abortSignal;
       const iteratorAbortController = new AbortController();
       const abortIteratorWhenRequestAborts = () =>
         iteratorAbortController.abort();
@@ -555,7 +601,7 @@ function executePreemptive(
       });
       (async () => {
         let i = 0;
-        while (!iteratorAbortSignal.aborted) {
+        while ((await iterator.ready()) && !iteratorAbortSignal.aborted) {
           const next = await abortable(
             iteratorAbortSignal,
             undefined,
@@ -566,45 +612,44 @@ function executePreemptive(
             sourceDone = true;
             break;
           }
-          try {
-            const payload = await abortable(
-              iteratorAbortSignal,
-              undefined,
-              executeStreamPayload(next.value, i),
-            );
-            if (payload === undefined) {
-              break;
-            }
-            if (isAsyncIterable(payload)) {
-              const payloadIterator = payload[Symbol.asyncIterator]();
-              while (true) {
-                const next = await abortable(
-                  iteratorAbortSignal,
-                  undefined,
-                  payloadIterator.next(),
-                );
-                if (next === undefined) {
-                  consume(payloadIterator.return?.(undefined));
-                  break;
-                }
-                if (next.done) {
-                  // Iterator already exited
-                  break;
-                }
-                iterator.push(next.value);
-              }
-            } else {
-              iterator.push(payload);
-            }
-            i++;
-          } catch (error) {
-            consume(iterator.return?.());
-            throw error;
+          const payload = await abortable(
+            iteratorAbortSignal,
+            undefined,
+            executeStreamPayload(next.value, i),
+          );
+          if (payload === undefined) {
+            break;
           }
+          if (isAsyncIterable(payload)) {
+            const payloadIterator = payload[Symbol.asyncIterator]();
+            while (true) {
+              if (!(await iterator.ready())) {
+                await payloadIterator.return?.(undefined);
+                break;
+              }
+              const next = await abortable(
+                iteratorAbortSignal,
+                undefined,
+                payloadIterator.next(),
+              );
+              if (next === undefined) {
+                consume(payloadIterator.return?.(undefined));
+                break;
+              }
+              if (next.done) {
+                // Iterator already exited
+                break;
+              }
+              iterator.push(next.value);
+            }
+          } else {
+            iterator.push(payload);
+          }
+          i++;
         }
       })()
         .then(
-          () => iterator.return(),
+          () => iterator.finish(),
           (e) => iterator.throw(e),
         )
         .then(null, noop);
@@ -618,10 +663,14 @@ function executePreemptive(
       rootBucketIndex,
       requestContext,
       [],
-      rootBucket.store.get(operationPlan.variableValuesStep.id)!.at(0),
       outputDataAsString,
     );
-    return finalize(result, ctx, args[$$extensions], outputDataAsString);
+    return finalize(
+      rootBucket.sharedState.collectionScope,
+      result,
+      ctx,
+      args[$$extensions],
+    );
   }
 
   if (isPromiseLike(bucketPromise)) {
@@ -639,6 +688,8 @@ export function grafastPrepare(
 ): PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 > {
+  const externalSignal = args.abortSignal;
+  externalSignal?.throwIfAborted();
   const planResult = _plan(args);
   if (planResult.errors != null) {
     const { errors } = planResult;
@@ -674,15 +725,22 @@ export function grafastPrepare(
       abortController,
     );
     if (isPromiseLike(result)) {
-      return result.then(
-        (v) => handleMaybeIterator(abortController, v),
+      const completion = result.then(
+        (v) => handleMaybeIterator(abortController, v, externalSignal),
         (e) => {
           abortController.abort(e);
           throw e;
         },
       );
+      if (externalSignal == null) return completion;
+      return Promise.resolve(
+        abortable(externalSignal, undefined, completion),
+      ).then((value) => {
+        if (value === undefined) throw externalSignal.reason;
+        return value;
+      });
     } else {
-      return handleMaybeIterator(abortController, result);
+      return handleMaybeIterator(abortController, result, externalSignal);
     }
   } catch (e) {
     abortController.abort(e);
@@ -691,13 +749,421 @@ export function grafastPrepare(
 }
 
 interface PushableAsyncGenerator<T> extends AsyncGenerator<T, void, undefined> {
+  readonly queued: number;
+  readonly closed: boolean;
   push(v: T): void;
+  ready(): PromiseOrDirect<boolean>;
+  finish(): void;
 }
 
-type ResultIterator = PushableAsyncGenerator<AsyncExecutionResult>;
+type ResultIterator = IncrementalPublisher;
+
+type IncrementalSpec = SubsequentPayloadSpec | SubsequentStreamSpec;
+function isStreamSpec(spec: IncrementalSpec): spec is SubsequentStreamSpec {
+  return "continuation" in spec;
+}
+
+interface DeferredValue {
+  path: readonly (string | number)[];
+  data: JSONValue | null;
+  errors: readonly graphql.GraphQLError[];
+  owners: number;
+  children: PayloadRoot | null;
+  release: (() => void) | undefined;
+}
+
+interface DeferredDelivery {
+  pending: PendingResult[];
+  incremental: IncrementalResult[];
+  completed: CompletedResult[];
+  work: Pick<PayloadRoot, "queue" | "streams">;
+}
+
+interface PendingDefer {
+  id: string | undefined;
+  path: readonly (string | number)[];
+  key: string;
+  usage: DeferUsage;
+  outstanding: number;
+  discarded: boolean;
+  children: PendingDefer[] | undefined;
+  values: DeferredValue[];
+  errors: graphql.GraphQLError[] | undefined;
+}
+
+const ROOT_DEFER_PATH: readonly (string | number)[] = [];
+
+function deferPath(path: readonly (string | number)[], depth: number) {
+  if (depth === 0) return ROOT_DEFER_PATH;
+  let fields = 0;
+  for (let i = 0; i < path.length; i++) {
+    if (typeof path[i] === "string" && fields++ === depth) {
+      return path.slice(0, i);
+    }
+  }
+  return path;
+}
+
+// Reserve capacity for runnable batches and the payloads waiting for a pull.
+// Descendants compete independently once their own prerequisites are met.
+const INCREMENTAL_CAPACITY = 4;
+
+class IncrementalPublisher {
+  readonly deferredBatches = new WeakMap<
+    Bucket,
+    Map<OutputPlan, DeferredBatch>
+  >();
+  private activeBatches = 0;
+  private waitingBatches: Set<(run: boolean) => void> | undefined;
+  private waitingDrains: Set<(run: boolean) => void> | undefined;
+  private nextId = 0;
+  private pendingCount = 0;
+  private readonly holdings = new WeakMap<
+    IncrementalSpec,
+    (CollectionPosition | StreamItemReplay)[]
+  >();
+  private readonly defers = new Map<DeferUsage, Map<string, PendingDefer>>();
+  private readonly contributions = new WeakMap<
+    SubsequentPayloadSpec,
+    PendingDefer[]
+  >();
+  private readonly ids = new WeakMap<SubsequentStreamSpec, string>();
+  readonly iterator: PushableAsyncGenerator<AsyncExecutionResult>;
+
+  constructor() {
+    this.iterator = newIterator(noop, () => this.admitWaitingBatches());
+  }
+
+  acquireBatch(drain = false): PromiseOrDirect<boolean> {
+    if (this.iterator.closed) return false;
+    const queued = drain ? 0 : this.iterator.queued;
+    if (this.activeBatches + queued < INCREMENTAL_CAPACITY) {
+      this.activeBatches++;
+      return true;
+    }
+    return new Promise((resolve) => {
+      const waiting = drain
+        ? (this.waitingDrains ??= new Set())
+        : (this.waitingBatches ??= new Set());
+      waiting.add(resolve);
+    });
+  }
+
+  releaseBatch() {
+    this.activeBatches--;
+    this.admitWaitingBatches();
+  }
+
+  private admitWaitingBatches() {
+    if (this.waitingDrains !== undefined && this.admit(this.waitingDrains, 0))
+      this.waitingDrains = undefined;
+    if (
+      this.waitingBatches !== undefined &&
+      this.admit(this.waitingBatches, this.iterator.queued)
+    )
+      this.waitingBatches = undefined;
+  }
+
+  private admit(waiting: Set<(run: boolean) => void>, queued: number) {
+    const run = !this.iterator.closed;
+    for (const resolve of waiting) {
+      if (run) {
+        if (this.activeBatches + queued >= INCREMENTAL_CAPACITY) return false;
+        this.activeBatches++;
+      }
+      waiting.delete(resolve);
+      resolve(run);
+    }
+    return true;
+  }
+
+  private retain(
+    spec: IncrementalSpec,
+    layerId: number,
+    source: CollectionPosition | StreamItemReplay,
+  ) {
+    if ("execution" in source) source.execution.retain(layerId, source.index);
+    else source.retain(layerId);
+    const held = this.holdings.get(spec);
+    if (held === undefined) this.holdings.set(spec, [source]);
+    else held.push(source);
+  }
+
+  announce(root: Pick<PayloadRoot, "streams" | "queue">): PendingResult[] {
+    const pending: PendingResult[] = [];
+    if (root.streams.length > 0) retainStreamInputs(root.streams);
+    const created: PendingDefer[] = [];
+    for (const specs of [root.streams, root.queue]) {
+      for (const spec of specs) {
+        if (isStreamSpec(spec)) {
+          const id = String(this.nextId++);
+          this.ids.set(spec, id);
+          this.pendingCount++;
+          pending.push(
+            spec.label == null
+              ? { id, path: spec.path }
+              : { id, path: spec.path, label: spec.label },
+          );
+        } else {
+          const states: PendingDefer[] = [];
+          for (const usage of spec.usages) {
+            const path = deferPath(spec.path, usage.depth);
+            const key = usage.depth === 0 ? "" : JSON.stringify(path);
+            let byPath = this.defers.get(usage);
+            if (byPath === undefined) {
+              byPath = new Map();
+              this.defers.set(usage, byPath);
+            }
+            let state = byPath.get(key);
+            if (state === undefined) {
+              state = {
+                id: undefined,
+                path,
+                key,
+                usage,
+                outstanding: 0,
+                discarded: false,
+                children: undefined,
+                values: [],
+                errors: undefined,
+              };
+              byPath.set(key, state);
+              created.push(state);
+            }
+            state.outstanding++;
+            states.push(state);
+          }
+          this.contributions.set(spec, states);
+        }
+        const stream = isStreamSpec(spec);
+        const layer = stream ? spec.itemLayer : spec.outputPlan.layerPlan;
+        const store = stream ? spec.inputs.store : spec.parentBucket!.store;
+        if (stream) spec.continuation.delivery.claim?.();
+        for (const stepId of layer.collectionCopyIds) {
+          const ev = store.get(stepId);
+          if (ev === undefined || ev._flagsAt(spec.bucketIndex) !== NO_FLAGS)
+            continue;
+          const source: CollectionPosition = ev.at(spec.bucketIndex);
+          this.retain(spec, layer.id, source);
+        }
+        if (layer.replayCopyIds !== undefined) {
+          for (const id of layer.replayCopyIds) {
+            this.retain(spec, layer.id, store.get(id)!.at(spec.bucketIndex));
+          }
+        }
+      }
+    }
+    // The parent directive can have work at an entirely different output
+    // position. Find it after registering all contributions in this projection.
+    for (const state of created) {
+      let parent: PendingDefer | undefined;
+      for (
+        let usage = state.usage.parent;
+        usage !== undefined;
+        usage = usage.parent
+      ) {
+        const byPath = this.defers.get(usage);
+        if (byPath !== undefined) {
+          parent = byPath.get(
+            usage.depth === 0
+              ? ""
+              : JSON.stringify(deferPath(state.path, usage.depth)),
+          );
+          if (parent !== undefined) break;
+        }
+      }
+      if (parent === undefined) {
+        this.show(state, pending);
+      } else {
+        (parent.children ??= []).push(state);
+      }
+    }
+    return pending;
+  }
+
+  private show(state: PendingDefer, pending: PendingResult[]) {
+    state.id = String(this.nextId++);
+    this.pendingCount++;
+    const {
+      id,
+      path,
+      usage: { label },
+    } = state;
+    pending.push(label === undefined ? { id, path } : { id, path, label });
+  }
+
+  id(spec: SubsequentStreamSpec) {
+    return this.ids.get(spec)!;
+  }
+
+  private schedule(
+    work: Pick<PayloadRoot, "queue" | "streams">,
+    delivery: DeferredDelivery,
+  ) {
+    for (const notice of this.announce(work)) delivery.pending.push(notice);
+    for (const spec of work.queue) delivery.work.queue.push(spec);
+    for (const spec of work.streams) delivery.work.streams.push(spec);
+  }
+
+  finishDefer(
+    spec: SubsequentPayloadSpec,
+    result: JSONValue | null,
+    root: PayloadRoot,
+    delivery: DeferredDelivery,
+    retainScope: () => void,
+    releaseScope: () => void,
+  ) {
+    const states = this.contributions.get(spec)!;
+    this.contributions.delete(spec);
+    // Work reached under a shared field can contribute to a fragment that is
+    // already running. Account for it before completing the parent task.
+    if (root.queue.length > 0) {
+      const continued: SubsequentPayloadSpec[] = [];
+      const nested: SubsequentPayloadSpec[] = [];
+      for (const child of root.queue) {
+        if (child.usages.some((usage) => spec.usages.includes(usage))) {
+          continued.push(child);
+        } else {
+          nested.push(child);
+        }
+      }
+      if (continued.length > 0) {
+        this.schedule({ queue: continued, streams: [] }, delivery);
+        root.queue = nested;
+      }
+    }
+    const children =
+      root.streams.length > 0 || root.queue.length > 0 ? root : null;
+    let release: (() => void) | undefined;
+    if (children !== null) {
+      retainScope();
+      release = () => {
+        this.release(spec);
+        releaseScope();
+      };
+    } else {
+      this.release(spec);
+    }
+    const value: DeferredValue = {
+      path: spec.path,
+      data: result,
+      errors: root.errors,
+      owners: states.length,
+      children,
+      release,
+    };
+    for (const state of states) {
+      state.values.push(value);
+      state.outstanding--;
+      if (result === null) state.errors ??= root.errors;
+      if (
+        state.discarded
+          ? state.outstanding === 0
+          : state.id !== undefined &&
+            (state.outstanding === 0 || state.errors !== undefined)
+      ) {
+        this.finishGroup(state, delivery);
+      }
+    }
+  }
+
+  private finishGroup(state: PendingDefer, delivery: DeferredDelivery) {
+    const { key, usage, errors, discarded } = state;
+    const id = state.id!; // Only visible groups emit entries.
+    if (state.outstanding === 0) {
+      const byPath = this.defers.get(usage)!;
+      byPath.delete(key);
+      if (byPath.size === 0) this.defers.delete(usage);
+    }
+    state.discarded = discarded || errors !== undefined;
+    for (const value of state.values) {
+      if (value.owners === 0) continue;
+      if (!discarded && errors === undefined) {
+        delivery.incremental.push({
+          id,
+          data: value.data,
+          ...(state.path.length < value.path.length
+            ? { subPath: value.path.slice(state.path.length) }
+            : undefined),
+          ...(value.errors.length > 0 ? { errors: value.errors } : undefined),
+        });
+        if (value.children !== null) this.schedule(value.children, delivery);
+        // Another fragment can share this field, but it has already been sent.
+        value.owners = 0;
+      } else {
+        value.owners--;
+      }
+      if (value.owners === 0) {
+        value.release?.();
+        value.children = null;
+        value.release = undefined;
+        value.data = null;
+      }
+    }
+    state.values.length = 0;
+    if (!discarded)
+      delivery.completed.push(errors === undefined ? { id } : { id, errors });
+    if (state.children !== undefined) {
+      for (const child of state.children) {
+        if (discarded || errors !== undefined) {
+          child.discarded = true;
+          this.finishGroup(child, delivery);
+        } else {
+          this.show(child, delivery.pending);
+          if (child.outstanding === 0 || child.errors !== undefined)
+            this.finishGroup(child, delivery);
+        }
+      }
+      state.children = undefined;
+    }
+  }
+
+  release(spec: IncrementalSpec) {
+    const held = this.holdings.get(spec);
+    if (held === undefined) return;
+    this.holdings.delete(spec);
+    const layer = isStreamSpec(spec)
+      ? spec.itemLayer
+      : spec.outputPlan.layerPlan;
+    for (const source of held) {
+      if ("execution" in source)
+        source.execution.release(layer.id, source.index);
+      else source.release(layer.id);
+    }
+  }
+
+  complete(
+    spec: SubsequentStreamSpec,
+    errors?: readonly graphql.GraphQLError[],
+  ): CompletedResult {
+    const id = this.id(spec);
+    this.ids.delete(spec);
+    return errors?.length ? { id, errors } : { id };
+  }
+
+  publish(
+    pending: PendingResult[],
+    incremental: IncrementalResult[],
+    completed: CompletedResult[],
+  ) {
+    if (pending.length + incremental.length + completed.length === 0) return;
+    // Completions belong to this envelope. Another group can publish while
+    // this group is still projecting a later layer in the same batch.
+    this.pendingCount -= completed.length;
+    const payload = {
+      ...(pending.length > 0 ? { pending } : null),
+      ...(incremental.length > 0 ? { incremental } : null),
+      ...(completed.length > 0 ? { completed } : null),
+      hasNext: this.pendingCount > 0,
+    };
+    this.iterator.push(payload);
+    if (!payload.hasNext) this.iterator.finish();
+  }
+}
 
 function newIterator<T = any>(
   abort: (e?: any) => void,
+  onCapacityChange?: () => void,
 ): PushableAsyncGenerator<T> {
   const valueQueue: any[] = [];
   const pullQueue: Array<
@@ -709,7 +1175,25 @@ function newIterator<T = any>(
     ]
   > = [];
   let done = false;
+  let drained: PromiseWithResolvers<boolean> | null = null;
+  let failure: { error: unknown } | null = null;
   return {
+    get queued() {
+      return valueQueue.length;
+    },
+    get closed() {
+      return done;
+    },
+    ready() {
+      if (done) {
+        return false;
+      }
+      if (valueQueue.length === 0) {
+        return true;
+      }
+      drained ??= Promise.withResolvers<boolean>();
+      return drained.promise;
+    },
     [Symbol.asyncIterator]() {
       return this;
     },
@@ -718,10 +1202,8 @@ function newIterator<T = any>(
     },
     push(v: T | PromiseLike<T>) {
       if (done) {
-        // LOGGING: should we raise this as a bigger issue?
-        console.warn(
-          "GrafastWarning<85e02385-d3d2-48a1-b791-b4cf87817899>: value pushed into iterable after done; ignoring",
-        );
+        // A projection already in flight can finish after the client returns.
+        consume(v);
         return;
       }
       const cbs = pullQueue.shift();
@@ -747,10 +1229,18 @@ function newIterator<T = any>(
     },
     next() {
       if (valueQueue.length > 0) {
-        return Promise.resolve(valueQueue.shift()).then((value) => ({
+        const next = valueQueue.shift();
+        onCapacityChange?.();
+        if (valueQueue.length === 0) {
+          drained?.resolve(true);
+          drained = null;
+        }
+        return Promise.resolve(next).then((value) => ({
           done: false,
           value,
         }));
+      } else if (failure !== null) {
+        return Promise.reject(failure.error);
       } else if (done) {
         return Promise.resolve({
           done: true,
@@ -762,9 +1252,11 @@ function newIterator<T = any>(
         });
       }
     },
-    return() {
+    finish() {
       if (!done) {
         done = true;
+        onCapacityChange?.();
+        drained?.resolve(false);
         abort();
         for (const entry of pullQueue) {
           try {
@@ -773,12 +1265,22 @@ function newIterator<T = any>(
             // ignore
           }
         }
+        pullQueue.length = 0;
       }
+    },
+    return() {
+      valueQueue.length = 0;
+      failure = null;
+      this.finish();
       return Promise.resolve({ done: true, value: undefined });
     },
     throw(e) {
       if (!done) {
         done = true;
+        onCapacityChange?.();
+        drained?.resolve(false);
+        valueQueue.length = 0;
+        failure = { error: e };
         abort(e);
         for (const entry of pullQueue) {
           try {
@@ -787,6 +1289,7 @@ function newIterator<T = any>(
             // ignore
           }
         }
+        pullQueue.length = 0;
       }
       return Promise.reject(e);
     },
@@ -795,253 +1298,382 @@ function newIterator<T = any>(
 
 async function processStream(
   requestContext: RequestTools,
-  iterator: ResultIterator,
-  spec: SubsequentStreamSpec,
-  outputDataAsString: boolean,
+  publisher: ResultIterator,
+  specs: SubsequentStreamSpec[],
+  asString: boolean,
+  prefixWork: Set<PromiseLike<void>> | undefined,
 ): Promise<void> {
-  /** Resolve this when finished */
-  const whenDone = Promise.withResolvers<void>();
-  whenDone.promise.catch(noop); // Guard against unhandledPromiseRejection
-
-  type ResultTuple = [any, number];
-
-  let queue: null | ResultTuple[] = null;
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  let timeout: NodeJS.Timer | null = null;
-
-  const _processQueue = (entries: ResultTuple[]) => {
-    const size = entries.length;
-    const store: Bucket["store"] = new Map();
-    const polymorphicPathList: (string | null)[] = [];
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [];
-
-    const directLayerPlanChild = getDirectLayerPlanChild(
-      spec.bucket.layerPlan,
-      spec.outputPlan.layerPlan,
-    );
-    const { id: listItemStepId, _isUnary: isUnary } =
-      directLayerPlanChild.rootStep!;
-
-    for (const copyStepId of directLayerPlanChild.copyStepIds) {
-      const executionValue = spec.bucket.store.get(copyStepId)!;
-      if (!executionValue) {
-        throw new Error(
-          `GrafastInternalError<2db7b749-399f-486b-bd12-7ca337b937e4>: ${spec.bucket.layerPlan} doesn't seem to include ${copyStepId} (required by ${directLayerPlanChild} via ${spec.outputPlan})`,
-        );
-      }
-      if (executionValue.isBatch) {
-        const values: any[] = arrayOfLength(
-          size,
-          executionValue.at(spec.bucketIndex),
-        );
-        store.set(copyStepId, batchExecutionValue(values));
-      } else {
-        store.set(copyStepId, executionValue);
-      }
-    }
-
-    if (isUnary) {
-      assert.ok(entries.length === 0, "Unary step should only have one index");
-      store.set(listItemStepId, unaryExecutionValue(entries[0][0]));
-    } else {
-      const listItemStepIdList = entries.map((e) => e[0]);
-      store.set(listItemStepId, batchExecutionValue(listItemStepIdList));
-    }
-
-    for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-      polymorphicPathList[bucketIndex] =
-        spec.bucket.polymorphicPathList[spec.bucketIndex];
-      iterators[bucketIndex] = new Set();
-    }
-
-    // const childBucket = newBucket(directLayerPlanChild, noDepsList, store);
-    // const childBucketIndex = 0;
-    const rootBucket = newBucket(spec.bucket, {
-      layerPlan: directLayerPlanChild,
-      size,
-      store,
-      flagUnion: NO_FLAGS,
-      polymorphicPathList,
-      polymorphicType: null,
-      iterators,
-    });
-
-    const bucketPromise = executeBucket(rootBucket, requestContext);
-
-    const output = () => {
-      const promises: PromiseLike<any>[] = [];
-      for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-        const actualIndex = entries[bucketIndex][1];
-        // NOTE: this is a stream, so rootBucket.reason.type === 'listItem'
-        const [ctx, result] = outputBucket(
-          spec.outputPlan,
-          rootBucket,
-          bucketIndex,
-          requestContext,
-          [...spec.path, actualIndex],
-          spec.root.variables,
-          outputDataAsString,
-        );
-        const iteratorPayload = Object.create(null);
-        if (result !== undefined) {
-          iteratorPayload.data = result;
+  const delivery = specs[0].continuation.delivery;
+  const target = delivery.replayTarget;
+  let ancestors: Map<ReplayTarget, boolean> | undefined;
+  if (target !== undefined) {
+    let branch: ReplayAncestors | undefined;
+    for (const spec of specs) {
+      const parent = spec.replayAncestors;
+      if (branch === undefined || branch.parent !== parent) {
+        for (let link = parent; link !== undefined; link = link.parent) {
+          if (link.target !== target && !ancestors?.has(link.target)) {
+            (ancestors ??= new Map()).set(
+              link.target,
+              link.target.waitFor(target),
+            );
+          }
         }
-        iteratorPayload.hasNext = true;
-        if (spec.label != null) {
-          iteratorPayload.label = spec.label;
-        }
-        if (ctx.root.errors.length > 0) {
-          iteratorPayload.errors = ctx.root.errors;
-        }
-        iteratorPayload.path = ctx.path;
-        // TODO: extensions?
-
-        iterator.push(iteratorPayload);
-        const promise = processRoot(ctx, iterator, outputDataAsString);
-        if (isPromiseLike(promise)) {
-          promises.push(promise);
-        }
+        branch = { target, parent };
       }
-      if (promises.length !== 0) {
-        return Promise.all(promises).then(noop);
-      }
-    };
-
-    if (isPromiseLike(bucketPromise)) {
-      return bucketPromise.then(output);
-    } else {
-      return output();
+      spec.replayAncestors = branch;
     }
-  };
-
-  let pendingQueues = 0;
-  const queueComplete = () => {
-    pendingQueues--;
-    if (loopComplete && pendingQueues <= 0) {
-      whenDone.resolve();
-    }
-  };
-  const processQueue = () => {
-    timeout = null;
-    assert.ok(
-      queue,
-      "GrafastInternalError<bcf5cef8-2c60-419e-b942-14fd34b8caa7>: processQueue called with no queue",
-    );
-
-    // This is guaranteed to have at least one entry in it
-    const entries = queue;
-    queue = null;
-
-    try {
-      const result = _processQueue(entries);
-      if (isPromiseLike(result)) {
-        result.then(queueComplete, (e) => {
-          whenDone.reject(e);
-        });
-      } else {
-        queueComplete();
-      }
-    } catch (e) {
-      whenDone.reject(e);
-    }
-  };
-
-  const processResult = (result: any, payloadIndex: number) => {
-    if (queue !== null) {
-      queue.push([result, payloadIndex]);
-    } else {
-      pendingQueues++;
-      queue = [[result, payloadIndex]];
-      // OPTIMIZE: tune this delay
-      timeout = setTimeout(processQueue, 1);
-    }
-  };
-
-  let loopComplete = false;
+  }
+  let active = specs;
+  let admitted = false;
   try {
-    let payloadIndex = spec.startIndex;
-    let nextValuePromise: PromiseOrDirect<IteratorResult<any, any>>;
-    while ((nextValuePromise = spec.stream.next())) {
-      const iteratorResult = await nextValuePromise;
-      if (iteratorResult.done) {
-        break;
+    if (prefixWork !== undefined) {
+      await abortable(
+        requestContext.abortSignal,
+        undefined,
+        Promise.all(prefixWork),
+      );
+      if (requestContext.abortSignal.aborted) return;
+    }
+    while (active.length > 0 && (await publisher.iterator.ready())) {
+      const turn = delivery.waitForBatch?.();
+      if (turn !== undefined) {
+        await abortable(requestContext.abortSignal, undefined, turn);
+        if (requestContext.abortSignal.aborted) break;
       }
-      const result = iteratorResult.value;
-      processResult(result, payloadIndex);
-      payloadIndex++;
+      const slot = publisher.acquireBatch();
+      admitted = isPromiseLike(slot) ? await slot : slot;
+      if (!admitted || requestContext.abortSignal.aborted) break;
+      const entries = await abortable(
+        requestContext.abortSignal,
+        undefined,
+        delivery.nextBatch(),
+      );
+      if (entries === undefined || requestContext.abortSignal.aborted) break;
+      const scopes: CollectionScope[] = [];
+      let completed: CompletedResult[] = [];
+      let incremental: IncrementalResult[] = [];
+      const nested: PayloadRoot = {
+        replayAncestors: undefined,
+        errorBehavior: requestContext.onError,
+        errors: [],
+        streams: [],
+        queue: [],
+        variables: requestContext.variableValues,
+      };
+      const finished: SubsequentStreamSpec[] = [];
+      const next: SubsequentStreamSpec[] = [];
+      const layerWork: Promise<void>[] = [];
+      let announcedStreams = 0;
+      let announcedQueue = 0;
+      const flush = () => {
+        if (incremental.length === 0 && completed.length === 0) return;
+        const pending = publisher.announce({
+          streams: nested.streams.slice(announcedStreams),
+          queue: nested.queue.slice(announcedQueue),
+        });
+        announcedStreams = nested.streams.length;
+        announcedQueue = nested.queue.length;
+        publisher.publish(pending, incremental, completed);
+        incremental = [];
+        completed = [];
+      };
+      // Each layer executes all its parents' items in a single bucket. Output
+      // plans for aliases of the same parent can read the same item positions.
+      for (const [inputs, layerSpecs] of Map.groupBy(
+        active,
+        (spec) => spec.inputs,
+      )) {
+        const layer = layerSpecs[0].itemLayer;
+        const parentIndexes: number[] = [];
+        const values: any[] = [];
+        const flags: number[] = [];
+        let union = inputs.flagUnion;
+        const positions =
+          layer.sharedStreamItems === undefined
+            ? undefined
+            : inputs.store.get(layer.sharedStreamItems.parentStep.id);
+        const ranges: Bucket["streamItemRanges"] =
+          positions === undefined ? undefined : [];
+        const starts = new Map<number, number>();
+        for (const spec of layerSpecs) {
+          const rows = entries[spec.continuation.index];
+          if (!Array.isArray(rows) || starts.has(spec.bucketIndex)) continue;
+          starts.set(spec.bucketIndex, values.length);
+          if (ranges !== undefined && rows.length > 0) {
+            ranges.push({
+              position: positions!.at(spec.bucketIndex),
+              first: spec.startIndex,
+              offset: values.length,
+              length: rows.length,
+            });
+          }
+          for (const row of rows) {
+            const flagged =
+              row != null && typeof row === "object" && isFlaggedValue(row);
+            const value = flagged ? row.value : row;
+            const flag =
+              (flagged ? row.flags : NO_FLAGS) |
+              (value == null ? FLAG_NULL : NO_FLAGS);
+            values.push(value);
+            flags.push(flag);
+            union |= flag;
+            parentIndexes.push(spec.bucketIndex);
+          }
+        }
+        let bucket: Bucket | undefined;
+        if (values.length > 0) {
+          const store = copyBucketInputs(
+            inputs.store,
+            layer.copyStepIds,
+            parentIndexes,
+          );
+          store.set(layer.rootStep!.id, batchExecutionValue(values, flags));
+          bucket = newBucket(
+            null,
+            {
+              layerPlan: layer,
+              size: values.length,
+              store,
+              flagUnion: union,
+              polymorphicPathList: parentIndexes.map(
+                (i) => inputs.polymorphicPathList[i],
+              ),
+              polymorphicType: null,
+            },
+            true,
+          );
+          bucket.streamItemRanges = ranges;
+          scopes.push(bucket.sharedState.collectionScope);
+        }
+        const project = (spec: SubsequentStreamSpec) => {
+          const rows = entries[spec.continuation.index];
+          if (!Array.isArray(rows)) {
+            const errors =
+              rows == null
+                ? undefined
+                : [
+                    coerceError(
+                      (rows as import("./error.ts").FlaggedValue<Error>).value,
+                      spec.outputPlan.locationDetails,
+                      spec.path,
+                    ),
+                  ];
+            finished.push(spec);
+            completed.push(publisher.complete(spec, errors));
+            return;
+          }
+          const items: unknown[] = [];
+          const errors: graphql.GraphQLError[] = [];
+          const id = publisher.id(spec);
+          let failed = false;
+          for (let i = 0; i < rows.length; i++) {
+            const path = [...spec.path, spec.startIndex + i];
+            const [ctx, result] = outputBucket(
+              spec.outputPlan,
+              bucket!,
+              starts.get(spec.bucketIndex)! + i,
+              requestContext,
+              path,
+              asString,
+              spec.nonNullItem,
+              spec.replayAncestors,
+            );
+            if (
+              result === null &&
+              ctx.root.errors.length > 0 &&
+              (ctx.root.errorBehavior === "HALT" ||
+                (ctx.root.errorBehavior === "PROPAGATE" && spec.nonNullItem))
+            ) {
+              finished.push(spec);
+              completed.push(publisher.complete(spec, ctx.root.errors));
+              failed = true;
+              break;
+            }
+            items.push(result);
+            errors.push(...ctx.root.errors);
+            nested.streams.push(...ctx.root.streams);
+            nested.queue.push(...ctx.root.queue);
+          }
+          if (items.length > 0)
+            incremental.push(
+              errors.length > 0 ? { id, items, errors } : { id, items },
+            );
+          if (failed) return;
+          spec.startIndex += rows.length;
+          if (delivery.hasMore(spec.continuation.index)) next.push(spec);
+          else {
+            finished.push(spec);
+            completed.push(publisher.complete(spec));
+          }
+        };
+        if (bucket === undefined) {
+          for (const spec of layerSpecs) project(spec);
+          continue;
+        }
+        const projections = Map.groupBy(layerSpecs, (spec) => spec.outputPlan);
+        const state = bucket.sharedState;
+        let waiting = false;
+        const branchDepth =
+          (layer.sharedStreamItems?.itemLayer ?? layer).depth + 1;
+        for (const [plan, group] of projections) {
+          const branch = plan.layerPlan.ancestry[branchDepth];
+          if (
+            branch?.reason.type !== "streamBranch" ||
+            (branch.streamItemHost !== undefined &&
+              branch.streamItemHost !== layer)
+          )
+            continue;
+          (state.streamBranches ??= new Map()).set(branch.id, () => {
+            projections.delete(plan);
+            for (const spec of group) project(spec);
+            if (waiting) flush();
+          });
+        }
+        const execution = executeBucket(bucket, requestContext);
+        if (isPromiseLike(execution)) {
+          waiting = true;
+          layerWork.push(Promise.resolve(execution).then(finish));
+        } else {
+          finish();
+        }
+        function finish() {
+          state.streamBranches = undefined;
+          for (const group of projections.values()) {
+            for (const spec of group) project(spec);
+          }
+          if (layerWork.length > 0) flush();
+        }
+      }
+      flush();
+      if (layerWork.length > 0) await Promise.all(layerWork);
+      flush();
+      for (const spec of finished) publisher.release(spec);
+      for (const scope of scopes) scope.finish();
+      admitted = false;
+      publisher.releaseBatch();
+      const work = processRoot(
+        { requestContext, root: nested },
+        publisher,
+        asString,
+      );
+      if (isPromiseLike(work))
+        await abortable(requestContext.abortSignal, undefined, work);
+      active = next;
     }
   } finally {
-    loopComplete = true;
-    if (pendingQueues === 0) {
-      whenDone.resolve();
+    if (admitted) publisher.releaseBatch();
+    if (ancestors !== undefined) {
+      for (const [ancestor, suspended] of ancestors)
+        ancestor.finishWait(target!, suspended);
     }
-    // TODO: cleanup
+    delivery.close();
   }
-  return whenDone.promise;
+}
+
+/** A skipped stream imposes no scheduling constraint. An actual keyed read
+ * can still finish fetching if the item stream closes before its last page. */
+function waitForDeferredCollections(bucket: Bucket) {
+  const ids = bucket.layerPlan.waitForCollectionIds;
+  if (ids === undefined) return;
+  let waits: Set<Promise<void>> | undefined;
+  for (const id of ids) {
+    const value = bucket.store.get(id);
+    if (value === undefined) continue;
+    const count = value.isBatch ? bucket.size : 1;
+    for (let i = 0; i < count; i++) {
+      if (value._flagsAt(i) !== NO_FLAGS) continue;
+      const execution: CollectionExecution = value.at(i).execution;
+      const wait = execution.waitForActiveStream();
+      if (wait !== undefined) (waits ??= new Set()).add(wait);
+    }
+  }
+  if (waits !== undefined) return Promise.all(waits);
+}
+
+/** The full-list consumer can start fetching before it has room to project
+ * and publish its deferred payload. The stream uses the same reader. */
+function drainDeferredCollections(bucket: Bucket, publisher: ResultIterator) {
+  const ids = bucket.layerPlan.materializeCollectionIds;
+  if (ids === undefined) return;
+  const executions = new Set<CollectionExecution>();
+  for (const id of ids) {
+    const value = bucket.store.get(id);
+    if (value === undefined) continue;
+    const count = value.isBatch ? bucket.size : 1;
+    for (let i = 0; i < count; i++) {
+      if (value._flagsAt(i) === NO_FLAGS) executions.add(value.at(i).execution);
+    }
+  }
+  return Promise.all(
+    Array.from(executions, async (execution) => {
+      const slot = publisher.acquireBatch(true);
+      if (!(isPromiseLike(slot) ? await slot : slot)) return;
+      try {
+        if (!publisher.iterator.closed) {
+          await execution.fullRows(bucket.sharedState.collectionScope);
+        }
+      } finally {
+        publisher.releaseBatch();
+      }
+    }),
+  );
+}
+
+function newDeferredBucket(
+  outputPlan: OutputPlan,
+  parent: Bucket,
+  specs: SubsequentPayloadSpec[],
+): Bucket {
+  const size = specs.length;
+  const indexes = specs.map((spec) => spec.bucketIndex);
+  const store = copyBucketInputs(
+    parent.store,
+    outputPlan.layerPlan.copyStepIds,
+    indexes,
+  );
+  const polymorphicPathList = indexes.map((i) => parent.polymorphicPathList[i]);
+
+  // Deferred payloads continue the originating execution and share its caches.
+  return newBucket(
+    parent,
+    {
+      layerPlan: outputPlan.layerPlan,
+      size,
+      store,
+      flagUnion: parent.flagUnion,
+      polymorphicPathList,
+      polymorphicType: null,
+    },
+    true,
+  );
 }
 
 function processSingleDeferred(
   requestContext: RequestTools,
-  outputPlan: OutputPlan,
-  specs: Array<[ResultIterator, SubsequentPayloadSpec]>,
+  publisher: ResultIterator,
+  rootBucket: Bucket,
+  specs: SubsequentPayloadSpec[],
   asString: boolean,
 ) {
   const size = specs.length;
-  const store: Bucket["store"] = new Map();
-
-  const polymorphicPathList: (string | null)[] = [];
-  const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [];
-
-  // HACK: when we re-write stream/defer this needs fixing.
-  const firstBucket = specs[0][1].bucket;
-  if (isDev) {
-    for (const spec of specs) {
-      if (spec[1].bucket !== firstBucket) {
-        throw new Error(
-          `GrafastInternalError<c277422e-adb7-4b07-861e-acab931fc01a>: sorry, it seems the unary dependencies feature broke our incremental delivery support. This incremental delivery is going to be fully rewritten at some point anyway, so we recommend you avoid using it for now (the spec itself has changed since we implemented it).`,
-        );
-      }
-    }
-  }
-
-  for (const copyStepId of outputPlan.layerPlan.copyStepIds) {
-    const executionValue = firstBucket.store.get(copyStepId)!;
-    if (executionValue!.isBatch) {
-      const values = specs.map(([, spec]) =>
-        executionValue.at(spec.bucketIndex),
-      );
-      store.set(copyStepId, batchExecutionValue(values));
-    } else {
-      store.set(copyStepId, executionValue);
-    }
-  }
-
-  for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-    const spec = specs[bucketIndex][1];
-    polymorphicPathList[bucketIndex] =
-      spec.bucket.polymorphicPathList[spec.bucketIndex];
-    iterators[bucketIndex] = new Set();
-  }
-
-  // const childBucket = newBucket(spec.outputPlan.layerPlan, noDepsList, store);
-  // const childBucketIndex = 0;
-  // Deferred payloads continue the originating execution and share its caches.
-  const rootBucket = newBucket(firstBucket, {
-    layerPlan: outputPlan.layerPlan,
-    size,
-    store,
-    flagUnion: NO_FLAGS,
-    polymorphicPathList,
-    polymorphicType: null,
-    iterators,
-  });
-
-  const bucketPromise = executeBucket(rootBucket, requestContext);
-
-  const output = (): void | Promise<void> => {
-    const promises: PromiseLike<any>[] = [];
+  const output = (): PromiseOrDirect<void> => {
+    const group: DeferredDelivery = {
+      pending: [],
+      incremental: [],
+      completed: [],
+      work: { streams: [], queue: [] },
+    };
+    const scope = rootBucket.sharedState.collectionScope;
+    let holds = 1;
+    const retainScope = () => {
+      holds++;
+    };
+    const releaseScope = () => {
+      if (--holds === 0) scope.finish();
+    };
     for (let bucketIndex = 0; bucketIndex < size; bucketIndex++) {
-      const [iterator, spec] = specs[bucketIndex];
+      const spec = specs[bucketIndex];
       // NOTE: this is a deferred output plan, so it'll be a `defer` bucket and
       // an `object` outputPlan
       const [ctx, result] = outputBucket(
@@ -1050,103 +1682,58 @@ function processSingleDeferred(
         bucketIndex,
         requestContext,
         spec.path,
-        spec.root.variables,
         asString,
+        false,
+        spec.replayAncestors,
       );
-      const iteratorPayload = Object.create(null);
-      if (result !== undefined) {
-        iteratorPayload.data = result;
-      }
-      iteratorPayload.hasNext = true;
-      if (spec.label != null) {
-        iteratorPayload.label = spec.label;
-      }
-      if (ctx.root.errors.length > 0) {
-        iteratorPayload.errors = ctx.root.errors;
-      }
-      // TODO: extensions?
-      iteratorPayload.path = ctx.path;
-      iterator.push(iteratorPayload);
-      const promise = processRoot(ctx, iterator, asString);
-      if (isPromiseLike(promise)) {
-        promises.push(promise);
-      }
+      publisher.finishDefer(
+        spec,
+        result,
+        ctx.root,
+        group,
+        retainScope,
+        releaseScope,
+      );
     }
-    if (promises.length !== 0) {
-      return Promise.all(promises).then(noop);
-    }
+    const { pending, incremental, completed, work } = group;
+    publisher.publish(pending, incremental, completed);
+    const descendants = processRoot(
+      { requestContext, root: work },
+      publisher,
+      asString,
+    );
+    releaseScope();
+    return descendants;
   };
 
-  if (isPromiseLike(bucketPromise)) {
-    return bucketPromise.then(output);
-  } else {
-    return output();
-  }
-}
-
-function processBatches(
-  batchesByRequestTools: Map<
-    RequestTools,
-    Map<OutputPlan, Array<[ResultIterator, SubsequentPayloadSpec]>>
-  >,
-  whenDone: PromiseWithResolvers<void>,
-  asString: boolean,
-) {
-  try {
-    // Key is only used for batching
-    const promises: PromiseLike<void>[] = [];
-    for (const [requestContext, batches] of batchesByRequestTools.entries()) {
-      for (const [outputPlan, specs] of batches.entries()) {
-        const promise = processSingleDeferred(
-          requestContext,
-          outputPlan,
-          specs,
-          asString,
-        );
-        if (isPromiseLike(promise)) {
-          promises.push(promise);
-        }
-      }
+  const run = async () => {
+    if (requestContext.abortSignal.aborted) return;
+    const slot = publisher.acquireBatch();
+    if (!(isPromiseLike(slot) ? await slot : slot)) return;
+    try {
+      if (requestContext.abortSignal.aborted) return;
+      const execution = executeBucket(rootBucket, requestContext);
+      if (isPromiseLike(execution)) await execution;
+      // Release admission after publishing. The caller still awaits descendants.
+      return output();
+    } finally {
+      publisher.releaseBatch();
     }
-    if (promises.length > 0) {
-      Promise.all(promises).then(
-        () => whenDone.resolve(),
-        (e) => whenDone.reject(e),
-      );
-    } else {
-      whenDone.resolve();
-    }
-  } catch (e) {
-    whenDone.reject(e);
+  };
+  const drain = drainDeferredCollections(rootBucket, publisher);
+  const wait = waitForDeferredCollections(rootBucket);
+  if (drain !== undefined) {
+    return wait === undefined
+      ? drain.then(run)
+      : Promise.all([drain, wait]).then(run);
   }
+  return wait === undefined ? run() : wait.then(run);
 }
 
-function processBatchAsString() {
-  const batchesByRequestContext = deferredBatchesByRequestToolsAsString;
-  deferredBatchesByRequestToolsAsString = new Map();
-  const whenDone = nextBatchAsString!;
-  nextBatchAsString = null;
-
-  processBatches(batchesByRequestContext, whenDone, true);
+interface DeferredBatch {
+  entries: SubsequentPayloadSpec[];
+  done: PromiseWithResolvers<void>;
 }
-
-function processBatchNotAsString() {
-  const batchesByRequestContext = deferredBatchesByRequestToolsNotAsString;
-  deferredBatchesByRequestToolsNotAsString = new Map();
-  const whenDone = nextBatchNotAsString!;
-  nextBatchNotAsString = null;
-
-  processBatches(batchesByRequestContext, whenDone, false);
-}
-
-type DBBRC = Map<
-  RequestTools,
-  Map<OutputPlan, Array<[ResultIterator, SubsequentPayloadSpec]>>
->;
-let deferredBatchesByRequestToolsAsString: DBBRC = new Map();
-let deferredBatchesByRequestToolsNotAsString: DBBRC = new Map();
-let nextBatchAsString: PromiseWithResolvers<void> | null = null;
-let nextBatchNotAsString: PromiseWithResolvers<void> | null = null;
 
 function processDeferred(
   requestContext: RequestTools,
@@ -1154,35 +1741,45 @@ function processDeferred(
   spec: SubsequentPayloadSpec,
   outputDataAsString: boolean,
 ): PromiseLike<void> {
-  const deferredBatchesByRequestTools = outputDataAsString
-    ? deferredBatchesByRequestToolsAsString
-    : deferredBatchesByRequestToolsNotAsString;
-  let deferredBatches = deferredBatchesByRequestTools.get(requestContext);
-  if (!deferredBatches) {
-    deferredBatches = new Map();
-    deferredBatchesByRequestTools.set(requestContext, deferredBatches);
+  const parent = spec.parentBucket!;
+  spec.parentBucket = null;
+  const { deferredBatches } = iterator;
+  let batches = deferredBatches.get(parent);
+  if (batches === undefined) {
+    batches = new Map();
+    deferredBatches.set(parent, batches);
   }
-  const list = deferredBatches.get(spec.outputPlan);
-  if (list !== undefined) {
-    list.push([iterator, spec]);
-  } else {
-    deferredBatches.set(spec.outputPlan, [[iterator, spec]]);
+  const existing = batches.get(spec.outputPlan);
+  if (existing !== undefined) {
+    existing.entries.push(spec);
+    return existing.done.promise;
   }
-  if (outputDataAsString) {
-    if (!nextBatchAsString) {
-      nextBatchAsString = Promise.withResolvers();
-      nextBatchAsString.promise.catch(noop); // Guard against unhandledPromiseRejection
-      setTimeout(processBatchAsString, 1);
+  const batch: DeferredBatch = {
+    entries: [spec],
+    done: Promise.withResolvers<void>(),
+  };
+  batches.set(spec.outputPlan, batch);
+  setTimeout(() => {
+    batches.delete(spec.outputPlan);
+    if (requestContext.abortSignal.aborted) {
+      batch.done.resolve();
+      return;
     }
-    return nextBatchAsString.promise;
-  } else {
-    if (!nextBatchNotAsString) {
-      nextBatchNotAsString = Promise.withResolvers();
-      nextBatchNotAsString.promise.catch(noop); // Guard against unhandledPromiseRejection
-      setTimeout(processBatchNotAsString, 1);
+    try {
+      batch.done.resolve(
+        processSingleDeferred(
+          requestContext,
+          iterator,
+          newDeferredBucket(spec.outputPlan, parent, batch.entries),
+          batch.entries,
+          outputDataAsString,
+        ),
+      );
+    } catch (e) {
+      batch.done.reject(e);
     }
-    return nextBatchNotAsString.promise;
-  }
+  }, 1);
+  return batch.done.promise;
 }
 
 /**
@@ -1193,11 +1790,22 @@ function handleMaybeIterator(
   abortController: RequestAbortController,
   result:
     | graphql.ExecutionResult
-    | AsyncGenerator<graphql.AsyncExecutionResult, void, void>,
-):
-  | graphql.ExecutionResult
-  | AsyncGenerator<graphql.AsyncExecutionResult, void, void> {
+    | AsyncGenerator<AsyncExecutionResult, void, void>,
+  externalSignal?: AbortSignal,
+): graphql.ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void> {
   if (Symbol.asyncIterator in result) {
+    if (externalSignal != null) {
+      const abort = () => consume(result.throw(externalSignal.reason));
+      if (externalSignal.aborted) {
+        abort();
+        throw externalSignal.reason;
+      }
+      externalSignal.addEventListener("abort", abort, { once: true });
+      return asyncIteratorWithCleanup(result, (reason) => {
+        externalSignal.removeEventListener("abort", abort);
+        abortController.abort(reason);
+      });
+    }
     return asyncIteratorWithCleanup(
       result,
       abortController.abort.bind(abortController),

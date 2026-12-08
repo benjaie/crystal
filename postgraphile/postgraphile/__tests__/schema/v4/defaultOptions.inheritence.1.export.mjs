@@ -400,14 +400,12 @@ const UserFilesOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
 };
 const UserFilesOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
 };
 const UserFilesOrderBy_FILENAME_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -2142,7 +2140,6 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         fileUniques[0].attributes.forEach(attributeName => {
@@ -2151,7 +2148,6 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
       }
     }
   },
@@ -2168,7 +2164,6 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         user_fileUniques[0].attributes.forEach(attributeName => {
@@ -2177,7 +2172,6 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
       },
       USER_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -2195,8 +2189,20 @@ export const enums = {
   },
   UsersOrderBy: {
     values: {
-      ID_ASC: UserFilesOrderBy_ID_ASCApply,
-      ID_DESC: UserFilesOrderBy_ID_DESCApply,
+      ID_ASC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "id",
+          direction: "ASC"
+        });
+        queryBuilder.setOrderIsUnique("resource");
+      },
+      ID_DESC(queryBuilder) {
+        queryBuilder.orderBy({
+          attribute: "id",
+          direction: "DESC"
+        });
+        queryBuilder.setOrderIsUnique("resource");
+      },
       NAME_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "name",
@@ -2216,7 +2222,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         userUniques[0].attributes.forEach(attributeName => {
@@ -2225,7 +2231,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

@@ -5,17 +5,21 @@ import type {
   ConnectionHandlingStep,
   ExecutionDetails,
   GrafastResultsList,
-  GrafastValuesList,
+  MaterializableCollectionSpec,
   Maybe,
+  PromiseOrDirect,
 } from "grafast";
 import {
   __ItemStep,
+  __RowsStep,
   access,
   arrayOfLength,
   constant,
   exportAs,
   first,
+  flagError,
   isDev,
+  isPromiseLike,
   lambda,
   reverseArray,
   SafeError,
@@ -56,6 +60,7 @@ import type { PgSelectSingleStep } from "./pgSelectSingle.ts";
 import { pgStepBatchExecutor, pgStepBatchOptions } from "./pgStepBatch.ts";
 import type {
   MutablePgStmtCommonQueryInfo,
+  PgCollectionData,
   PgStmtCommonQueryInfo,
   PgStmtCompileQueryInfo,
   PgStmtDeferredPlaceholder,
@@ -67,6 +72,7 @@ import {
   calculateLimitAndOffsetSQLFromInfo,
   getUnary,
   makeValues,
+  pgDataValue,
   PgStmtBaseStep,
 } from "./pgStmt.ts";
 import { validateParsedCursor } from "./pgValidateParsedCursor.ts";
@@ -87,8 +93,8 @@ const digestSpecificExpressionFromAttributeName = (
 };
 
 const EMPTY_ARRAY: ReadonlyArray<any> = Object.freeze([]);
+type UnionEntry = PgUnionAllStepResult | ReturnType<typeof flagError>;
 const NO_ROWS = Object.freeze({
-  m: Object.create(null),
   hasNextPage: false,
   hasPreviousPage: false,
   items: [],
@@ -379,15 +385,6 @@ interface QueryBuildResult {
   // The values to feed into the query
   rawSqlValues: SQLRawValue[];
 
-  // The `DECLARE ... CURSOR` query for @stream
-  textForDeclare?: string;
-
-  // The values to feed into the `DECLARE ... CURSOR` query
-  rawSqlValuesForDeclare?: SQLRawValue[];
-
-  // If streaming, what's the initialCount
-  streamInitialCount?: number;
-
   // The attribute on the result that indicates which group the result belongs to
   identifierIndex: number | null;
 
@@ -405,13 +402,19 @@ interface QueryBuildResult {
   cursorDetails: PgCursorDetails | undefined;
 }
 
-interface PgUnionAllStepResult extends ConnectionHandlingResult<unknown> {
+type PgUnionCollection = MaterializableCollectionSpec<
+  unknown[],
+  PgCollectionData,
+  PgUnionMeta
+>;
+type PgUnionMeta = {
   m: Record<string, unknown>;
+  cursorDetails: PgCursorDetails | undefined;
+};
+interface PgUnionAllStepResult extends ConnectionHandlingResult<unknown> {
   hasNextPage: boolean;
   hasPreviousPage: boolean;
-  /** a tuple based on what is selected at runtime */
-  items: ReadonlyArray<unknown[]>;
-  cursorDetails?: PgCursorDetails;
+  items: readonly unknown[][];
 }
 
 /**
@@ -422,7 +425,7 @@ export class PgUnionAllStep<
     TAttributes extends string = string,
     TTypeNames extends string = string,
   >
-  extends PgStmtBaseStep<PgUnionAllStepResult>
+  extends PgStmtBaseStep<PgUnionMeta>
   implements
     ConnectionHandlingStep<
       any,
@@ -785,10 +788,6 @@ on (${sql.indent(
     return index;
   }
 
-  public getMeta(key: string) {
-    return access(this, ["m", key]);
-  }
-
   /**
    * If this plan may only return one record, you can use `.singleAsRecord()`
    * to return a plan that resolves to that record (rather than a list of
@@ -799,7 +798,7 @@ on (${sql.indent(
    */
   singleAsRecord(): PgUnionAllSingleStep {
     // this.setUnique(true);
-    return new PgUnionAllSingleStep(this, first(this));
+    return new PgUnionAllSingleStep(this, first(this.items()));
   }
 
   single() {
@@ -950,7 +949,7 @@ on (${sql.indent(
 
   private getCursorDetails(): Step<PgCursorDetails> {
     this.needsCursor = true;
-    return access(this, "cursorDetails");
+    return access(super.getMeta(), "cursorDetails");
   }
 
   public cursorForItem(
@@ -971,10 +970,9 @@ on (${sql.indent(
     super.finalize();
   }
 
-  // Be careful if we add streaming - ensure `shouldReverseOrder` is fine.
-  async execute(
+  execute(
     executionDetails: ExecutionDetails,
-  ): Promise<GrafastValuesList<any>> {
+  ): PromiseOrDirect<PgUnionCollection> {
     const {
       indexMap,
       values,
@@ -1021,79 +1019,110 @@ on (${sql.indent(
       applyDepIds: this.applyDepIds,
     });
 
-    if (first === 0 || last === 0) {
-      return indexMap(() => NO_ROWS);
-    }
-
-    const context = values[this.contextId]?.unaryValue();
-    if (context === undefined) {
-      throw new Error("We have no context dependency?");
-    }
-
-    const keysets = indexMap((i) =>
-      identifierIndex !== null
-        ? queryValues.map(({ dependencyIndex, codec, alreadyEncoded }) => {
-            const val = values[dependencyIndex].at(i);
-            return val == null ? null : alreadyEncoded ? val : codec.toPg(val);
-          })
-        : EMPTY_ARRAY,
-    );
-    const common = {
-      store,
-      text,
-      rawSqlValues,
-      identifierIndex,
-      name,
-      affinity: this.executionAffinity,
-      eventEmitter,
-      useTransaction: this.hasSideEffects,
-    };
-    const executionResult = this.hasSideEffects
-      ? await this.executor.executeWithoutCache(
-          keysets.map((queryValues) => ({ context, queryValues })),
-          common,
-        )
-      : {
-          values: await executionDetails.batch(
-            pgStepBatchExecutor,
-            keysets,
-            pgStepBatchOptions(this.executor, context, common),
-          ),
-        };
-    // debugExecute("%s; result: %c", this, executionResult);
-
-    return executionResult.values.map((allVals) => {
-      if (allVals == null) {
-        return NO_ROWS;
-      } else if (!Array.isArray(allVals)) {
-        // Must be an error!
-        return allVals;
+    let materialized: Promise<readonly UnionEntry[]> | undefined;
+    const materialize = () => (materialized ??= fetchPage());
+    const fetchPage = async (): Promise<readonly UnionEntry[]> => {
+      if (first === 0 || last === 0) return indexMap(() => NO_ROWS);
+      const context = values[this.contextId]?.unaryValue();
+      if (context === undefined) {
+        throw new Error("We have no context dependency?");
       }
-      const limit = first ?? last;
-      const firstAndLast = first != null && last != null && last < first;
-      const hasMore = fetchOneExtra && limit != null && allVals.length > limit;
-      const trimFromStart =
-        !shouldReverseOrder && last != null && first == null;
-      const limitedRows = hasMore
-        ? trimFromStart
-          ? allVals.slice(Math.max(0, allVals.length - limit!))
-          : allVals.slice(0, limit!)
-        : allVals;
-      const slicedRows =
-        firstAndLast && last != null ? limitedRows.slice(-last) : limitedRows;
-      const orderedRows = shouldReverseOrder
-        ? reverseArray(slicedRows)
-        : slicedRows;
-      const hasNextPage = first != null ? hasMore : false;
-      const hasPreviousPage = last != null ? hasMore : false;
-      return {
-        m: meta,
-        hasNextPage,
-        hasPreviousPage,
-        items: orderedRows,
-        cursorDetails,
+
+      const keysets = indexMap((i) =>
+        identifierIndex !== null
+          ? queryValues.map(({ dependencyIndex, codec, alreadyEncoded }) => {
+              const val = values[dependencyIndex].at(i);
+              return val == null
+                ? null
+                : alreadyEncoded
+                  ? val
+                  : codec.toPg(val);
+            })
+          : EMPTY_ARRAY,
+      );
+      const common = {
+        store,
+        text,
+        rawSqlValues,
+        identifierIndex,
+        name,
+        affinity: this.executionAffinity,
+        eventEmitter,
+        useTransaction: this.hasSideEffects,
       };
-    });
+      const executionResult = this.hasSideEffects
+        ? await this.executor.executeWithoutCache(
+            keysets.map((queryValues) => ({ context, queryValues })),
+            common,
+          )
+        : {
+            values: await executionDetails.batch(
+              pgStepBatchExecutor,
+              keysets,
+              pgStepBatchOptions(this.executor, context, common),
+            ),
+          };
+      // debugExecute("%s; result: %c", this, executionResult);
+
+      const entries = executionResult.values;
+      // A batched query can fail for a single parent. Observe every rejection.
+      const lists = entries.some(isPromiseLike)
+        ? await Promise.all(
+            entries.map((entry) =>
+              isPromiseLike(entry)
+                ? Promise.resolve(entry).catch(flagError)
+                : entry,
+            ),
+          )
+        : entries;
+      return lists.map((allVals) => {
+        if (allVals == null) return NO_ROWS;
+        if ("flags" in allVals) return allVals;
+        const limit = first ?? last;
+        const firstAndLast = first != null && last != null && last < first;
+        const hasMore =
+          fetchOneExtra && limit != null && allVals.length > limit;
+        const trimFromStart =
+          !shouldReverseOrder && last != null && first == null;
+        const limitedRows = hasMore
+          ? trimFromStart
+            ? allVals.slice(Math.max(0, allVals.length - limit!))
+            : allVals.slice(0, limit!)
+          : allVals;
+        const slicedRows =
+          firstAndLast && last != null ? limitedRows.slice(-last) : limitedRows;
+        const orderedRows = shouldReverseOrder
+          ? reverseArray(slicedRows)
+          : slicedRows;
+        const hasNextPage = first != null ? hasMore : false;
+        const hasPreviousPage = last != null ? hasMore : false;
+        return {
+          hasNextPage,
+          hasPreviousPage,
+          items: orderedRows,
+        };
+      });
+    };
+
+    const collection: PgUnionCollection = {
+      meta: { m: meta, cursorDetails },
+      getFirstPage: () =>
+        materialize().then((results) => ({
+          results: results.map((entry) =>
+            "items" in entry ? entry.items : entry,
+          ),
+          next: false as const,
+        })),
+      getData: (key) =>
+        materialize().then((results) =>
+          results.map((entry) =>
+            "items" in entry ? pgDataValue(entry, key) : entry,
+          ),
+        ),
+    };
+    return this.hasSideEffects
+      ? materialize().then(() => collection)
+      : collection;
   }
 
   /**
@@ -1112,15 +1141,14 @@ on (${sql.indent(
 export class PgUnionAllRowsStep<
   TAttributes extends string = string,
   TTypeNames extends string = string,
-> extends Step {
+> extends __RowsStep<unknown[]> {
   static $$export = {
     moduleName: "@dataplan/pg",
     exportName: "PgUnionAllRowsStep",
   };
 
   constructor($pgUnionAll: PgUnionAllStep<TAttributes, TTypeNames>) {
-    super();
-    this.addDependency($pgUnionAll);
+    super($pgUnionAll);
   }
   public getClassStep(): PgUnionAllStep<TAttributes, TTypeNames> {
     return this.getDepOptions<PgUnionAllStep<TAttributes, TTypeNames>>(0).step;
@@ -1128,20 +1156,6 @@ export class PgUnionAllRowsStep<
 
   listItem(itemPlan: Step) {
     return this.getClassStep().listItem(itemPlan);
-  }
-
-  public deduplicate(_peers: readonly Step[]) {
-    // We don't have any properties, and dependencies is already checked, so we're the same as our kin.
-    return _peers;
-  }
-
-  optimize() {
-    return access(this.getClassStep(), "items");
-  }
-
-  execute(executionDetails: ExecutionDetails) {
-    const value = executionDetails.values[0];
-    return executionDetails.indexMap((i) => value.at(i).items);
   }
 }
 

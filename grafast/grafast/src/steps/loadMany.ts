@@ -3,10 +3,9 @@ import type {
   ConnectionOptimizedStep,
   ExecutionDetails,
 } from "../index.ts";
-import { currentFieldStreamDetails } from "../index.ts";
 import type {
   BatchKeysetEquality,
-  ExecutionDetailsStream,
+  ExecutionResultValue,
   GrafastResultsList,
   Maybe,
   PromiseOrDirect,
@@ -15,7 +14,13 @@ import type {
 import type { Multistep, UnwrapMultistep } from "../multistep.ts";
 import { multistep } from "../multistep.ts";
 import { Step } from "../step.ts";
-import { recordsMatch } from "../utils.ts";
+import {
+  isLegacyList,
+  isPromiseLike,
+  readCachedList,
+  recordsMatch,
+  warnIterableList,
+} from "../utils.ts";
 import {
   executeLoad,
   getLoadKeysetEquality,
@@ -45,8 +50,8 @@ export interface LoadManyInfo<
 export type LoadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -65,8 +70,8 @@ export type LoadManyCallback<
 export function loadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -83,8 +88,8 @@ export function loadManyCallback<
 export function loadManyLoader<
   const TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -105,14 +110,12 @@ interface LoadManyBaseParams {
 export type LoadManyAwaitedData<TData> =
   TData extends ReadonlyArray<infer TItem>
     ? ReadonlyArray<Awaited<TItem>>
-    : TData extends AsyncIterable<infer TItem>
-      ? AsyncIterable<Awaited<TItem>>
-      : TData;
+    : TData;
 
 export class LoadManyStep<
     const TLookup extends Multistep,
     TItem,
-    TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>>, // loadMany
+    TData extends Maybe<ReadonlyArray<Maybe<TItem>>>, // loadMany
     TParams extends LoadManyBaseParams = any,
     const TShared extends Multistep = never,
   >
@@ -145,11 +148,6 @@ export class LoadManyStep<
   private name: Maybe<string>;
   private keysetEquality: BatchKeysetEquality;
 
-  /** Direct field stream */
-  private _fieldMightStream: boolean;
-  /** Maybe its a connection with a `nodes @stream` or `edges @stream`. Null = unknown */
-  private _fieldMightStreamViaConnection: boolean | null = null;
-
   constructor(
     lookup: TLookup,
     loader: LoadManyLoader<
@@ -161,9 +159,6 @@ export class LoadManyStep<
     >,
   ) {
     super();
-    const $streamDetails = currentFieldStreamDetails();
-    this._fieldMightStream = $streamDetails != null && $streamDetails !== true;
-
     const { load, shared, ioEquivalence, paginationSupport } = loader;
     this.name = loader.name || load.displayName || load.name;
     this.load = load;
@@ -190,24 +185,6 @@ export class LoadManyStep<
     }
   }
 
-  addStreamDetails?(
-    $streamDetails: Step<ExecutionDetailsStream | null> | null,
-  ) {
-    if ($streamDetails === null) {
-      this._fieldMightStreamViaConnection = false;
-    } else {
-      if (this._fieldMightStreamViaConnection === null) {
-        this._fieldMightStreamViaConnection = true;
-      }
-    }
-  }
-
-  private mightHaveStream() {
-    return (
-      this._fieldMightStream || this._fieldMightStreamViaConnection || false
-    );
-  }
-
   toStringMeta() {
     return this.name ?? null;
   }
@@ -221,7 +198,7 @@ export class LoadManyStep<
   listItem($item: Step) {
     return new LoadedRecordStep<
       TItem,
-      TData extends Maybe<ReadonlyArrayOrAsyncIterable<infer U>>
+      TData extends Maybe<ReadonlyArray<infer U>>
         ? U extends Maybe<TItem>
           ? U
           : never
@@ -275,27 +252,26 @@ export class LoadManyStep<
     ));
   }
 
-  optimize() {
-    if (this.mightHaveStream()) {
-      // TODO: prompt users to disable this if they don't need it.
-      this.cloneStreams = true;
-    }
-    return this;
-  }
+  private canReuseKeys = false;
 
   finalize() {
     // Find all steps of this type that use the same callback and have
     // equivalent params and then match their list of attributes together.
     const paramSig = this.getParamSignature();
-    const kin = this.operationPlan
+    const sharedLoaders = this.operationPlan
       .getStepsByStepClass(LoadManyStep)
-      .filter((step) => {
-        if (step.id === this.id) return false;
-        if (step.load !== this.load) return false;
-        if (step.getParamSignature() !== paramSig) return false;
-        return true;
-      });
-    for (const otherStep of kin) {
+      .filter((step) => step !== this && step.load === this.load);
+    this.canReuseKeys =
+      sharedLoaders.length > 0 ||
+      this.layerPlan.ancestry.some(
+        (layer) =>
+          layer.reason.type !== "root" &&
+          layer.reason.type !== "nullableBoundary",
+      );
+    for (const otherStep of sharedLoaders) {
+      if (otherStep.getParamSignature() !== paramSig) {
+        continue;
+      }
       for (const attr of otherStep.attributes) {
         this.attributes.add(attr as any);
       }
@@ -311,7 +287,7 @@ export class LoadManyStep<
   execute(
     details: ExecutionDetails<readonly [UnwrapMultistep<TLookup>, ...any[]]>,
   ): PromiseOrDirect<GrafastResultsList<TData>> {
-    return executeLoad<
+    const loaded = executeLoad<
       UnwrapMultistep<TLookup>,
       TItem,
       TData,
@@ -325,6 +301,24 @@ export class LoadManyStep<
       this.load,
       this.keysetEquality,
     );
+    if (!this.canReuseKeys && details.count === 1) {
+      return loaded;
+    }
+    const replay = (value: ExecutionResultValue<TData>) => {
+      if (!Array.isArray(value) && isLegacyList(value)) {
+        warnIterableList(this);
+        return readCachedList(
+          value,
+          details.abortSignal,
+        ) as unknown as Promise<TData>;
+      }
+      return value;
+    };
+    const replayAll = (values: Awaited<typeof loaded>) =>
+      values.map((value) =>
+        isPromiseLike(value) ? value.then(replay) : replay(value),
+      );
+    return isPromiseLike(loaded) ? loaded.then(replayAll) : replayAll(loaded);
   }
 
   applyPagination?($params: Step<PaginationParams<any>>): void {
@@ -376,8 +370,8 @@ export class LoadManyStep<
 export interface LoadManyLoader<
   TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends LoadManyBaseParams = LoadManyBaseParams,
   TShared extends Multistep = never,
@@ -420,8 +414,8 @@ export interface LoadManyLoader<
 export function loadMany<
   const TLookup extends Multistep,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -467,7 +461,3 @@ export function loadMany<
       : loader,
   );
 }
-
-type ReadonlyArrayOrAsyncIterable<T> =
-  | ReadonlyArray<T>
-  | AsyncIterable<T, void, unknown>;

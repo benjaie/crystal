@@ -90,14 +90,14 @@ export class GraphQLResolverStep extends UnbatchedStep {
   }
 
   unbatchedExecute(
-    extra: UnbatchedExecutionExtra,
+    _extra: UnbatchedExecutionExtra,
     source: any,
     args: any,
     context: any,
     variableValues: any,
     rootValue: any,
   ): any {
-    if (!extra.stream) {
+    if (!this._stepOptions.subscriptionSource) {
       if (this.isNotRoot && source == null) {
         return source;
       }

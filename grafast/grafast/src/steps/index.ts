@@ -31,6 +31,7 @@ export { get } from "./get.ts";
 export type { GroupByPlanMemo } from "./groupBy.ts";
 export { groupBy } from "./groupBy.ts";
 export { inhibitIf, InhibitIfStep, inhibitOnEmpty } from "./inhibitIf.ts";
+export { iterable, IterableStep } from "./iterable.ts";
 export { lambda, LambdaStep } from "./lambda.ts";
 export { last, LastStep } from "./last.ts";
 export { list, ListStep } from "./list.ts";

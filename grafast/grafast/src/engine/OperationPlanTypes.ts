@@ -1,15 +1,16 @@
 import type {
-  FieldNode,
   GraphQLFieldMap,
   GraphQLInterfaceType,
   GraphQLList,
   GraphQLObjectType,
   GraphQLOutputType,
   GraphQLUnionType,
-  SelectionNode,
 } from "graphql";
 
-import type { SelectionSetDigest } from "../graphqlCollectFields.ts";
+import type {
+  FieldSelections,
+  SelectionSetDigest,
+} from "../graphqlCollectFields.ts";
 import type { LocationDetails, Maybe } from "../interfaces.ts";
 import type { Step } from "../step.ts";
 import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
@@ -45,7 +46,7 @@ export interface CommonPlanningDetails<
 export interface PlanIntoOutputPlanDetails
   extends CommonPlanningDetails<GraphQLOutputType> {
   resolverEmulation: boolean;
-  selections: readonly SelectionNode[] | undefined;
+  selections: FieldSelections | undefined;
   parentObjectType: GraphQLObjectType | null;
   responseKey: string | null;
   locationDetails: LocationDetails;
@@ -69,15 +70,16 @@ export interface PlanSelectionSetDetails
   extends CommonPlanningDetails<GraphQLObjectType> {
   resolverEmulation: boolean;
   /** The GraphQL selections (fields, fragment spreads, inline fragments) to evaluate */
-  selections: readonly SelectionNode[];
+  selections: FieldSelections;
   /** If true this selection set should be executed serially rather than in parallel (each field gets its own LayerPlan) */
   isMutation?: boolean;
 }
 
 export interface PlanListItemDetails
   extends CommonPlanningDetails<GraphQLList<GraphQLOutputType>> {
+  streamTail: boolean;
   resolverEmulation: boolean;
-  selections: readonly SelectionNode[] | undefined;
+  selections: FieldSelections | undefined;
   listDepth: number;
   stream: LayerPlanReasonListItemStream | undefined;
   locationDetails: LocationDetails;
@@ -86,7 +88,7 @@ export interface PlanListItemDetails
 export interface PolymorphicResolveTypeDetails
   extends CommonPlanningDetails<GraphQLInterfaceType | GraphQLUnionType> {
   resolverEmulation: boolean;
-  selections: readonly SelectionNode[];
+  selections: FieldSelections;
   allPossibleObjectTypes: readonly GraphQLObjectType<any, any>[];
   locationDetails: LocationDetails;
   parentObjectType: GraphQLObjectType | null; // Used by this.mutateTodos
@@ -100,7 +102,7 @@ export interface PolymorphicResolveTypeDetails
 export interface PolymorphicPlanObjectTypeDetails
   extends CommonPlanningDetails<GraphQLObjectType> {
   resolverEmulation: boolean;
-  fieldNodes: readonly FieldNode[];
+  selections: FieldSelections;
   locationDetails: LocationDetails;
   isNonNull: boolean;
 }

@@ -91,7 +91,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
             )
           : allAttributes;
         const resource = build.pgTableResource(pgCodec);
-        const uniques = resource?.uniques ?? [];
+        const uniques = resource?.identifiers ?? [];
         return extend(
           values,
           Object.entries(attributes).reduce(
@@ -156,7 +156,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                           : null),
                       });
                       if (isUnique) {
-                        queryBuilder.setOrderIsUnique();
+                        queryBuilder.setOrderIsUnique("resource");
                       }
                     }) as PgSelectQueryBuilderCallback,
                   [
@@ -184,7 +184,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                           : null),
                       });
                       if (isUnique) {
-                        queryBuilder.setOrderIsUnique();
+                        queryBuilder.setOrderIsUnique("resource");
                       }
                     }) as PgSelectQueryBuilderCallback,
                   [attributeName, isUnique, pgOrderByNullsLast],
@@ -235,7 +235,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
                                   : null),
                               });
                               if (isUnique) {
-                                queryBuilder.setOrderIsUnique();
+                                queryBuilder.setOrderIsUnique("resource");
                               }
                             }) as PgSelectQueryBuilderCallback,
                           [attributeName, isUnique, pgOrderByNullsLast],

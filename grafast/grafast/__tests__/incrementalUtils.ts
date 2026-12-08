@@ -1,10 +1,10 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
-import { composeIncremental } from "@localrepo/test-helpers";
+import { composeIncremental, IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
-import type { AsyncExecutionResult, ExecutionResult } from "graphql";
+import type { ExecutionResult } from "graphql";
 import { isAsyncIterable } from "iterall";
 
-import type { PromiseOrDirect } from "../dist/index.js";
+import type { AsyncExecutionResult, PromiseOrDirect } from "../dist/index.js";
 import { grafast } from "../dist/index.js";
 
 export async function streamToArray(r: Awaited<ReturnType<typeof grafast>>) {
@@ -28,34 +28,13 @@ export async function streamToArray(r: Awaited<ReturnType<typeof grafast>>) {
   }
 }
 
-function deepMerge(target: Record<string | number, any>, source: object) {
-  for (const [key, val] of Object.entries(source)) {
-    if (target[key] === val) {
-      // already merged
-    } else if (target[key] === undefined) {
-      target[key] = val;
-    } else if (Array.isArray(val)) {
-      throw new Error(`Don't know how to merge arrays`);
-    } else if (typeof val === "object" && val !== null) {
-      if (typeof target[key] !== "object" || target[key] === null) {
-        throw new Error(`Cannot merge object into whatever that was`);
-      }
-      deepMerge(target[key], val);
-    } else {
-      throw new Error(`Don't know how to merge key '${key}'`);
-    }
-  }
-}
-
 export function resolveStreamDefer(
   payloads: AsyncExecutionResult[],
 ): ExecutionResult {
-  const extensions = {};
-  for (const payload of payloads) {
-    if (payload.extensions !== undefined)
-      deepMerge(extensions, payload.extensions);
-  }
-  return { ...composeIncremental(payloads), extensions };
+  return {
+    ...composeIncremental(payloads),
+    extensions: payloads[0].extensions,
+  };
 }
 
 function sigObj(obj: unknown) {
@@ -85,22 +64,15 @@ export function incsig(p: readonly AsyncExecutionResult[]) {
       Record<string, { indicies: string[] }>
     >,
   };
-  for (const payload of p.slice(1)) {
-    if (!payload.hasNext) break;
-    if (!("path" in payload)) {
-      throw new Error(`Invalid incremental stream; no path!`);
-    }
-    const pathSig = sigPath(payload.path!);
-    if (!result.patches[pathSig]) {
-      result.patches[pathSig] = Object.create(null);
-    }
-    const payloadSig = sigObj(payload.data);
-    if (!result.patches[pathSig][payloadSig]) {
-      result.patches[pathSig][payloadSig] = { indicies: [] };
-    }
-    const indicies = payload.path!.filter((n) => typeof n === "number");
-    result.patches[pathSig][payloadSig].indicies.push(indicies.join("/"));
-  }
+  const composed = new IncrementalResult();
+  const onPatch = (path: readonly (string | number)[], value: unknown) => {
+    const pathSig = sigPath(path);
+    const group = (result.patches[pathSig] ??= Object.create(null));
+    const patch = (group[sigObj(value)] ??= { indicies: [] });
+    patch.indicies.push(path.filter((n) => typeof n === "number").join("/"));
+  };
+  for (const payload of p) composed.apply(payload, onPatch);
+  composed.assertComplete();
   for (const k in result.patches) {
     result.patches[k] = canonicalSort(result.patches[k]);
   }

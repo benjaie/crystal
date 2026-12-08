@@ -133,6 +133,8 @@ export /* abstract */ class Step<TData = any> {
    * @internal
    */
   public _isImmutable = false;
+  /** @internal Type witness for the value represented at plan time. */
+  declare readonly _dataType: TData;
   public debug: boolean;
 
   // Explicitly we do not add $$export here because we want children to set it
@@ -284,37 +286,6 @@ export /* abstract */ class Step<TData = any> {
   private _hasSideEffects: boolean;
 
   /**
-   * Set this to `true` if this step might return an iterable or async iterable
-   * that cannot be consumed more than once. Grafast will wrap such values in a
-   * "distributor" to allow multiple downstream steps to independently[^1]
-   * consume clones of the stream. Grafast will not wrap arrays in this way as
-   * doing so is unnecessary.
-   *
-   * [^1]: To avoid excessive memory consumption, if a clone gets
-   * `distributorTargetBufferSize` items further ahead than another clone, it
-   * will be temporarily paused (for up to `distributorPauseDuration`
-   * milliseconds) to give the slowest clone a chance to catch up.
-   *
-   * WARNING: Cloning an async iterable only clones its iterable behavior;
-   * other methods and properties are not preserved. For example, if you return
-   * a `Map` with `cloneStreams: true`, downstream consumers will not have
-   * access to `.get(key)`, `.size`, or similar methods/properties.
-   *
-   * WARNING: This transform always produces _async_ iterables, even if the
-   * original was synchronous. This enables pausing of fast consumers whilst
-   * slower consumers catch up, minimizing memory pressure.
-   */
-  public cloneStreams: boolean;
-
-  /**
-   * True if one of our dependencies has cloneStreams set. Only populated
-   * during `operationPlan.finalize()`.
-   *
-   * @internal
-   **/
-  public _dependsOnDistributor = false;
-
-  /**
    * DO NOT USE! (Specifically exists so that very VERY special steps could
    * override it if they so wished.)
    *
@@ -338,7 +309,6 @@ export /* abstract */ class Step<TData = any> {
 
     this.implicitSideEffectStep = layerPlan.latestSideEffectStep;
     this._hasSideEffects = false;
-    this.cloneStreams = false;
     this.dependencies = [];
     this.dependencyForbiddenFlags = [];
     this.dependencyOnReject = [];
@@ -346,7 +316,7 @@ export /* abstract */ class Step<TData = any> {
     this.dependents = [];
     this.isOptimized = false;
     this.allowMultipleOptimizations = false;
-    this._stepOptions = { stream: null, walkIterable: false };
+    this._stepOptions = { subscriptionSource: false, walkIterable: false };
     this.store = true;
     this.polymorphicPaths = currentPolymorphicPaths();
 
@@ -568,7 +538,7 @@ export /* abstract */ class Step<TData = any> {
       `${this.constructor.name.replace(/Step$/, "")}${
         this.layerPlan.id === 0 ? "" : chalk.grey(`{${this.layerPlan.id}}`)
       }${this._isUnary ? "➊" : ""}${
-        this._stepOptions.stream != null ? "@s" : ""
+        this._stepOptions.subscriptionSource ? "@s" : ""
       }${meta != null && meta.length ? chalk.grey(`<${meta}>`) : ""}[${inspect(
         this.id,
         { colors: true },
