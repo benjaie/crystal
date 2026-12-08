@@ -407,7 +407,11 @@ it.each(["data first", "page first"])(
         });
         jest.spyOn(spec, "getFirstPage").mockImplementation(async (options) => {
           const first = order === "data first" ? data("firstItem") : undefined;
-          const page = read(options);
+          const page = read({
+            ...options,
+            requiredPrefixLength:
+              order === "data first" ? 1 : options.requiredPrefixLength,
+          });
           const [rows, result] = await Promise.all([
             first ?? data("firstItem"),
             page,
