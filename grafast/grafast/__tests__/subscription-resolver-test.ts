@@ -1,4 +1,6 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
 import type { AsyncExecutionResult } from "graphql";
@@ -87,6 +89,62 @@ it("subscriptions apply the field resolver to each payload", async () => {
 
   expect(counters).to.deep.equal([101, 102, 103]);
 });
+
+for (const termination of ["exhaust", "return", "throw"] as const) {
+  it(`releases the subscription event iterator on ${termination}`, async () => {
+    const started = Promise.withResolvers<void>();
+    const page = Promise.withResolvers<IteratorResult<number>>();
+    let closed = 0;
+    const schema = makeSchema({
+      subscribe() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next() {
+                started.resolve();
+                return page.promise;
+              },
+              async return() {
+                closed++;
+                return { value: undefined, done: true };
+              },
+            };
+          },
+        };
+      },
+    });
+    const result = await grafast({
+      schema,
+      source: "subscription { counter }",
+    });
+    if (!(Symbol.asyncIterator in result))
+      throw new Error("Expected subscription");
+    const iterator = result[Symbol.asyncIterator]();
+    const read = iterator.next();
+    const error = new Error("client stopped");
+    await started.promise;
+    try {
+      if (termination === "exhaust") {
+        page.resolve({ done: true, value: undefined });
+        expect((await read).done).to.equal(true);
+      } else if (termination === "return") {
+        await iterator.return?.();
+        expect((await read).done).to.equal(true);
+      } else {
+        const failedRead = read.catch((reason: unknown) => reason);
+        expect(
+          await iterator.throw?.(error).catch((reason: unknown) => reason),
+        ).to.equal(error);
+        expect(await failedRead).to.equal(error);
+      }
+      await nextTurn();
+      expect(closed).to.equal(termination === "exhaust" ? 0 : 1);
+    } finally {
+      page.resolve({ done: true, value: undefined });
+      await iterator.return?.();
+    }
+  });
+}
 
 it("subscriptions surface resolver errors", async () => {
   const source = /* GraphQL */ `
