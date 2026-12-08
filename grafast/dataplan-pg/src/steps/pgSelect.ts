@@ -1447,7 +1447,7 @@ export class PgSelectStep<
         }
       | undefined;
     function probeFirst(size: number) {
-      if (firstProbe === undefined || firstProbe.size !== size) {
+      if (firstProbe === undefined) {
         const keys: (readonly unknown[] | null)[] = [];
         firstProbe = {
           size,
@@ -1534,7 +1534,11 @@ export class PgSelectStep<
           target: number | null,
         ): Promise<Page> => {
           const drain = target === Infinity;
-          if (!usePages || (offset === 0 && (drain || all !== undefined))) {
+          if (
+            !usePages ||
+            (offset === 0 &&
+              (all !== undefined || (drain && firstProbe === undefined)))
+          ) {
             return materialize().then((results) => {
               if (wantMore)
                 more ??= results.map((r) => pgDataValue(r, "hasNextPage"));
@@ -1548,19 +1552,26 @@ export class PgSelectStep<
           const rowTarget =
             target ??
             (offset === 0 ? FIRST_PAGE_ROW_TARGET : CONTINUATION_ROW_TARGET);
+          // A keyed read may already have started the prepared prefix. Hand
+          // all its visible rows to Grafast before resuming from its last key.
+          const probeSize = offset === 0 ? firstProbe?.size : undefined;
           const size = Math.min(
-            prefix ?? Math.max(1, Math.ceil(rowTarget / count)),
+            probeSize ?? prefix ?? Math.max(1, Math.ceil(rowTarget / count)),
             remaining,
           );
           if (size === 0)
             return Promise.resolve(
               page(arrayOfLength(count, EMPTY_ARRAY), 0, true),
             );
-          const terminal = drain || size === remaining;
+          const terminal =
+            size === remaining || (drain && probeSize === undefined);
           const start = offset;
           offset += size;
           const lookahead =
-            terminal && first != null && wantMore && more === undefined;
+            terminal &&
+            first != null &&
+            wantMore &&
+            (probeSize === undefined ? more === undefined : probeSize > size);
           const sliceSize =
             size === Infinity ? undefined : size + (lookahead ? 1 : 0);
           let rows: ReturnType<typeof fetch>;
@@ -1579,7 +1590,20 @@ export class PgSelectStep<
               firstRows ??= entries.map((entry) =>
                 Array.isArray(entry) ? (entry[0] ?? null) : entry,
               );
-            return page(entries, size, terminal, lookahead);
+            const prefixPage = page(entries, size, terminal, lookahead);
+            if (drain && prefixPage.next !== false) {
+              // Graceful materialization can join an already-issued prefix.
+              return read(null, Infinity).then((tail) => ({
+                results: prefixPage.results.map((head, i) => {
+                  const rest = tail.results[i];
+                  return Array.isArray(head) && Array.isArray(rest)
+                    ? head.concat(rest)
+                    : (rest ?? head);
+                }),
+                next: false as const,
+              }));
+            }
+            return prefixPage;
           });
         };
         if (wantLast) {
