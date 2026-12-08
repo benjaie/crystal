@@ -657,7 +657,11 @@ export function executeBucket(
           }),
         );
       }
-      return Promise.all(processedPromises).then(runSyncSteps);
+      const ready =
+        processedPromises.length === 1
+          ? processedPromises[0]
+          : Promise.all(processedPromises);
+      return ready.then(runSyncSteps);
     } else {
       const promiseOrNot = loopOverResults();
       if (isPromiseLike(promiseOrNot)) {

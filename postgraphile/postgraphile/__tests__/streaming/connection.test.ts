@@ -321,6 +321,30 @@ it("uses the streamed edge page reads for deferred nodes", async () => {
   expect(reads).toHaveLength(2);
 });
 
+it("keeps variable bounds parameterized for an ordinary page-info probe", async () => {
+  const doc = parse(
+    "query($first: Int!) { allPeople(first: $first) { pageInfo { hasNextPage } } }",
+  );
+  const literal = await run(
+    parse("{ allPeople(first: 3) { pageInfo { hasNextPage } } }"),
+    {},
+  );
+  const small = await run(doc, { first: 3 });
+  const large = await run(doc, { first: 300 });
+  expect(small.data).toEqual(literal.data);
+  expect(small.data.allPeople.pageInfo.hasNextPage).toBe(true);
+  expect(large.data.allPeople.pageInfo.hasNextPage).toBe(false);
+  const reads = (result: typeof small) =>
+    result.sql.filter((q) => q.includes('from "c"."person"'));
+  expect(reads(literal)).toEqual([
+    expect.stringContaining("limit 1\noffset 3"),
+  ]);
+  expect(reads(small)).toEqual([
+    expect.stringMatching(/limit \$\d+\noffset \$\d+/),
+  ]);
+  expect(reads(large)).toEqual(reads(small));
+});
+
 it("resumes a declared composite order when the leading column repeats", async () => {
   const selection = `allCompoundKeys(orderBy: [PERSON_ID_1_ASC, PERSON_ID_2_ASC]) {
     nodes @stream(initialCount: 2) { personId1 personId2 }

@@ -27,8 +27,78 @@ import {
   lambda,
   makeGrafastSchema,
   MaterializableCollectionStep,
+  SinglePageCollection,
   Step,
 } from "../dist/index.js";
+
+it("shares a lazy terminal read across keyed data and rows", async () => {
+  const pending = Promise.withResolvers<readonly (number[] | null)[]>();
+  let reads = 0;
+  const source = new SinglePageCollection<
+    number[] | null,
+    number,
+    { length: number | null },
+    string
+  >(
+    3,
+    "info",
+    () => {
+      reads++;
+      return pending.promise;
+    },
+    { items: (entry) => entry, data: (entry) => entry?.length ?? null },
+  );
+  assert.equal(source.meta, "info");
+  assert.equal(reads, 0);
+  const length = source.getData("length");
+  const rows = source.getFirstPage();
+  assert.equal(reads, 1);
+  const entries = [[3], [], null];
+  pending.resolve(entries);
+  assert.deepEqual(await length, [1, 0, null]);
+  const page = await rows;
+  assert.equal(page.next, false);
+  assert.deepEqual(page.results, entries);
+  assert.equal(page.results[0], entries[0]);
+  assert.deepEqual(source.getData("length"), [1, 0, null]);
+  assert.equal(reads, 1);
+});
+
+it("honours hooks attached to a single-page spec during an ordinary operation", async () => {
+  const events: string[] = [];
+  class Values extends MaterializableCollectionStep<number> {
+    execute({ count }: ExecutionDetails) {
+      const source = new SinglePageCollection<
+        number[],
+        number,
+        object,
+        undefined
+      >(
+        count,
+        undefined,
+        () => {
+          events.push("read");
+          return [[7]];
+        },
+        { items: (entry) => entry, data: () => undefined as never },
+      );
+      return Object.assign(source, {
+        onPrepare: () => events.push("prepare"),
+        onClose: () => events.push("close"),
+        onDestroy: () => events.push("destroy"),
+      });
+    }
+  }
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { values: [Int] }",
+    plans: { Query: { values: () => new Values().items() } },
+  });
+  const result = await grafast({ schema, source: "{ values }" });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    data: { values: [7] },
+  });
+  assert.deepEqual(events, ["prepare", "read", "close", "destroy"]);
+});
 
 it("reads presence, uneven pages and buffered terminal results batch-wide", () => {
   const alice = Array.from({ length: 750 }, (_, i) => i);

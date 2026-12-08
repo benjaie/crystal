@@ -1,5 +1,6 @@
 import type { FlaggedValue } from "./error.ts";
 import type { ExecutionResultValue, PromiseOrDirect } from "./interfaces.ts";
+import { isPromiseLike } from "./utils.ts";
 
 export type CollectionDataKey<TData> = keyof TData & string;
 export type CollectionDataHint = "immediate" | "firstItem" | "complete";
@@ -61,4 +62,89 @@ export interface MaterializableCollectionSpec<
   onPrepare?(options: CollectionPreparation<TData>): void;
   onClose?(): void;
   onDestroy?(): void;
+}
+
+type MaterializedBatch<T> = PromiseOrDirect<readonly T[]>;
+interface SinglePageProjections<TEntry, TItem, TData> {
+  items(entry: TEntry): CollectionPageEntry<TItem>;
+  data<K extends CollectionDataKey<TData>>(
+    entry: TEntry,
+    key: K,
+  ): ExecutionResultValue<TData[K]>;
+}
+
+/** @internal A terminal GMC. Its pure projections share the same batch.
+ * A connection can expose its meta before any selection asks for the data. */
+export class SinglePageCollection<TEntry, TItem, TData, TMeta>
+  implements MaterializableCollectionSpec<TItem, TData, TMeta>
+{
+  readonly count: number;
+  readonly meta: TMeta;
+  private entries:
+    | MaterializedBatch<TEntry>
+    | (() => MaterializedBatch<TEntry>);
+  private readonly project: SinglePageProjections<TEntry, TItem, TData>;
+
+  constructor(
+    count: number,
+    meta: TMeta,
+    entries: readonly TEntry[] | (() => MaterializedBatch<TEntry>),
+    project: SinglePageProjections<TEntry, TItem, TData>,
+  ) {
+    this.count = count;
+    this.meta = meta;
+    this.entries = entries;
+    this.project = project;
+    if (typeof entries !== "function") this.ready(entries);
+  }
+
+  private ready(entries: readonly TEntry[]) {
+    if (!Array.isArray(entries) || entries.length !== this.count) {
+      throw new Error("Invalid materialized collection batch length");
+    }
+    this.entries = entries;
+    return entries;
+  }
+
+  /** Start a mandatory read in the producer's phase so it batches with siblings. */
+  loadEntries(): MaterializedBatch<TEntry> {
+    if (typeof this.entries !== "function") return this.entries;
+    try {
+      const result = this.entries();
+      return isPromiseLike(result)
+        ? (this.entries = result.then((entries) => this.ready(entries)))
+        : this.ready(result);
+    } catch (error) {
+      this.entries = () => {
+        throw error;
+      };
+      throw error;
+    }
+  }
+
+  rows() {
+    const entries = this.loadEntries();
+    return isPromiseLike(entries)
+      ? entries.then((batch) => batch.map(this.project.items))
+      : entries.map(this.project.items);
+  }
+
+  getFirstPage(): PromiseOrDirect<CollectionPage<TItem>> {
+    const rows = this.rows();
+    return isPromiseLike(rows) ? rows.then(terminalPage) : terminalPage(rows);
+  }
+
+  getData<K extends CollectionDataKey<TData>>(key: K) {
+    const project = (entry: TEntry) => this.project.data(entry, key);
+    const entries = this.loadEntries();
+    return isPromiseLike(entries)
+      ? entries.then((batch) => batch.map(project))
+      : entries.map(project);
+  }
+}
+
+function terminalPage<T>(
+  results: readonly CollectionPageEntry<T>[],
+): CollectionPage<T> {
+  return { results, next: false };
 }

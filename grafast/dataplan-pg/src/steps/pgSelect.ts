@@ -38,6 +38,7 @@ import {
   MaterializableCollectionStep,
   reverseArray,
   SafeError,
+  SinglePageCollection,
   Step,
   stepAMayDependOnStepB,
   stepAShouldTryAndInlineIntoStepB,
@@ -1217,7 +1218,6 @@ export class PgSelectStep<
     executionDetails: ExecutionDetails,
   ): PgCollection | PromiseLike<PgCollection> {
     const {
-      abortSignal,
       batch,
       indexMap,
       count,
@@ -1243,6 +1243,12 @@ export class PgSelectStep<
     const queryValuesLength = rawQueryValues.length;
     const context = values[this.contextId].unaryValue();
 
+    const incremental = this.operationPlan.hasIncrementalDelivery;
+    // Ordinary reads only poll for cancellation. A native signal is needed for
+    // incremental work that can continue after the initial response.
+    const cancellation = incremental
+      ? executionDetails.abortSignal
+      : executionDetails.extra._requestContext;
     const isMutation = this.mode === "mutation" || this.hasSideEffects;
     /**
      * If we know one of the identifiers is `null`, can we skip execution?
@@ -1329,7 +1335,7 @@ export class PgSelectStep<
       sliceSize?: number;
       keys?: (readonly unknown[] | null)[];
     }) => {
-      abortSignal.throwIfAborted();
+      cancellation.throwIfAborted();
       if (
         keysets.length === 0 ||
         first === 0 ||
@@ -1397,7 +1403,7 @@ export class PgSelectStep<
             ),
           )
         : values;
-      abortSignal.throwIfAborted();
+      cancellation.throwIfAborted();
 
       if (keys !== undefined) {
         for (let i = 0; i < rowsByKey.length; i++) {
@@ -1419,26 +1425,37 @@ export class PgSelectStep<
     };
 
     const metadata = { m: meta, cursorDetails, groupDetails };
-    let all: Promise<PgSelectStepResult[]> | undefined;
-    const readAll = () =>
-      fetch({}).then((rows) =>
-        rows.map((entry) =>
-          createSelectResult(entry, {
-            first,
-            last,
-            offset,
-            fetchOneExtra: this.fetchOneExtra,
-            visibleBoundaryCount,
-            shouldReverseOrder,
-            meta,
-            cursorDetails,
-            groupDetails,
-          }),
-        ),
+    const readAll = () => {
+      const bounds = {
+        first,
+        last,
+        offset,
+        fetchOneExtra: this.fetchOneExtra,
+        visibleBoundaryCount,
+        shouldReverseOrder,
+        meta,
+        cursorDetails,
+        groupDetails,
+      };
+      return fetch({}).then((rows) =>
+        rows.map((entry) => createSelectResult(entry, bounds)),
       );
+    };
+    if (!incremental) {
+      const source = new SinglePageCollection<
+        PgSelectStepResult,
+        unknown[],
+        PgCollectionData,
+        PgCollectionMeta
+      >(count, metadata, readAll, pgPageProjections);
+      if (isMutation) {
+        return Promise.resolve(source.loadEntries()).then(() => source);
+      }
+      if (this.upfrontRows) consume(source.loadEntries());
+      return source;
+    }
+    let all: Promise<PgSelectStepResult[]> | undefined;
     const materialize = () => (all ??= readAll());
-    const materializedItems = (entry: PgSelectStepResult) =>
-      entry?.items ?? entry;
     const usePages = canPaginate && !isMutation && !this.forceIdentity;
 
     let wantFirst = false;
@@ -2635,7 +2652,20 @@ export class PgSelectStep<
           break;
         }
       }
-      if (!needsRows) pageRequirements = { start, end, next };
+      if (!needsRows) {
+        const staticBounds = [
+          $source.firstStepId,
+          $source.lastStepId,
+          $source.offsetStepId,
+          $source.beforeStepId,
+          $source.afterStepId,
+        ].every(
+          (id) =>
+            id === null ||
+            $source.getDepOptions(id).step instanceof ConstantStep,
+        );
+        pageRequirements = { start, end, next, staticBounds };
+      }
     }
     return {
       sourceStepDescription: `PgSelectStep[${$source.id}]`,
@@ -3337,6 +3367,7 @@ interface PgSelectQueryInfo<
     start: boolean;
     end: boolean;
     next: boolean;
+    staticBounds: boolean;
   } | null;
 }
 
@@ -3439,7 +3470,7 @@ function buildTheQueryCore<
   }
 
   const meta = info.meta;
-  const queryBuilder: PgSelectQueryBuilder & SQLable = {
+  const makeBuilder = (): PgSelectQueryBuilder & SQLable => ({
     mode: info.mode,
     alias: info.alias,
     [$$toSQL]() {
@@ -3563,15 +3594,18 @@ function buildTheQueryCore<
     havingBuilder() {
       return new PgCondition(this, true);
     },
-  };
+  });
 
   const { count, values } = info.executionDetails;
-  for (const applyDepId of info.applyDepIds) {
-    const val = values[applyDepId].unaryValue();
-    if (Array.isArray(val)) {
-      val.forEach((v) => v?.(queryBuilder));
-    } else {
-      val?.(queryBuilder);
+  if (info.applyDepIds.length > 0) {
+    const builder = makeBuilder();
+    for (const applyDepId of info.applyDepIds) {
+      const val = values[applyDepId].unaryValue();
+      if (Array.isArray(val)) {
+        val.forEach((v) => v?.(builder));
+      } else {
+        val?.(builder);
+      }
     }
   }
 
@@ -3684,12 +3718,7 @@ function buildTheQuery<
   rawInfo: Omit<PgSelectQueryInfo<TResource>, "executionDetails">,
   executionDetails: PgStmtCommonQueryInfo["executionDetails"],
 ): QueryBuildResult {
-  const {
-    placeholders,
-    deferreds,
-    fixedPlaceholderValues,
-    _symbolSubstitutes,
-  } = rawInfo;
+  const { placeholders, deferreds, fixedPlaceholderValues } = rawInfo;
   const { count, info, meta } = runtimeScopedSQL(() =>
     buildTheQueryCore(rawInfo, executionDetails),
   );
@@ -3708,21 +3737,12 @@ function buildTheQuery<
     groupIndicies,
   } = info;
 
-  const combinedInfo = {
-    ...info,
-    // Merge things necessary only for query building back in
-    placeholders,
-    deferreds,
-    fixedPlaceholderValues,
-    _symbolSubstitutes,
-  };
-
   const {
     queryValues,
     placeholderValues,
     identifiersSymbol,
     identifiersAlias,
-  } = makeValues(combinedInfo, name);
+  } = makeValues({ executionDetails, placeholders, deferreds }, name);
 
   // Handle fixed placeholder values
   for (const [key, value] of fixedPlaceholderValues) {
@@ -4448,7 +4468,15 @@ function buildQueryParts<
       pageRequirements = null;
     }
   }
-  const [limitAndOffset] = calculateLimitAndOffsetSQL(info, limit, offset);
+  const parameterize =
+    pageSize !== undefined ||
+    (limit !== undefined && info.pageRequirements?.staticBounds !== true);
+  const [limitAndOffset] = calculateLimitAndOffsetSQL(
+    info,
+    limit,
+    offset,
+    parameterize,
+  );
 
   const { sql: from } = buildFrom();
   const { sql: groupBy } = buildGroupBy();
@@ -4720,23 +4748,28 @@ class PgInlineCollectionStep extends MaterializableCollectionStep<
 
   execute({
     indexMap,
+    count,
     values: [values],
   }: ExecutionDetails<[PgSelectStepResult]>) {
     const { m, cursorDetails, groupDetails } = values.at(0);
-    return {
-      meta: { m, cursorDetails, groupDetails },
-      getFirstPage: () => ({
-        results: indexMap((i) => values.at(i).items),
-        next: false,
-      }),
-      getData: (key) =>
-        indexMap((i) => pgDataValue(values.at(i), key)) as never,
-    } satisfies MaterializableCollectionSpec<
+    return new SinglePageCollection<
+      PgSelectStepResult,
       unknown[],
       PgCollectionData,
       PgCollectionMeta
-    >;
+    >(
+      count,
+      { m, cursorDetails, groupDetails },
+      values.isBatch ? values.entries : indexMap(() => values.unaryValue()),
+      pgPageProjections,
+    );
   }
+}
+
+const pgPageProjections = { items: materializedItems, data: pgDataValue };
+
+function materializedItems(entry: PgSelectStepResult) {
+  return entry?.items ?? entry;
 }
 
 function createSelectResult(

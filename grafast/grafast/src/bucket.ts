@@ -44,6 +44,8 @@ export interface RequestTools {
    * Called when the request either completes or is aborted.
    */
   readonly abortSignal: AbortSignal;
+  /** Check cancellation without allocating an unobserved abort signal. */
+  throwIfAborted(): void;
 }
 
 /** @internal */

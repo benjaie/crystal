@@ -31,7 +31,7 @@ lateral (
 ) as __messages_result__;
 
 with __messages_identifiers__ as materialized (
-  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($4::json) with ordinality as ids
+  select ids.ordinality - 1 as idx, (ids.value->>0)::"uuid" as "id0", (ids.value->>1)::"timestamptz" as "id1" from json_array_elements($2::json) with ordinality as ids
 )
 select __messages_result__.*
 from __messages_identifiers__,
@@ -48,6 +48,6 @@ lateral (
       (__messages__.archived_at is null) = (__messages_identifiers__."id1" is null)
     )
   order by __messages__."id" asc
-  limit $2
-  offset $3
+  limit 1
+  offset 5
 ) as __messages_result__;
