@@ -1200,24 +1200,22 @@ remaining rows within each parent's pagination bounds, omitting the SQL page
 limit when there is no remaining bound. A presence-only read leaves the first
 SQL page outstanding.
 
-The logical connection page and the SQL read size are independent bounds. An
-outer limit can cap the result of the ordered connection query for each parent.
-The first item read starts at the user-requested offset. Later item reads seek
-past the saved ordering tuple. Both take the first rows available from their
-respective query, so omit the outer offset on item reads.
+Combine the connection bounds and the SQL read size in the ordered select for
+each parent. The first item read starts at the user-requested offset. Later
+reads seek past the saved ordering tuple. Omit the offset clause when the
+resulting offset is zero.
 
 For example, suppose each author streams `posts(first: 3)` and needs
 `hasNextPage` in the initial payload. A batched probe can answer the flag for
 each author before the item traversal reaches the boundary. Inside the lateral
-subquery for each author, apply that connection's filters, order, cursor bounds
-and user offset. Allow 4 candidates and apply `limit 1 offset 3` there. A fourth
-post for Alice gives Alice `true`. If Bob has exactly 3 posts, the probe returns
-no row for Bob and his flag is `false`. The enclosing query collects the matches
-across authors. The probe can scan the first 3 posts per author in PostgreSQL
-and leaves each traversal's position untouched. Reuse a known lookahead when
-available.
+subquery for each author, apply that connection's filters, order and cursor
+bounds. Use a limit of 1 and a single offset equal to the user offset plus 3.
+With a user offset of zero, a fourth post for Alice gives Alice `true`. If Bob
+has exactly 3 posts, the probe returns no row for Bob and his flag is `false`.
+The enclosing query collects the matches across authors. The probe can scan the
+first 3 posts per author in PostgreSQL and leaves each traversal's position
+untouched. Reuse a known lookahead when available.
 
-Combine the bounds in the underlying select where it preserves their meaning.
 Ordinary reads must avoid continuation-only wrappers, duplicate ordering
 selections and work to encode resume keys.
 
