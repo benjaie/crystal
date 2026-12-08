@@ -80,6 +80,18 @@ into 4 main categories based on the root folders, each of which have a
   to resolve these.
 - Keep code samples runnable in principle; **do not** add scripts to run them.
 - Wrap prose at 80 characters.
+- Avoid the word “one” where possible, due to potentially ambigous
+  interpretation. Always write `1` for a numeric value, count, or bound. Use “a”
+  or “an” to introduce something, “a single” to emphasise grouping or
+  exclusivity, and “the same” to express shared identity. Keep “one” when it
+  reads naturally as a pronoun with a clear referent.
+  - Correct: “Did you write up the disclaimers? Please include one in the
+    readme.”
+  - Correct: “When considering the maximum, it must always be at least 1.”
+  - Incorrect: “When considering the maximum, it must always be at least one.”
+  - Incorrect: “This gives 1/one opportunity to...” - ambiguous
+  - Correct: “This gives an opportunity to...” (if there are other chances) or
+    “This gives a single opportunity to...” (if this is your only chance)
 - Always use `Gra*fast*` in Markdown when referring to Gra*fast* - the "fast" is
   stylized in italics. When in MDX use the `<Grafast />` component if available,
   otherwise `Gra*fast*` is fine.
