@@ -110,11 +110,9 @@ export class CollectionReader<TItem> {
       this.discardItems = true;
       this.rows = [];
     }
-    const pending = this.drainAvailablePages(
-      this.discardItems ? null : Infinity,
-    );
-    if (pending !== undefined)
-      return pending.then(() => this.completeForData(false));
+    const target = this.discardItems ? null : Infinity;
+    const pending = this.drainAvailablePages(target);
+    if (pending !== undefined) return this.finishDrain(pending, target);
   }
 
   hasMore(index: number): boolean {
@@ -316,13 +314,12 @@ export class CollectionReader<TItem> {
     return result ?? this.rows;
   }
 
-  private async finishDrain(firstPage: Promise<void>) {
+  private async finishDrain(firstPage: Promise<void>, target: number | null) {
     let pending: Promise<void> | undefined = firstPage;
     do {
       await pending;
-      pending = this.drainAvailablePages();
+      pending = this.drainAvailablePages(target);
     } while (pending !== undefined);
-    return this.completedLists();
   }
 
   fullRows() {
@@ -330,7 +327,9 @@ export class CollectionReader<TItem> {
       this.collectRows();
       const page = this.drainAvailablePages();
       this.full =
-        page === undefined ? this.completedLists() : this.finishDrain(page);
+        page === undefined
+          ? this.completedLists()
+          : this.finishDrain(page, Infinity).then(() => this.completedLists());
     }
     return this.full;
   }
