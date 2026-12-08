@@ -14,8 +14,22 @@ export function mapPayloadErrors(
   payload: any,
   transform: (error: any) => unknown,
 ) {
-  const incremental = mapEntries(payload.incremental, transform);
-  const completed = mapEntries(payload.completed, transform);
+  function mapEntries(entries: readonly any[] | undefined) {
+    let masked: any[] | undefined;
+    if (entries !== undefined) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.errors !== undefined) {
+          masked ??= entries.slice();
+          masked[i] = { ...entry, errors: entry.errors.map(transform) };
+        }
+      }
+    }
+    return masked ?? entries;
+  }
+
+  const incremental = mapEntries(payload.incremental);
+  const completed = mapEntries(payload.completed);
   if (
     payload.errors === undefined &&
     incremental === payload.incremental &&
@@ -28,20 +42,4 @@ export function mapPayloadErrors(
   if (incremental !== payload.incremental) masked.incremental = incremental;
   if (completed !== payload.completed) masked.completed = completed;
   return masked;
-}
-
-function mapEntries(
-  entries: readonly any[] | undefined,
-  transform: (error: any) => unknown,
-) {
-  if (entries === undefined) return entries;
-  let masked: any[] | undefined;
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (entry.errors !== undefined) {
-      masked ??= entries.slice();
-      masked[i] = { ...entry, errors: entry.errors.map(transform) };
-    }
-  }
-  return masked ?? entries;
 }
