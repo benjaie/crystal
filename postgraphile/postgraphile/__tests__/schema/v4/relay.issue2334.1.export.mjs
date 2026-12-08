@@ -1413,7 +1413,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         barUniques[0].attributes.forEach(attributeName => {
@@ -1422,7 +1422,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -1437,7 +1437,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         fooUniques[0].attributes.forEach(attributeName => {
@@ -1446,7 +1446,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

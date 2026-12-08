@@ -1236,14 +1236,14 @@ const LocationsOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const LocationsOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 function applyInputToInsert(_, $object) {
   return $object;
@@ -5763,7 +5763,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         locationsUniques[0].attributes.forEach(attributeName => {
@@ -5772,7 +5772,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5789,7 +5789,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         location_tagsUniques[0].attributes.forEach(attributeName => {
@@ -5798,7 +5798,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TAG_ASC: LocationTagsOrderBy_TAG_ASCApply,
       TAG_DESC: LocationTagsOrderBy_TAG_DESCApply
@@ -5825,7 +5825,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         measurementsUniques[0].attributes.forEach(attributeName => {
@@ -5834,7 +5834,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TIMESTAMP_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -5885,7 +5885,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         photosUniques[0].attributes.forEach(attributeName => {
@@ -5894,7 +5894,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5911,7 +5911,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         photo_tagsUniques[0].attributes.forEach(attributeName => {
@@ -5920,7 +5920,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TAG_ASC: LocationTagsOrderBy_TAG_ASCApply,
       TAG_DESC: LocationTagsOrderBy_TAG_DESCApply
@@ -5937,7 +5937,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         profilesUniques[0].attributes.forEach(attributeName => {
@@ -5946,7 +5946,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5963,7 +5963,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         profile_tagsUniques[0].attributes.forEach(attributeName => {
@@ -5972,7 +5972,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TAG_ASC: LocationTagsOrderBy_TAG_ASCApply,
       TAG_DESC: LocationTagsOrderBy_TAG_DESCApply
@@ -6001,7 +6001,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         usersUniques[0].attributes.forEach(attributeName => {
@@ -6010,7 +6010,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

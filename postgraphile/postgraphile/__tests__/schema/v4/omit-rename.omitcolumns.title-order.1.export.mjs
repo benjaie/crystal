@@ -1068,14 +1068,14 @@ const PostsOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const PostsOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const TvEpisodeCondition_codeApply = ($condition, val) => applyAttributeCondition("code", TYPES.int, $condition, val);
 const TvEpisodeCondition_titleApply = ($condition, val) => applyAttributeCondition("title", TYPES.varchar, $condition, val);
@@ -1084,14 +1084,14 @@ const TvEpisodesOrderBy_CODE_ASCApply = queryBuilder => {
     attribute: "code",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const TvEpisodesOrderBy_CODE_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "code",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const TvShowsOrderBy_TITLE_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -4959,7 +4959,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         filmsUniques[0].attributes.forEach(attributeName => {
@@ -4968,7 +4968,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TITLE_ASC: TvShowsOrderBy_TITLE_ASCApply,
       TITLE_DESC: TvShowsOrderBy_TITLE_DESCApply
@@ -5057,7 +5057,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         personUniques[0].attributes.forEach(attributeName => {
@@ -5066,7 +5066,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5105,7 +5105,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         postUniques[0].attributes.forEach(attributeName => {
@@ -5114,7 +5114,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5157,7 +5157,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         studiosUniques[0].attributes.forEach(attributeName => {
@@ -5166,7 +5166,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5181,7 +5181,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         tv_episodesUniques[0].attributes.forEach(attributeName => {
@@ -5190,7 +5190,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       SHOW_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -5217,7 +5217,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         tv_showsUniques[0].attributes.forEach(attributeName => {
@@ -5226,7 +5226,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       STUDIO_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({

@@ -590,14 +590,14 @@ const AlwaysAsIdentitiesOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const AlwaysAsIdentitiesOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const AlwaysAsIdentitiesOrderBy_T_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -3053,7 +3053,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         always_as_identityUniques[0].attributes.forEach(attributeName => {
@@ -3062,7 +3062,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       T_ASC: AlwaysAsIdentitiesOrderBy_T_ASCApply,
       T_DESC: AlwaysAsIdentitiesOrderBy_T_DESCApply
@@ -3079,7 +3079,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         by_default_as_identityUniques[0].attributes.forEach(attributeName => {
@@ -3088,7 +3088,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       T_ASC: AlwaysAsIdentitiesOrderBy_T_ASCApply,
       T_DESC: AlwaysAsIdentitiesOrderBy_T_DESCApply
@@ -3186,7 +3186,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         networkUniques[0].attributes.forEach(attributeName => {
@@ -3195,7 +3195,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -3222,7 +3222,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         typesUniques[0].attributes.forEach(attributeName => {
@@ -3231,7 +3231,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       REGNAMESPACE_ASC(queryBuilder) {
         queryBuilder.orderBy({

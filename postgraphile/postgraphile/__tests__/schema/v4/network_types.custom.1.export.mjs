@@ -987,14 +987,14 @@ export const enums = {
           attribute: "id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       INET_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -1027,7 +1027,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         networkUniques[0].attributes.forEach(attributeName => {
@@ -1036,7 +1036,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }
