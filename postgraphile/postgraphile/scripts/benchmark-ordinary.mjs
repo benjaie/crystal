@@ -114,9 +114,12 @@ async function measure() {
         "{ allPeople(first: 4) { nodes { id postsByAuthorId(first: 3) { nodes { id headline } } } } }",
       pageInfo: "{ allPosts(first: 3) { pageInfo { hasNextPage } } }",
     };
+    const steady = process.env.BENCH_STEADY === "1";
+    const warmups = steady ? 400 : 25;
+    const cachedRequests = steady ? 3000 : 400;
     for (const [name, query] of Object.entries(queries)) {
       const document = parse(query);
-      for (let i = 0; i < 25; i++) await run(document);
+      for (let i = 0; i < warmups; i++) await run(document);
       planning = [];
       for (let i = 0; i < 60; i++) await run(parse(query));
       const coldPlanMs = median(planning);
@@ -124,13 +127,14 @@ async function measure() {
       statements = 0;
       const latencies = [];
       const start = performance.now();
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < cachedRequests; i++) {
         const request = performance.now();
         await run(document);
         latencies.push(performance.now() - request);
       }
-      const requestsPerSecond = 400000 / (performance.now() - start);
-      const sqlPerRequest = statements / 400;
+      const requestsPerSecond =
+        (cachedRequests * 1000) / (performance.now() - start);
+      const sqlPerRequest = statements / cachedRequests;
       const session = new Session();
       session.connect();
       let allocatedBytes;

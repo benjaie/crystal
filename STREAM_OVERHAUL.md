@@ -1186,8 +1186,10 @@ Preserve existing encodings and digests wherever they identify the same
 boundary. If a tie-breaker is necessary to identify the boundary for a
 subsequent GraphQL request, both delivery modes must emit and accept the same
 cursor. An old cursor that identifies several tied rows cannot establish which
-row the client saw. Reject ambiguous cursors and tell the client to restart
-pagination.
+row the client saw. For example, a table with primary key `id` and nullable
+unique `rank` can contain 3 rows with a null rank. A legacy `RANK_ASC` cursor
+that encoded only the null rank matches all 3, even though the table has a
+primary key. Reject ambiguous cursors and tell the client to restart pagination.
 
 When a declared unique cannot identify rows and the result must materialize,
 positional cursors refer to the ordinal in the ordered result. Accepting an
@@ -1321,6 +1323,14 @@ Use these migration paths for the experimental APIs:
 Review ordinary query plans and SQL snapshots against `next`. Justify additional
 steps, execution phases, allocations, selected columns, SQL wrappers and
 statements by the correctness requirement or shared GMC operation they serve.
+For an ordinary operation, a terminal collection can project its rows and keyed
+data from a single materialized batch. Meta is available before a lazy read
+starts. Reuse the batch for every projection, including concurrent requests for
+rows and data. An inlined SQL collection can supply the batch directly. Only a
+source with no lifecycle hooks and the built-in terminal page and data methods
+can bypass reader registration. Keep the full execution path for incremental
+operations, subscriptions and sources with custom lifecycle work.
+
 Queue mandatory ordinary PostgreSQL reads together. An ordinary rows selection
 under a native connection whose sole dependency is the producer's synchronous
 meta can join its siblings in the producer's phase. A deferred or conditional
