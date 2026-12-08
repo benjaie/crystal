@@ -7832,7 +7832,7 @@ const makeCustomMutationPlan = (makeArgs, resource) => ($root, args, _info) => {
   const selectArgs = makeArgs(args, ["input"]);
   const $result = resource.execute(selectArgs, "mutation");
   return object({
-    result: $result
+    result: $result instanceof PgSelectStep ? $result.items() : $result
   });
 };
 function pgSelectFromPayload($payload) {
