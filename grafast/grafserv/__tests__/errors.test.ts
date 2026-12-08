@@ -41,6 +41,13 @@ test.each([
   expect(maskError).toHaveBeenCalledTimes(1);
 });
 
+test("formats errors in place for callers of the public handleErrors helper", async () => {
+  const { handleErrors } = await import("grafserv");
+  const payload = { errors: [{ message: "\u001b[31mexample\u001b[0m" }] };
+  handleErrors(payload);
+  expect(payload.errors).toEqual([{ message: "example" }]);
+});
+
 test("masks frozen payloads and every result iterator method", async () => {
   const { GraphQLError } = await import("grafast/graphql");
   const { optionsFromConfig } = await import("../src/options.ts");

@@ -45,7 +45,7 @@ import {
 import type { OptionsFromConfig } from "../options.ts";
 import { optionsFromConfig } from "../options.ts";
 import {
-  handleErrors,
+  formatPayload,
   normalizeRequest,
   requestErrorOrFallback,
   sleep,
@@ -727,7 +727,7 @@ export function convertHandlerResultToResult(
         request: { preferJSON },
       } = handlerResult;
 
-      const formatted = handleErrors(payload);
+      const formatted = formatPayload(payload);
       const headers: Record<string, string> = {
         __proto__: null as never,
         ...eventStreamHeaders(dynamicOptions),
@@ -763,7 +763,7 @@ export function convertHandlerResultToResult(
       const bufferIterator = mapIterator(
         iterator,
         (payload) => {
-          const formatted = handleErrors(payload);
+          const formatted = formatPayload(payload);
           const payloadBuffer = Buffer.from(
             stringifyPayload(formatted, outputDataAsString),
             "utf8",
