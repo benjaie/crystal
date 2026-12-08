@@ -119,7 +119,10 @@ const peopleCodec = recordCodec({
   },
   executor: executor
 });
-const peopleUniques_0_attributes = ["id"];
+const peopleUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const people_resourceOptionsConfig = {
   executor: executor,
   name: "people",
@@ -133,12 +136,12 @@ const people_resourceOptionsConfig = {
       name: "people"
     }
   },
-  uniques: [{
-    attributes: peopleUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: peopleUniques
 };
-const petsUniques_0_attributes = ["id"];
+const petsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const pets_resourceOptionsConfig = {
   executor: executor,
   name: "pets",
@@ -152,10 +155,7 @@ const pets_resourceOptionsConfig = {
       name: "pets"
     }
   },
-  uniques: [{
-    attributes: petsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: petsUniques
 };
 const people_odd_petsFunctionIdentifer = sql.identifier("simple_collections", "people_odd_pets");
 const registry = makeRegistry({
@@ -259,7 +259,7 @@ const nodeIdHandler_Person = makeTableNodeIdHandler({
   identifier: "people",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_peoplePgResource,
-  pk: peopleUniques_0_attributes
+  pk: peopleUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -293,7 +293,7 @@ const nodeIdHandler_Pet = makeTableNodeIdHandler({
   identifier: "pets",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_petsPgResource,
-  pk: petsUniques_0_attributes
+  pk: petsUniques[0].attributes
 });
 const nodeFetcher_Pet = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Pet));
@@ -412,14 +412,14 @@ const PetsOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const PetsOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const PetsOrderBy_NAME_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -478,7 +478,7 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreatePersonPayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_peoplePgResource, peopleUniques_0_attributes, $mutation, fieldArgs);
+const CreatePersonPayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_peoplePgResource, peopleUniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -493,7 +493,7 @@ function PersonInput_idApply(obj, val, info) {
 function PersonInput_nameApply(obj, val, info) {
   obj.set("name", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreatePetPayload_petEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_petsPgResource, petsUniques_0_attributes, $mutation, fieldArgs);
+const CreatePetPayload_petEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_petsPgResource, petsUniques[0].attributes, $mutation, fieldArgs);
 const CreatePetPayload_personByOwnerIdPlan = $record => resource_peoplePgResource.get({
   id: $record.get("result").get("owner_id")
 });
@@ -1478,7 +1478,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of peopleUniques_0_attributes) {
+      for (const pkCol of peopleUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_peoplePgResource.get(spec);
@@ -1502,7 +1502,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of petsUniques_0_attributes) {
+      for (const pkCol of petsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_petsPgResource.get(spec);
@@ -1676,22 +1676,22 @@ export const enums = {
       NAME_ASC: PetsOrderBy_NAME_ASCApply,
       NAME_DESC: PetsOrderBy_NAME_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -1714,22 +1714,22 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        petsUniques_0_attributes.forEach(attributeName => {
+        petsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        petsUniques_0_attributes.forEach(attributeName => {
+        petsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

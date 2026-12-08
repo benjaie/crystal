@@ -1086,14 +1086,14 @@ const FilmsOrderBy_CODE_ASCApply = queryBuilder => {
     attribute: "code",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const FilmsOrderBy_CODE_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "code",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const FilmsOrderBy_TITLE_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -1113,14 +1113,14 @@ const PeopleOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const PeopleOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const argDetailsSimple_login = [{
   graphqlArgName: "a",
@@ -4840,7 +4840,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         filmsUniques[0].attributes.forEach(attributeName => {
@@ -4849,7 +4849,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TITLE_ASC: FilmsOrderBy_TITLE_ASCApply,
       TITLE_DESC: FilmsOrderBy_TITLE_DESCApply
@@ -4938,7 +4938,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         personUniques[0].attributes.forEach(attributeName => {
@@ -4947,7 +4947,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -4986,7 +4986,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         postUniques[0].attributes.forEach(attributeName => {
@@ -4995,7 +4995,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5038,7 +5038,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         studiosUniques[0].attributes.forEach(attributeName => {
@@ -5047,7 +5047,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -5062,7 +5062,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         tv_episodesUniques[0].attributes.forEach(attributeName => {
@@ -5071,7 +5071,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       SHOW_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -5100,7 +5100,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         tv_showsUniques[0].attributes.forEach(attributeName => {
@@ -5109,7 +5109,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       STUDIO_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({

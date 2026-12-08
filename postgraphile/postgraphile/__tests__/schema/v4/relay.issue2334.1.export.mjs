@@ -166,7 +166,10 @@ const fooCodec = recordCodec({
   },
   executor: executor
 });
-const barUniques_0_attributes = ["id"];
+const barUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const bar_resourceOptionsConfig = {
   executor: executor,
   name: "bar",
@@ -184,12 +187,12 @@ const bar_resourceOptionsConfig = {
     canUpdate: true,
     canDelete: true
   },
-  uniques: [{
-    attributes: barUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: barUniques
 };
-const fooUniques_0_attributes = ["id"];
+const fooUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const foo_resourceOptionsConfig = {
   executor: executor,
   name: "foo",
@@ -207,13 +210,9 @@ const foo_resourceOptionsConfig = {
     canUpdate: true,
     canDelete: true
   },
-  uniques: [{
-    attributes: fooUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: fooUniques
 };
-const registryConfig_pgRelations_bar_fooByMyId_localAttributes = ["id"];
-const registry = makeRegistry({
+const registryConfig = {
   pgExecutors: {
     __proto__: null,
     main: executor
@@ -237,7 +236,7 @@ const registry = makeRegistry({
       fooByMyId: {
         localCodec: barCodec,
         remoteResourceOptions: foo_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_bar_fooByMyId_localAttributes,
+        localAttributes: ["id"],
         remoteAttributes: ["id"],
         isUnique: true
       }
@@ -254,14 +253,15 @@ const registry = makeRegistry({
       }
     }
   }
-});
+};
+const registry = makeRegistry(registryConfig);
 const spec_resource_barPgResource = registry.pgResources["bar"];
 const nodeIdHandler_Bar = makeTableNodeIdHandler({
   typeName: "Bar",
   identifier: "bars",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_barPgResource,
-  pk: barUniques_0_attributes
+  pk: barUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -296,7 +296,7 @@ const nodeIdHandler_Foo = makeTableNodeIdHandler({
   identifier: "foos",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: spec_resource_fooPgResource,
-  pk: fooUniques_0_attributes
+  pk: fooUniques[0].attributes
 });
 const nodeFetcher_Foo = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Foo));
@@ -371,11 +371,11 @@ const getIdentifiersFromSpecifier1 = specifier => {
 };
 const getIdentifiers_foo = nodeId => getIdentifiersFromSpecifier1(decodeNodeId_foo(nodeId));
 const localAttributeCodecs_bar_fooByMyId = [TYPES.int];
-const pgConditionApplyNodeId = (condition, nodeId) => {
+const pgConditionApplyNodeId = (localAttributes, condition, nodeId) => {
   if (nodeId === undefined) {
     return;
   } else if (nodeId === null) {
-    for (const localName of registryConfig_pgRelations_bar_fooByMyId_localAttributes) {
+    for (const localName of localAttributes) {
       condition.where({
         type: "attribute",
         attribute: localName,
@@ -393,7 +393,7 @@ const pgConditionApplyNodeId = (condition, nodeId) => {
       throw new Error(`Invalid node identifier for 'Foo'`);
     }
     for (let i = 0; i < 1; i++) {
-      const localName = registryConfig_pgRelations_bar_fooByMyId_localAttributes[i];
+      const localName = localAttributes[i];
       const value = identifiers[i];
       if (value == null) {
         condition.where({
@@ -474,7 +474,7 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateBarPayload_barEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_barPgResource, barUniques_0_attributes, $mutation, fieldArgs);
+const CreateBarPayload_barEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_barPgResource, barUniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -486,11 +486,11 @@ function applyCreateFields(qb, arg) {
 function BarInput_colApply(obj, val, info) {
   obj.set("col", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const pgRowTypeApplyNodeId = (record, nodeId) => {
+const pgRowTypeApplyNodeId = (localAttributes, record, nodeId) => {
   if (nodeId === undefined) {
     return;
   } else if (nodeId === null) {
-    for (const localName of registryConfig_pgRelations_bar_fooByMyId_localAttributes) {
+    for (const localName of localAttributes) {
       record.set(localName, null);
     }
     return;
@@ -502,12 +502,12 @@ const pgRowTypeApplyNodeId = (record, nodeId) => {
       throw new Error(`Invalid node identifier for 'Foo': ${JSON.stringify(nodeId)}`);
     }
     for (let i = 0; i < 1; i++) {
-      const localName = registryConfig_pgRelations_bar_fooByMyId_localAttributes[i];
+      const localName = localAttributes[i];
       record.set(localName, identifiers[i]);
     }
   }
 };
-const CreateFooPayload_fooEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_fooPgResource, fooUniques_0_attributes, $mutation, fieldArgs);
+const CreateFooPayload_fooEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(spec_resource_fooPgResource, fooUniques[0].attributes, $mutation, fieldArgs);
 function getClientMutationIdForUpdateOrDeletePlan($mutation) {
   const $result = $mutation.getStepForKey("result");
   return $result.getMeta("clientMutationId");
@@ -1187,7 +1187,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of barUniques_0_attributes) {
+      for (const pkCol of barUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_barPgResource.get(spec);
@@ -1260,7 +1260,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of fooUniques_0_attributes) {
+      for (const pkCol of fooUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return spec_resource_fooPgResource.get(spec);
@@ -1315,7 +1315,7 @@ export const inputObjects = {
     plans: {
       col: BarCondition_colApply,
       fooByRowId(condition, nodeId) {
-        return pgConditionApplyNodeId(condition, nodeId);
+        return pgConditionApplyNodeId(registryConfig.pgRelations.bar.fooByMyId.localAttributes, condition, nodeId);
       }
     }
   },
@@ -1324,7 +1324,7 @@ export const inputObjects = {
     plans: {
       col: BarInput_colApply,
       fooByRowId(record, nodeId) {
-        return pgRowTypeApplyNodeId(record, nodeId);
+        return pgRowTypeApplyNodeId(registryConfig.pgRelations.bar.fooByMyId.localAttributes, record, nodeId);
       }
     }
   },
@@ -1407,22 +1407,22 @@ export const enums = {
       COL_ASC: BarsOrderBy_COL_ASCApply,
       COL_DESC: BarsOrderBy_COL_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        barUniques_0_attributes.forEach(attributeName => {
+        barUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        barUniques_0_attributes.forEach(attributeName => {
+        barUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -1431,22 +1431,22 @@ export const enums = {
       COL_ASC: BarsOrderBy_COL_ASCApply,
       COL_DESC: BarsOrderBy_COL_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        fooUniques_0_attributes.forEach(attributeName => {
+        fooUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        fooUniques_0_attributes.forEach(attributeName => {
+        fooUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

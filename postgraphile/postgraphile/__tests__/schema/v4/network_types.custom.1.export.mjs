@@ -96,7 +96,10 @@ const networkCodec = recordCodec({
   },
   executor: executor
 });
-const networkUniques_0_attributes = ["id"];
+const networkUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const resource_networkPgResource = makeRegistry({
   pgExecutors: {
     __proto__: null,
@@ -125,10 +128,7 @@ const resource_networkPgResource = makeRegistry({
           name: "network"
         }
       },
-      uniques: [{
-        attributes: networkUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: networkUniques
     }
   },
   pgRelations: {
@@ -169,7 +169,7 @@ const nodeIdHandler_Network = makeTableNodeIdHandler({
   identifier: "networks",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_networkPgResource,
-  pk: networkUniques_0_attributes
+  pk: networkUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler() {
@@ -243,27 +243,27 @@ const EMPTY_OBJECT3 = Object.freeze({});
 function queryPlan() {
   return constant(EMPTY_OBJECT3);
 }
-const getPgSelectSingleFromMutationResult = $mutation => {
+const getPgSelectSingleFromMutationResult = (pkAttributes, $mutation) => {
   const $result = $mutation.getStepForKey("result", true);
   if (!$result) return null;
   if ($result instanceof PgDeleteSingleStep) {
     return pgSelectFromRecord($result.resource, $result.record());
   } else {
-    const spec = networkUniques_0_attributes.reduce((memo, attributeName) => {
+    const spec = pkAttributes.reduce((memo, attributeName) => {
       memo[attributeName] = $result.get(attributeName);
       return memo;
     }, Object.create(null));
     return resource_networkPgResource.find(spec);
   }
 };
-const pgMutationPayloadEdge = ($mutation, fieldArgs) => {
-  const $select = getPgSelectSingleFromMutationResult($mutation);
+const pgMutationPayloadEdge = (pkAttributes, $mutation, fieldArgs) => {
+  const $select = getPgSelectSingleFromMutationResult(pkAttributes, $mutation);
   if (!$select) return constant(null);
   fieldArgs.apply($select, "orderBy");
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateNetworkPayload_networkEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge($mutation, fieldArgs);
+const CreateNetworkPayload_networkEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(networkUniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -818,7 +818,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of networkUniques_0_attributes) {
+      for (const pkCol of networkUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_networkPgResource.get(spec);
@@ -987,14 +987,14 @@ export const enums = {
           attribute: "id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       INET_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -1021,22 +1021,22 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        networkUniques_0_attributes.forEach(attributeName => {
+        networkUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        networkUniques_0_attributes.forEach(attributeName => {
+        networkUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

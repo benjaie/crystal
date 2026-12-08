@@ -135,7 +135,10 @@ const geomCodec = recordCodec({
   },
   executor: executor
 });
-const geomUniques_0_attributes = ["id"];
+const geomUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const resource_geomPgResource = makeRegistry({
   pgExecutors: {
     __proto__: null,
@@ -175,10 +178,7 @@ const resource_geomPgResource = makeRegistry({
           name: "geom"
         }
       },
-      uniques: [{
-        attributes: geomUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: geomUniques
     }
   },
   pgRelations: {
@@ -219,7 +219,7 @@ const nodeIdHandler_Geom = makeTableNodeIdHandler({
   identifier: "geoms",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_geomPgResource,
-  pk: geomUniques_0_attributes
+  pk: geomUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler() {
@@ -293,27 +293,27 @@ const EMPTY_OBJECT3 = Object.freeze({});
 function queryPlan() {
   return constant(EMPTY_OBJECT3);
 }
-const getPgSelectSingleFromMutationResult = $mutation => {
+const getPgSelectSingleFromMutationResult = (pkAttributes, $mutation) => {
   const $result = $mutation.getStepForKey("result", true);
   if (!$result) return null;
   if ($result instanceof PgDeleteSingleStep) {
     return pgSelectFromRecord($result.resource, $result.record());
   } else {
-    const spec = geomUniques_0_attributes.reduce((memo, attributeName) => {
+    const spec = pkAttributes.reduce((memo, attributeName) => {
       memo[attributeName] = $result.get(attributeName);
       return memo;
     }, Object.create(null));
     return resource_geomPgResource.find(spec);
   }
 };
-const pgMutationPayloadEdge = ($mutation, fieldArgs) => {
-  const $select = getPgSelectSingleFromMutationResult($mutation);
+const pgMutationPayloadEdge = (pkAttributes, $mutation, fieldArgs) => {
+  const $select = getPgSelectSingleFromMutationResult(pkAttributes, $mutation);
   if (!$select) return constant(null);
   fieldArgs.apply($select, "orderBy");
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const CreateGeomPayload_geomEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge($mutation, fieldArgs);
+const CreateGeomPayload_geomEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(geomUniques[0].attributes, $mutation, fieldArgs);
 function applyClientMutationIdForCreate(qb, val) {
   qb.setMeta("clientMutationId", val);
 }
@@ -1082,7 +1082,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of geomUniques_0_attributes) {
+      for (const pkCol of geomUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_geomPgResource.get(spec);
@@ -1310,14 +1310,14 @@ export const enums = {
           attribute: "id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       LINE_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -1380,22 +1380,22 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        geomUniques_0_attributes.forEach(attributeName => {
+        geomUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        geomUniques_0_attributes.forEach(attributeName => {
+        geomUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

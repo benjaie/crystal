@@ -95,7 +95,10 @@ const employeeCodec = recordCodec({
   },
   executor: executor
 });
-const employeeUniques_0_attributes = ["id"];
+const employeeUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const resource_employeePgResource = makeRegistry({
   pgExecutors: {
     __proto__: null,
@@ -122,10 +125,7 @@ const resource_employeePgResource = makeRegistry({
           name: "employee"
         }
       },
-      uniques: [{
-        attributes: employeeUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: employeeUniques
     }
   },
   pgRelations: {
@@ -166,7 +166,7 @@ const nodeIdHandler_Employee = makeTableNodeIdHandler({
   identifier: "employees",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_employeePgResource,
-  pk: employeeUniques_0_attributes
+  pk: employeeUniques[0].attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler() {
@@ -448,7 +448,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of employeeUniques_0_attributes) {
+      for (const pkCol of employeeUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_employeePgResource.get(spec);
@@ -529,14 +529,14 @@ export const enums = {
           attribute: "id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       LAST_NAME_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -551,22 +551,22 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        employeeUniques_0_attributes.forEach(attributeName => {
+        employeeUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        employeeUniques_0_attributes.forEach(attributeName => {
+        employeeUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

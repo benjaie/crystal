@@ -27,39 +27,7 @@ const itemTypeCodec = enumCodec({
     }
   }
 });
-const spec_relationalItems_polymorphism = {
-  mode: "relational",
-  typeAttributes: ["type"],
-  types: {
-    __proto__: null,
-    TOPIC: {
-      name: "RelationalTopic",
-      references: "relational_topics",
-      relationName: "relationalTopicsByTheirTopicItemId"
-    },
-    POST: {
-      name: "RelationalPost",
-      references: "relational_posts",
-      relationName: "relationalPostsByTheirPostItemId"
-    },
-    DIVIDER: {
-      name: "RelationalDivider",
-      references: "relational_dividers",
-      relationName: "relationalDividersByTheirDividerItemId"
-    },
-    CHECKLIST: {
-      name: "RelationalChecklist",
-      references: "relational_checklists",
-      relationName: "relationalChecklistsByTheirChecklistItemId"
-    },
-    CHECKLIST_ITEM: {
-      name: "RelationalChecklistItem",
-      references: "relational_checklist_items",
-      relationName: "relationalChecklistItemsByTheirChecklistItemItemId"
-    }
-  }
-};
-const relationalItemsCodec = recordCodec({
+const spec_relationalItems = {
   name: "relationalItems",
   identifier: relationalItemsIdentifier,
   attributes: {
@@ -122,82 +90,42 @@ const relationalItemsCodec = recordCodec({
     }
   },
   executor: executor,
-  polymorphism: spec_relationalItems_polymorphism
-});
-const singleTableItemsIdentifier = sql.identifier("polymorphic", "single_table_items");
-const spec_singleTableItems_polymorphism = {
-  mode: "single",
-  commonAttributes: ["id", "type", "parent_id", "root_topic_id", "author_id", "position", "created_at", "updated_at", "is_explicitly_archived", "archived_at"],
-  typeAttributes: ["type"],
-  types: {
-    __proto__: null,
-    TOPIC: {
-      name: "SingleTableTopic",
-      attributes: [{
-        attribute: "title",
-        isNotNull: true,
-        rename: undefined
-      }]
-    },
-    POST: {
-      name: "SingleTablePost",
-      attributes: [{
-        attribute: "title",
-        isNotNull: false,
-        rename: "subject"
-      }, {
-        attribute: "description",
-        isNotNull: false,
-        rename: undefined
-      }, {
-        attribute: "note",
-        isNotNull: false,
-        rename: undefined
-      }, {
-        attribute: "priority_id",
-        isNotNull: false,
-        rename: undefined
-      }]
-    },
-    DIVIDER: {
-      name: "SingleTableDivider",
-      attributes: [{
-        attribute: "title",
-        isNotNull: false,
-        rename: undefined
-      }, {
-        attribute: "color",
-        isNotNull: false,
-        rename: undefined
-      }]
-    },
-    CHECKLIST: {
-      name: "SingleTableChecklist",
-      attributes: [{
-        attribute: "title",
-        isNotNull: false,
-        rename: undefined
-      }]
-    },
-    CHECKLIST_ITEM: {
-      name: "SingleTableChecklistItem",
-      attributes: [{
-        attribute: "description",
-        isNotNull: false,
-        rename: undefined
-      }, {
-        attribute: "note",
-        isNotNull: false,
-        rename: undefined
-      }, {
-        attribute: "priority_id",
-        isNotNull: false,
-        rename: undefined
-      }]
+  polymorphism: {
+    mode: "relational",
+    typeAttributes: ["type"],
+    types: {
+      __proto__: null,
+      TOPIC: {
+        name: "RelationalTopic",
+        references: "relational_topics",
+        relationName: "relationalTopicsByTheirTopicItemId"
+      },
+      POST: {
+        name: "RelationalPost",
+        references: "relational_posts",
+        relationName: "relationalPostsByTheirPostItemId"
+      },
+      DIVIDER: {
+        name: "RelationalDivider",
+        references: "relational_dividers",
+        relationName: "relationalDividersByTheirDividerItemId"
+      },
+      CHECKLIST: {
+        name: "RelationalChecklist",
+        references: "relational_checklists",
+        relationName: "relationalChecklistsByTheirChecklistItemId"
+      },
+      CHECKLIST_ITEM: {
+        name: "RelationalChecklistItem",
+        references: "relational_checklist_items",
+        relationName: "relationalChecklistItemsByTheirChecklistItemItemId"
+      }
     }
   }
 };
-const singleTableItemsCodec = recordCodec({
+const relationalItemsCodec = recordCodec(spec_relationalItems);
+const singleTableItemsIdentifier = sql.identifier("polymorphic", "single_table_items");
+const spec_singleTableItems = {
   name: "singleTableItems",
   identifier: singleTableItemsIdentifier,
   attributes: {
@@ -301,37 +229,108 @@ const singleTableItemsCodec = recordCodec({
     }
   },
   executor: executor,
-  polymorphism: spec_singleTableItems_polymorphism
-});
-const ApplicationIdentifier = sql.identifier("polymorphic", "applications");
-const ApplicationAttributes = {
-  __proto__: null,
-  id: {
-    codec: TYPES.int,
-    notNull: true,
-    extensions: {
-      tags: {
-        notNull: true
+  polymorphism: {
+    mode: "single",
+    commonAttributes: ["id", "type", "parent_id", "root_topic_id", "author_id", "position", "created_at", "updated_at", "is_explicitly_archived", "archived_at"],
+    typeAttributes: ["type"],
+    types: {
+      __proto__: null,
+      TOPIC: {
+        name: "SingleTableTopic",
+        attributes: [{
+          attribute: "title",
+          isNotNull: true,
+          rename: undefined
+        }]
+      },
+      POST: {
+        name: "SingleTablePost",
+        attributes: [{
+          attribute: "title",
+          isNotNull: false,
+          rename: "subject"
+        }, {
+          attribute: "description",
+          isNotNull: false,
+          rename: undefined
+        }, {
+          attribute: "note",
+          isNotNull: false,
+          rename: undefined
+        }, {
+          attribute: "priority_id",
+          isNotNull: false,
+          rename: undefined
+        }]
+      },
+      DIVIDER: {
+        name: "SingleTableDivider",
+        attributes: [{
+          attribute: "title",
+          isNotNull: false,
+          rename: undefined
+        }, {
+          attribute: "color",
+          isNotNull: false,
+          rename: undefined
+        }]
+      },
+      CHECKLIST: {
+        name: "SingleTableChecklist",
+        attributes: [{
+          attribute: "title",
+          isNotNull: false,
+          rename: undefined
+        }]
+      },
+      CHECKLIST_ITEM: {
+        name: "SingleTableChecklistItem",
+        attributes: [{
+          attribute: "description",
+          isNotNull: false,
+          rename: undefined
+        }, {
+          attribute: "note",
+          isNotNull: false,
+          rename: undefined
+        }, {
+          attribute: "priority_id",
+          isNotNull: false,
+          rename: undefined
+        }]
       }
     }
-  },
-  name: {
-    codec: TYPES.text,
-    notNull: true,
-    extensions: {
-      tags: {
-        notNull: true
-      }
-    }
-  },
-  last_deployed: {
-    codec: TYPES.timestamptz
   }
 };
-const ApplicationCodec = recordCodec({
+const singleTableItemsCodec = recordCodec(spec_singleTableItems);
+const ApplicationIdentifier = sql.identifier("polymorphic", "applications");
+const spec_Application = {
   name: "Application",
   identifier: ApplicationIdentifier,
-  attributes: ApplicationAttributes,
+  attributes: {
+    __proto__: null,
+    id: {
+      codec: TYPES.int,
+      notNull: true,
+      extensions: {
+        tags: {
+          notNull: true
+        }
+      }
+    },
+    name: {
+      codec: TYPES.text,
+      notNull: true,
+      extensions: {
+        tags: {
+          notNull: true
+        }
+      }
+    },
+    last_deployed: {
+      codec: TYPES.timestamptz
+    }
+  },
   extensions: {
     isTableLike: false,
     pg: {
@@ -376,7 +375,8 @@ const ApplicationCodec = recordCodec({
   polymorphism: {
     mode: "union"
   }
-});
+};
+const ApplicationCodec = recordCodec(spec_Application);
 const relationalTopicsIdentifier = sql.identifier("polymorphic", "relational_topics");
 const relationalTopicsCodec = recordCodec({
   name: "relationalTopics",
@@ -748,23 +748,7 @@ const awsApplicationsCodec = recordCodec({
   executor: executor
 });
 const collectionsIdentifier = sql.identifier("polymorphic", "collections");
-const spec_collections_polymorphism = {
-  mode: "single",
-  commonAttributes: ["id", "name", "type", "episodes", "recommendations", "col_001", "col_002", "col_003", "col_004", "col_005", "col_006", "col_007", "col_008", "col_009", "col_010", "col_011", "col_012", "col_013", "col_014", "col_015", "col_016", "col_017", "col_018", "col_019", "col_020", "col_021", "col_022", "col_023", "col_024", "col_025", "col_026", "col_027", "col_028", "col_029", "col_030", "col_031", "col_032", "col_033", "col_034", "col_035", "col_036", "col_037", "col_038", "col_039", "col_040", "col_041", "col_042", "col_043", "col_044", "col_045", "col_046", "col_047", "col_048", "col_049", "col_050", "col_051", "col_052", "col_053", "col_054", "col_055", "col_056", "col_057", "col_058", "col_059", "col_060", "col_061", "col_062", "col_063", "col_064", "col_065", "col_066", "col_067", "col_068", "col_069", "col_070", "col_071", "col_072", "col_073", "col_074", "col_075", "col_076", "col_077", "col_078", "col_079", "col_080", "col_081", "col_082", "col_083", "col_084", "col_085", "col_086", "col_087", "col_088", "col_089", "col_090", "col_091", "col_092", "col_093", "col_094", "col_095", "col_096", "col_097", "col_098", "col_099", "col_100", "created_at"],
-  typeAttributes: ["type"],
-  types: {
-    __proto__: null,
-    movie: {
-      name: "MovieCollection",
-      attributes: []
-    },
-    series: {
-      name: "SeriesCollection",
-      attributes: []
-    }
-  }
-};
-const collectionsCodec = recordCodec({
+const spec_collections = {
   name: "collections",
   identifier: collectionsIdentifier,
   attributes: {
@@ -1206,8 +1190,24 @@ const collectionsCodec = recordCodec({
     }
   },
   executor: executor,
-  polymorphism: spec_collections_polymorphism
-});
+  polymorphism: {
+    mode: "single",
+    commonAttributes: ["id", "name", "type", "episodes", "recommendations", "col_001", "col_002", "col_003", "col_004", "col_005", "col_006", "col_007", "col_008", "col_009", "col_010", "col_011", "col_012", "col_013", "col_014", "col_015", "col_016", "col_017", "col_018", "col_019", "col_020", "col_021", "col_022", "col_023", "col_024", "col_025", "col_026", "col_027", "col_028", "col_029", "col_030", "col_031", "col_032", "col_033", "col_034", "col_035", "col_036", "col_037", "col_038", "col_039", "col_040", "col_041", "col_042", "col_043", "col_044", "col_045", "col_046", "col_047", "col_048", "col_049", "col_050", "col_051", "col_052", "col_053", "col_054", "col_055", "col_056", "col_057", "col_058", "col_059", "col_060", "col_061", "col_062", "col_063", "col_064", "col_065", "col_066", "col_067", "col_068", "col_069", "col_070", "col_071", "col_072", "col_073", "col_074", "col_075", "col_076", "col_077", "col_078", "col_079", "col_080", "col_081", "col_082", "col_083", "col_084", "col_085", "col_086", "col_087", "col_088", "col_089", "col_090", "col_091", "col_092", "col_093", "col_094", "col_095", "col_096", "col_097", "col_098", "col_099", "col_100", "created_at"],
+    typeAttributes: ["type"],
+    types: {
+      __proto__: null,
+      movie: {
+        name: "MovieCollection",
+        attributes: []
+      },
+      series: {
+        name: "SeriesCollection",
+        attributes: []
+      }
+    }
+  }
+};
+const collectionsCodec = recordCodec(spec_collections);
 const gcpApplicationFirstPartyVulnerabilitiesIdentifier = sql.identifier("polymorphic", "gcp_application_first_party_vulnerabilities");
 const gcpApplicationFirstPartyVulnerabilitiesCodec = recordCodec({
   name: "gcpApplicationFirstPartyVulnerabilities",
@@ -2080,43 +2080,113 @@ const singleTableItemRelationsCodec = recordCodec({
   },
   executor: executor
 });
-const VulnerabilityAttributes = {
-  __proto__: null,
-  id: {
-    codec: TYPES.int,
-    notNull: true,
-    extensions: {
-      tags: {
-        notNull: true
+const spec_Vulnerability = {
+  name: "Vulnerability",
+  identifier: sql.identifier("polymorphic", "vulnerabilities"),
+  attributes: {
+    __proto__: null,
+    id: {
+      codec: TYPES.int,
+      notNull: true,
+      extensions: {
+        tags: {
+          notNull: true
+        }
+      }
+    },
+    name: {
+      codec: TYPES.text,
+      notNull: true,
+      extensions: {
+        tags: {
+          notNull: true
+        }
+      }
+    },
+    cvss_score: {
+      codec: TYPES.float,
+      notNull: true,
+      extensions: {
+        tags: {
+          notNull: true
+        }
       }
     }
   },
-  name: {
-    codec: TYPES.text,
-    notNull: true,
-    extensions: {
-      tags: {
-        notNull: true
+  extensions: {
+    isTableLike: false,
+    pg: {
+      serviceName: "main",
+      schemaName: "polymorphic",
+      name: "vulnerabilities"
+    },
+    tags: {
+      __proto__: null,
+      interface: "mode:union",
+      name: "Vulnerability",
+      behavior: "node",
+      ref: ["applications to:Application plural", "owners to:PersonOrOrganization plural"]
+    },
+    refDefinitions: {
+      __proto__: null,
+      applications: {
+        singular: false,
+        graphqlType: "Application",
+        sourceGraphqlType: undefined,
+        extensions: {
+          via: undefined,
+          tags: {
+            behavior: undefined
+          }
+        }
+      },
+      owners: {
+        singular: false,
+        graphqlType: "PersonOrOrganization",
+        sourceGraphqlType: undefined,
+        extensions: {
+          via: undefined,
+          tags: {
+            behavior: undefined
+          }
+        }
       }
     }
   },
-  cvss_score: {
-    codec: TYPES.float,
-    notNull: true,
-    extensions: {
-      tags: {
-        notNull: true
-      }
-    }
+  executor: executor,
+  polymorphism: {
+    mode: "union"
   }
 };
-const ZeroImplementationAttributes = {
-  __proto__: null,
-  id: {
-    codec: TYPES.int
+const spec_ZeroImplementation = {
+  name: "ZeroImplementation",
+  identifier: sql.identifier("polymorphic", "zero_implementation"),
+  attributes: {
+    __proto__: null,
+    id: {
+      codec: TYPES.int
+    },
+    name: {
+      codec: TYPES.text
+    }
   },
-  name: {
-    codec: TYPES.text
+  extensions: {
+    isTableLike: false,
+    pg: {
+      serviceName: "main",
+      schemaName: "polymorphic",
+      name: "zero_implementation"
+    },
+    tags: {
+      __proto__: null,
+      interface: "mode:union",
+      name: "ZeroImplementation",
+      behavior: "node"
+    }
+  },
+  executor: executor,
+  polymorphism: {
+    mode: "union"
   }
 };
 const aws_application_first_party_vulnerabilities_resourceOptionsConfig = {
@@ -2163,7 +2233,10 @@ const aws_application_third_party_vulnerabilities_resourceOptionsConfig = {
     isPrimary: true
   }]
 };
-const aws_applicationsUniques_0_attributes = ["id"];
+const aws_applicationsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const aws_applications_resourceOptionsConfig = {
   executor: executor,
   name: "aws_applications",
@@ -2182,13 +2255,16 @@ const aws_applications_resourceOptionsConfig = {
       refVia: ["vulnerabilities via:(id)->aws_application_first_party_vulnerabilities(aws_application_id);(first_party_vulnerability_id)->first_party_vulnerabilities(id)", "vulnerabilities via:(id)->aws_application_third_party_vulnerabilities(aws_application_id);(third_party_vulnerability_id)->third_party_vulnerabilities(id)", "owner via:people", "owner via:organizations"]
     }
   },
-  uniques: [{
-    attributes: aws_applicationsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: aws_applicationsUniques
 };
-const collectionsUniques_0_attributes = ["id"];
-const first_party_vulnerabilitiesUniques_0_attributes = ["id"];
+const collectionsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
+const first_party_vulnerabilitiesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const first_party_vulnerabilities_resourceOptionsConfig = {
   executor: executor,
   name: "first_party_vulnerabilities",
@@ -2207,10 +2283,7 @@ const first_party_vulnerabilities_resourceOptionsConfig = {
       refVia: ["applications via:aws_application_first_party_vulnerabilities;aws_applications", "applications via:gcp_application_first_party_vulnerabilities;gcp_applications", "owners via:aws_application_first_party_vulnerabilities;aws_applications;people", "owners via:aws_application_first_party_vulnerabilities;aws_applications;organizations", "owners via:gcp_application_first_party_vulnerabilities;gcp_applications;people", "owners via:gcp_application_first_party_vulnerabilities;gcp_applications;organizations"]
     }
   },
-  uniques: [{
-    attributes: first_party_vulnerabilitiesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: first_party_vulnerabilitiesUniques
 };
 const gcp_application_first_party_vulnerabilities_resourceOptionsConfig = {
   executor: executor,
@@ -2256,7 +2329,10 @@ const gcp_application_third_party_vulnerabilities_resourceOptionsConfig = {
     isPrimary: true
   }]
 };
-const gcp_applicationsUniques_0_attributes = ["id"];
+const gcp_applicationsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const gcp_applications_resourceOptionsConfig = {
   executor: executor,
   name: "gcp_applications",
@@ -2275,12 +2351,12 @@ const gcp_applications_resourceOptionsConfig = {
       refVia: ["vulnerabilities via:(id)->gcp_application_first_party_vulnerabilities(gcp_application_id);(first_party_vulnerability_id)->first_party_vulnerabilities(id)", "vulnerabilities via:(id)->gcp_application_third_party_vulnerabilities(gcp_application_id);(third_party_vulnerability_id)->third_party_vulnerabilities(id)", "owner via:people", "owner via:organizations"]
     }
   },
-  uniques: [{
-    attributes: gcp_applicationsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: gcp_applicationsUniques
 };
-const log_entriesUniques_0_attributes = ["id"];
+const log_entriesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const log_entries_resourceOptionsConfig = {
   executor: executor,
   name: "log_entries",
@@ -2298,12 +2374,14 @@ const log_entries_resourceOptionsConfig = {
       refVia: ["author via:people", "author via:organizations"]
     }
   },
-  uniques: [{
-    attributes: log_entriesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: log_entriesUniques
 };
-const organizationsUniques_0_attributes = ["organization_id"];
+const organizationsUniques = [{
+  attributes: ["organization_id"],
+  isPrimary: true
+}, {
+  attributes: ["name"]
+}];
 const organizations_resourceOptionsConfig = {
   executor: executor,
   name: "organizations",
@@ -2320,14 +2398,14 @@ const organizations_resourceOptionsConfig = {
       unionMember: "PersonOrOrganization"
     }
   },
-  uniques: [{
-    attributes: organizationsUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["name"]
-  }]
+  uniques: organizationsUniques
 };
-const peopleUniques_0_attributes = ["person_id"];
+const peopleUniques = [{
+  attributes: ["person_id"],
+  isPrimary: true
+}, {
+  attributes: ["username"]
+}];
 const people_resourceOptionsConfig = {
   executor: executor,
   name: "people",
@@ -2346,14 +2424,12 @@ const people_resourceOptionsConfig = {
       refVia: ["applications via:aws_applications", "applications via:gcp_applications"]
     }
   },
-  uniques: [{
-    attributes: peopleUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["username"]
-  }]
+  uniques: peopleUniques
 };
-const prioritiesUniques_0_attributes = ["id"];
+const prioritiesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const priorities_resourceOptionsConfig = {
   executor: executor,
   name: "priorities",
@@ -2371,12 +2447,12 @@ const priorities_resourceOptionsConfig = {
       behavior: ["-insert -update -delete -filter -filterBy -order -orderBy"]
     }
   },
-  uniques: [{
-    attributes: prioritiesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: prioritiesUniques
 };
-const relational_checklist_itemsUniques_0_attributes = ["checklist_item_item_id"];
+const relational_checklist_itemsUniques = [{
+  attributes: ["checklist_item_item_id"],
+  isPrimary: true
+}];
 const relational_checklist_items_resourceOptionsConfig = {
   executor: executor,
   name: "relational_checklist_items",
@@ -2390,12 +2466,12 @@ const relational_checklist_items_resourceOptionsConfig = {
       name: "relational_checklist_items"
     }
   },
-  uniques: [{
-    attributes: relational_checklist_itemsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_checklist_itemsUniques
 };
-const relational_checklistsUniques_0_attributes = ["checklist_item_id"];
+const relational_checklistsUniques = [{
+  attributes: ["checklist_item_id"],
+  isPrimary: true
+}];
 const relational_checklists_resourceOptionsConfig = {
   executor: executor,
   name: "relational_checklists",
@@ -2409,12 +2485,12 @@ const relational_checklists_resourceOptionsConfig = {
       name: "relational_checklists"
     }
   },
-  uniques: [{
-    attributes: relational_checklistsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_checklistsUniques
 };
-const relational_dividersUniques_0_attributes = ["divider_item_id"];
+const relational_dividersUniques = [{
+  attributes: ["divider_item_id"],
+  isPrimary: true
+}];
 const relational_dividers_resourceOptionsConfig = {
   executor: executor,
   name: "relational_dividers",
@@ -2428,12 +2504,12 @@ const relational_dividers_resourceOptionsConfig = {
       name: "relational_dividers"
     }
   },
-  uniques: [{
-    attributes: relational_dividersUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_dividersUniques
 };
-const relational_item_relation_composite_pksUniques_0_attributes = ["parent_id", "child_id"];
+const relational_item_relation_composite_pksUniques = [{
+  attributes: ["parent_id", "child_id"],
+  isPrimary: true
+}];
 const relational_item_relation_composite_pks_resourceOptionsConfig = {
   executor: executor,
   name: "relational_item_relation_composite_pks",
@@ -2447,12 +2523,14 @@ const relational_item_relation_composite_pks_resourceOptionsConfig = {
       name: "relational_item_relation_composite_pks"
     }
   },
-  uniques: [{
-    attributes: relational_item_relation_composite_pksUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_item_relation_composite_pksUniques
 };
-const relational_item_relationsUniques_0_attributes = ["id"];
+const relational_item_relationsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["parent_id", "child_id"]
+}];
 const relational_item_relations_resourceOptionsConfig = {
   executor: executor,
   name: "relational_item_relations",
@@ -2466,14 +2544,12 @@ const relational_item_relations_resourceOptionsConfig = {
       name: "relational_item_relations"
     }
   },
-  uniques: [{
-    attributes: relational_item_relationsUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["parent_id", "child_id"]
-  }]
+  uniques: relational_item_relationsUniques
 };
-const relational_itemsUniques_0_attributes = ["id"];
+const relational_itemsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const relational_items_resourceOptionsConfig = {
   executor: executor,
   name: "relational_items",
@@ -2491,12 +2567,12 @@ const relational_items_resourceOptionsConfig = {
       type: ["TOPIC references:relational_topics", "POST references:relational_posts", "DIVIDER references:relational_dividers", "CHECKLIST references:relational_checklists", "CHECKLIST_ITEM references:relational_checklist_items"]
     }
   },
-  uniques: [{
-    attributes: relational_itemsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_itemsUniques
 };
-const relational_postsUniques_0_attributes = ["post_item_id"];
+const relational_postsUniques = [{
+  attributes: ["post_item_id"],
+  isPrimary: true
+}];
 const relational_posts_resourceOptionsConfig = {
   executor: executor,
   name: "relational_posts",
@@ -2510,12 +2586,12 @@ const relational_posts_resourceOptionsConfig = {
       name: "relational_posts"
     }
   },
-  uniques: [{
-    attributes: relational_postsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_postsUniques
 };
-const relational_topicsUniques_0_attributes = ["topic_item_id"];
+const relational_topicsUniques = [{
+  attributes: ["topic_item_id"],
+  isPrimary: true
+}];
 const relational_topics_resourceOptionsConfig = {
   executor: executor,
   name: "relational_topics",
@@ -2529,12 +2605,12 @@ const relational_topics_resourceOptionsConfig = {
       name: "relational_topics"
     }
   },
-  uniques: [{
-    attributes: relational_topicsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: relational_topicsUniques
 };
-const single_table_item_relation_composite_pksUniques_0_attributes = ["parent_id", "child_id"];
+const single_table_item_relation_composite_pksUniques = [{
+  attributes: ["parent_id", "child_id"],
+  isPrimary: true
+}];
 const single_table_item_relation_composite_pks_resourceOptionsConfig = {
   executor: executor,
   name: "single_table_item_relation_composite_pks",
@@ -2548,12 +2624,14 @@ const single_table_item_relation_composite_pks_resourceOptionsConfig = {
       name: "single_table_item_relation_composite_pks"
     }
   },
-  uniques: [{
-    attributes: single_table_item_relation_composite_pksUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: single_table_item_relation_composite_pksUniques
 };
-const single_table_item_relationsUniques_0_attributes = ["id"];
+const single_table_item_relationsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}, {
+  attributes: ["parent_id", "child_id"]
+}];
 const single_table_item_relations_resourceOptionsConfig = {
   executor: executor,
   name: "single_table_item_relations",
@@ -2567,14 +2645,12 @@ const single_table_item_relations_resourceOptionsConfig = {
       name: "single_table_item_relations"
     }
   },
-  uniques: [{
-    attributes: single_table_item_relationsUniques_0_attributes,
-    isPrimary: true
-  }, {
-    attributes: ["parent_id", "child_id"]
-  }]
+  uniques: single_table_item_relationsUniques
 };
-const single_table_itemsUniques_0_attributes = ["id"];
+const single_table_itemsUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const single_table_items_resourceOptionsConfig = {
   executor: executor,
   name: "single_table_items",
@@ -2593,12 +2669,12 @@ const single_table_items_resourceOptionsConfig = {
       ref: ["rootTopic to:SingleTableTopic singular via:(root_topic_id)->polymorphic.single_table_items(id)", "rootChecklistTopic from:SingleTableChecklist to:SingleTableTopic singular via:(root_topic_id)->polymorphic.single_table_items(id)"]
     }
   },
-  uniques: [{
-    attributes: single_table_itemsUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: single_table_itemsUniques
 };
-const third_party_vulnerabilitiesUniques_0_attributes = ["id"];
+const third_party_vulnerabilitiesUniques = [{
+  attributes: ["id"],
+  isPrimary: true
+}];
 const third_party_vulnerabilities_resourceOptionsConfig = {
   executor: executor,
   name: "third_party_vulnerabilities",
@@ -2617,10 +2693,7 @@ const third_party_vulnerabilities_resourceOptionsConfig = {
       refVia: ["applications via:aws_application_third_party_vulnerabilities;aws_applications", "applications via:gcp_application_third_party_vulnerabilities;gcp_applications", "owners via:aws_application_third_party_vulnerabilities;aws_applications;people", "owners via:aws_application_third_party_vulnerabilities;aws_applications;organizations", "owners via:gcp_application_third_party_vulnerabilities;gcp_applications;people", "owners via:gcp_application_third_party_vulnerabilities;gcp_applications;organizations"]
     }
   },
-  uniques: [{
-    attributes: third_party_vulnerabilitiesUniques_0_attributes,
-    isPrimary: true
-  }]
+  uniques: third_party_vulnerabilitiesUniques
 };
 const all_relational_items_fnFunctionIdentifer = sql.identifier("polymorphic", "all_relational_items_fn");
 const all_single_tablesFunctionIdentifer = sql.identifier("polymorphic", "all_single_tables");
@@ -2660,55 +2733,7 @@ const relational_topics_parent_fnFunctionIdentifer = sql.identifier("polymorphic
 const single_table_items_meaning_of_lifeFunctionIdentifer = sql.identifier("polymorphic", "single_table_items_meaning_of_life");
 const single_table_items_topicsFunctionIdentifer = sql.identifier("polymorphic", "single_table_items_topics");
 const third_party_vulnerabilities_cvss_score_intFunctionIdentifer = sql.identifier("polymorphic", "third_party_vulnerabilities_cvss_score_int");
-const registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes = ["first_party_vulnerability_id"];
-const registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes = ["aws_application_id"];
-const registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes = ["third_party_vulnerability_id"];
-const registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes = ["aws_application_id"];
-const registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_localAttributes = ["organization_id"];
-const registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_remoteAttributes = ["organization_id"];
-const registryConfig_pgRelations_awsApplications_peopleByMyPersonId_localAttributes = ["person_id"];
-const registryConfig_pgRelations_awsApplications_peopleByMyPersonId_remoteAttributes = ["person_id"];
-const registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes = ["id"];
-const registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes = ["aws_application_id"];
-const registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes = ["id"];
-const registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes = ["aws_application_id"];
-const registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes = ["id"];
-const registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes = ["first_party_vulnerability_id"];
-const registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes = ["id"];
-const registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes = ["first_party_vulnerability_id"];
-const registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes = ["first_party_vulnerability_id"];
-const registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes = ["gcp_application_id"];
-const registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes = ["third_party_vulnerability_id"];
-const registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes = ["gcp_application_id"];
-const registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_localAttributes = ["organization_id"];
-const registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_remoteAttributes = ["organization_id"];
-const registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_localAttributes = ["person_id"];
-const registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_remoteAttributes = ["person_id"];
-const registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes = ["gcp_application_id"];
-const registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes = ["id"];
-const registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes = ["gcp_application_id"];
-const registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_localAttributes = ["organization_id"];
-const registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_remoteAttributes = ["organization_id"];
-const registryConfig_pgRelations_logEntries_peopleByMyPersonId_localAttributes = ["person_id"];
-const registryConfig_pgRelations_logEntries_peopleByMyPersonId_remoteAttributes = ["person_id"];
-const registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_localAttributes = ["person_id"];
-const registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_remoteAttributes = ["person_id"];
-const registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_localAttributes = ["person_id"];
-const registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_remoteAttributes = ["person_id"];
-const registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes = ["id"];
-const registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes = ["third_party_vulnerability_id"];
-const registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes = ["id"];
-const registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes = ["third_party_vulnerability_id"];
-const registry = makeRegistry({
+const registryConfig = {
   pgExecutors: {
     __proto__: null,
     main: executor
@@ -2748,78 +2773,8 @@ const registry = makeRegistry({
     relationalPosts: relationalPostsCodec,
     singleTableItemRelationCompositePks: singleTableItemRelationCompositePksCodec,
     singleTableItemRelations: singleTableItemRelationsCodec,
-    Vulnerability: recordCodec({
-      name: "Vulnerability",
-      identifier: sql.identifier("polymorphic", "vulnerabilities"),
-      attributes: VulnerabilityAttributes,
-      extensions: {
-        isTableLike: false,
-        pg: {
-          serviceName: "main",
-          schemaName: "polymorphic",
-          name: "vulnerabilities"
-        },
-        tags: {
-          __proto__: null,
-          interface: "mode:union",
-          name: "Vulnerability",
-          behavior: "node",
-          ref: ["applications to:Application plural", "owners to:PersonOrOrganization plural"]
-        },
-        refDefinitions: {
-          __proto__: null,
-          applications: {
-            singular: false,
-            graphqlType: "Application",
-            sourceGraphqlType: undefined,
-            extensions: {
-              via: undefined,
-              tags: {
-                behavior: undefined
-              }
-            }
-          },
-          owners: {
-            singular: false,
-            graphqlType: "PersonOrOrganization",
-            sourceGraphqlType: undefined,
-            extensions: {
-              via: undefined,
-              tags: {
-                behavior: undefined
-              }
-            }
-          }
-        }
-      },
-      executor: executor,
-      polymorphism: {
-        mode: "union"
-      }
-    }),
-    ZeroImplementation: recordCodec({
-      name: "ZeroImplementation",
-      identifier: sql.identifier("polymorphic", "zero_implementation"),
-      attributes: ZeroImplementationAttributes,
-      extensions: {
-        isTableLike: false,
-        pg: {
-          serviceName: "main",
-          schemaName: "polymorphic",
-          name: "zero_implementation"
-        },
-        tags: {
-          __proto__: null,
-          interface: "mode:union",
-          name: "ZeroImplementation",
-          behavior: "node"
-        }
-      },
-      executor: executor,
-      polymorphism: {
-        mode: "union"
-      }
-    })
+    Vulnerability: recordCodec(spec_Vulnerability),
+    ZeroImplementation: recordCodec(spec_ZeroImplementation)
   },
   pgResources: {
     __proto__: null,
@@ -2843,10 +2798,7 @@ const registry = makeRegistry({
           type: ["movie name:MovieCollection", "series name:SeriesCollection"]
         }
       },
-      uniques: [{
-        attributes: collectionsUniques_0_attributes,
-        isPrimary: true
-      }]
+      uniques: collectionsUniques
     },
     first_party_vulnerabilities: first_party_vulnerabilities_resourceOptionsConfig,
     gcp_application_first_party_vulnerabilities: gcp_application_first_party_vulnerabilities_resourceOptionsConfig,
@@ -3162,15 +3114,15 @@ const registry = makeRegistry({
       firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId: {
         localCodec: awsApplicationFirstPartyVulnerabilitiesCodec,
         remoteResourceOptions: first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["first_party_vulnerability_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       },
       awsApplicationsByMyAwsApplicationId: {
         localCodec: awsApplicationFirstPartyVulnerabilitiesCodec,
         remoteResourceOptions: aws_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+        localAttributes: ["aws_application_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       }
     },
@@ -3179,15 +3131,15 @@ const registry = makeRegistry({
       thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId: {
         localCodec: awsApplicationThirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["third_party_vulnerability_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       },
       awsApplicationsByMyAwsApplicationId: {
         localCodec: awsApplicationThirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: aws_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+        localAttributes: ["aws_application_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       }
     },
@@ -3196,29 +3148,29 @@ const registry = makeRegistry({
       organizationsByMyOrganizationId: {
         localCodec: awsApplicationsCodec,
         remoteResourceOptions: organizations_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_remoteAttributes,
+        localAttributes: ["organization_id"],
+        remoteAttributes: ["organization_id"],
         isUnique: true
       },
       peopleByMyPersonId: {
         localCodec: awsApplicationsCodec,
         remoteResourceOptions: people_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_remoteAttributes,
+        localAttributes: ["person_id"],
+        remoteAttributes: ["person_id"],
         isUnique: true
       },
       awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId: {
         localCodec: awsApplicationsCodec,
         remoteResourceOptions: aws_application_first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["aws_application_id"],
         isReferencee: true
       },
       awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId: {
         localCodec: awsApplicationsCodec,
         remoteResourceOptions: aws_application_third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["aws_application_id"],
         isReferencee: true
       }
     },
@@ -3227,15 +3179,15 @@ const registry = makeRegistry({
       awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId: {
         localCodec: firstPartyVulnerabilitiesCodec,
         remoteResourceOptions: aws_application_first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["first_party_vulnerability_id"],
         isReferencee: true
       },
       gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId: {
         localCodec: firstPartyVulnerabilitiesCodec,
         remoteResourceOptions: gcp_application_first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["first_party_vulnerability_id"],
         isReferencee: true
       }
     },
@@ -3244,15 +3196,15 @@ const registry = makeRegistry({
       firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId: {
         localCodec: gcpApplicationFirstPartyVulnerabilitiesCodec,
         remoteResourceOptions: first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["first_party_vulnerability_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       },
       gcpApplicationsByMyGcpApplicationId: {
         localCodec: gcpApplicationFirstPartyVulnerabilitiesCodec,
         remoteResourceOptions: gcp_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+        localAttributes: ["gcp_application_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       }
     },
@@ -3261,15 +3213,15 @@ const registry = makeRegistry({
       thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId: {
         localCodec: gcpApplicationThirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["third_party_vulnerability_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       },
       gcpApplicationsByMyGcpApplicationId: {
         localCodec: gcpApplicationThirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: gcp_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+        localAttributes: ["gcp_application_id"],
+        remoteAttributes: ["id"],
         isUnique: true
       }
     },
@@ -3278,29 +3230,29 @@ const registry = makeRegistry({
       organizationsByMyOrganizationId: {
         localCodec: gcpApplicationsCodec,
         remoteResourceOptions: organizations_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_remoteAttributes,
+        localAttributes: ["organization_id"],
+        remoteAttributes: ["organization_id"],
         isUnique: true
       },
       peopleByMyPersonId: {
         localCodec: gcpApplicationsCodec,
         remoteResourceOptions: people_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_remoteAttributes,
+        localAttributes: ["person_id"],
+        remoteAttributes: ["person_id"],
         isUnique: true
       },
       gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId: {
         localCodec: gcpApplicationsCodec,
         remoteResourceOptions: gcp_application_first_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["gcp_application_id"],
         isReferencee: true
       },
       gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId: {
         localCodec: gcpApplicationsCodec,
         remoteResourceOptions: gcp_application_third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["gcp_application_id"],
         isReferencee: true
       }
     },
@@ -3309,15 +3261,15 @@ const registry = makeRegistry({
       organizationsByMyOrganizationId: {
         localCodec: logEntriesCodec,
         remoteResourceOptions: organizations_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_remoteAttributes,
+        localAttributes: ["organization_id"],
+        remoteAttributes: ["organization_id"],
         isUnique: true
       },
       peopleByMyPersonId: {
         localCodec: logEntriesCodec,
         remoteResourceOptions: people_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_logEntries_peopleByMyPersonId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_logEntries_peopleByMyPersonId_remoteAttributes,
+        localAttributes: ["person_id"],
+        remoteAttributes: ["person_id"],
         isUnique: true
       }
     },
@@ -3371,15 +3323,15 @@ const registry = makeRegistry({
       awsApplicationsByTheirPersonId: {
         localCodec: peopleCodec,
         remoteResourceOptions: aws_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_remoteAttributes,
+        localAttributes: ["person_id"],
+        remoteAttributes: ["person_id"],
         isReferencee: true
       },
       gcpApplicationsByTheirPersonId: {
         localCodec: peopleCodec,
         remoteResourceOptions: gcp_applications_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_remoteAttributes,
+        localAttributes: ["person_id"],
+        remoteAttributes: ["person_id"],
         isReferencee: true
       }
     },
@@ -3706,20 +3658,21 @@ const registry = makeRegistry({
       awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId: {
         localCodec: thirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: aws_application_third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["third_party_vulnerability_id"],
         isReferencee: true
       },
       gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId: {
         localCodec: thirdPartyVulnerabilitiesCodec,
         remoteResourceOptions: gcp_application_third_party_vulnerabilities_resourceOptionsConfig,
-        localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-        remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+        localAttributes: ["id"],
+        remoteAttributes: ["third_party_vulnerability_id"],
         isReferencee: true
       }
     }
   }
-});
+};
+const registry = makeRegistry(registryConfig);
 const resource_single_table_items_meaning_of_lifePgResource = registry.pgResources["single_table_items_meaning_of_life"];
 function hasRecord($row) {
   return "record" in $row && typeof $row.record === "function";
@@ -3886,7 +3839,7 @@ const SingleTableItem_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   }
   typeNameFromType.displayName = `${interfaceTypeName}_typeNameFromType`;
   return typeNameFromType;
-})("SingleTableItem", spec_singleTableItems_polymorphism);
+})("SingleTableItem", spec_singleTableItems.polymorphism);
 function toString(value) {
   return "" + value;
 }
@@ -3912,8 +3865,8 @@ const paths = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationsByTheirPersonId",
-    localAttributes: registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_people_awsApplicationsByTheirPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.people.awsApplicationsByTheirPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.people.awsApplicationsByTheirPersonId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: false
   }]
@@ -3923,8 +3876,8 @@ const paths = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationsByTheirPersonId",
-    localAttributes: registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_people_gcpApplicationsByTheirPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.people.gcpApplicationsByTheirPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.people.gcpApplicationsByTheirPersonId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: false
   }]
@@ -3977,8 +3930,8 @@ const paths2 = [{
   isUnique: true,
   layers: [{
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_logEntries_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_logEntries_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.logEntries.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.logEntries.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -3988,8 +3941,8 @@ const paths2 = [{
   isUnique: true,
   layers: [{
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_logEntries_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.logEntries.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.logEntries.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
@@ -4016,25 +3969,19 @@ const LogEntriesOrderBy_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const LogEntriesOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
-const detailsByTypeName = {
+const resourceByTypeName3 = {
   __proto__: null,
-  Organization: {
-    resource: otherSource_organizationsPgResource,
-    attributes: organizationsUniques_0_attributes
-  },
-  Person: {
-    resource: otherSource_peoplePgResource,
-    attributes: peopleUniques_0_attributes
-  }
+  Organization: otherSource_organizationsPgResource,
+  Person: otherSource_peoplePgResource
 };
 const SingleTableItemCondition_typeApply = ($condition, val) => applyAttributeCondition("type", itemTypeCodec, $condition, val);
 const SingleTableItemCondition_parentIdApply = ($condition, val) => applyAttributeCondition("parent_id", TYPES.int, $condition, val);
@@ -4153,7 +4100,7 @@ const SingleTableItemsOrderBy_ARCHIVED_AT_DESCApply = queryBuilder => {
     direction: "DESC"
   });
 };
-const relational_items_pkColumnsByRelatedCodecName = Object.fromEntries([["relationalTopics", relational_topicsUniques_0_attributes], ["relationalPosts", relational_postsUniques_0_attributes], ["relationalDividers", relational_dividersUniques_0_attributes], ["relationalChecklists", relational_checklistsUniques_0_attributes], ["relationalChecklistItems", relational_checklist_itemsUniques_0_attributes]]);
+const relational_items_pkColumnsByRelatedCodecName = Object.fromEntries([["relationalTopics", relational_topicsUniques[0].attributes], ["relationalPosts", relational_postsUniques[0].attributes], ["relationalDividers", relational_dividersUniques[0].attributes], ["relationalChecklists", relational_checklistsUniques[0].attributes], ["relationalChecklistItems", relational_checklist_itemsUniques[0].attributes]]);
 const RelationalItem_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   function typeNameFromType(typeVal) {
     if (typeof typeVal !== "string") return null;
@@ -4161,7 +4108,7 @@ const RelationalItem_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   }
   typeNameFromType.displayName = `${interfaceTypeName}_typeNameFromType`;
   return typeNameFromType;
-})("RelationalItem", spec_relationalItems_polymorphism);
+})("RelationalItem", spec_relationalItems.polymorphism);
 const resource_relational_item_relationsPgResource = registry.pgResources["relational_item_relations"];
 const RelationalItemRelation_childIdPlan = $record => {
   return $record.get("child_id");
@@ -4180,29 +4127,17 @@ function ApplicationToSpecifier($step) {
     return $step;
   }
 }
-const detailsByTypeName2 = {
+const resourceByTypeName4 = {
   __proto__: null,
-  AwsApplication: {
-    resource: members_0_resource_aws_applicationsPgResource,
-    attributes: aws_applicationsUniques_0_attributes
-  },
-  GcpApplication: {
-    resource: members_1_resource_gcp_applicationsPgResource,
-    attributes: gcp_applicationsUniques_0_attributes
-  }
+  AwsApplication: members_0_resource_aws_applicationsPgResource,
+  GcpApplication: members_1_resource_gcp_applicationsPgResource
 };
-const detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource = registry.pgResources["first_party_vulnerabilities"];
-const detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource = registry.pgResources["third_party_vulnerabilities"];
-const detailsByTypeName3 = {
+const resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource = registry.pgResources["first_party_vulnerabilities"];
+const resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource = registry.pgResources["third_party_vulnerabilities"];
+const resourceByTypeName5 = {
   __proto__: null,
-  FirstPartyVulnerability: {
-    resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
-    attributes: first_party_vulnerabilitiesUniques_0_attributes
-  },
-  ThirdPartyVulnerability: {
-    resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
-    attributes: third_party_vulnerabilitiesUniques_0_attributes
-  }
+  FirstPartyVulnerability: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
+  ThirdPartyVulnerability: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource
 };
 const ApplicationCondition_nameApply = ($condition, val) => applyAttributeCondition("name", TYPES.text, $condition, val);
 const ApplicationsOrderBy_ID_ASCApply = queryBuilder => {
@@ -4566,7 +4501,7 @@ const Collection_typeNameFromType = ((interfaceTypeName, polymorphism) => {
   }
   typeNameFromType.displayName = `${interfaceTypeName}_typeNameFromType`;
   return typeNameFromType;
-})("Collection", spec_collections_polymorphism);
+})("Collection", spec_collections.polymorphism);
 const EMPTY_OBJECT = Object.freeze({});
 const resource_all_relational_items_fnPgResource = registry.pgResources["all_relational_items_fn"];
 const all_relational_items_fn_getSelectPlanFromParentAndArgs = ($root, args, _info) => {
@@ -4623,28 +4558,28 @@ const members3 = [{
   resource: members_1_resource_gcp_applicationsPgResource,
   typeName: "GcpApplication"
 }];
-const resourceByTypeName3 = {
+const resourceByTypeName6 = {
   __proto__: null,
   AwsApplication: members_0_resource_aws_applicationsPgResource,
   GcpApplication: members_1_resource_gcp_applicationsPgResource
 };
 const members4 = [{
-  resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
   typeName: "FirstPartyVulnerability"
 }, {
-  resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource,
   typeName: "ThirdPartyVulnerability"
 }];
-const resourceByTypeName4 = {
+const resourceByTypeName7 = {
   __proto__: null,
-  FirstPartyVulnerability: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
-  ThirdPartyVulnerability: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource
+  FirstPartyVulnerability: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
+  ThirdPartyVulnerability: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource
 };
 const members5 = [];
-const resourceByTypeName5 = {
+const resourceByTypeName8 = {
   __proto__: null
 };
-const detailsByTypeName4 = {
+const resourceByTypeName9 = {
   __proto__: null
 };
 const RelationalChecklistItemCondition_descriptionApply = ($condition, val) => applyAttributeCondition("description", TYPES.text, $condition, val);
@@ -4711,14 +4646,14 @@ const paths3 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_0_resource_aws_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }]
@@ -4728,19 +4663,19 @@ const paths3 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName6 = {
+const resourceByTypeName10 = {
   __proto__: null,
   AwsApplication: members_0_resource_aws_applicationsPgResource,
   GcpApplication: members_1_resource_gcp_applicationsPgResource
@@ -4785,20 +4720,20 @@ const paths4 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_0_resource_aws_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -4808,20 +4743,20 @@ const paths4 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.awsApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_0_resource_aws_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
@@ -4831,20 +4766,20 @@ const paths4 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -4854,25 +4789,25 @@ const paths4 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_firstPartyVulnerabilities_gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.firstPartyVulnerabilities.gcpApplicationFirstPartyVulnerabilitiesByTheirFirstPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName7 = {
+const resourceByTypeName11 = {
   __proto__: null,
   Person: otherSource_peoplePgResource,
   Organization: otherSource_organizationsPgResource
@@ -4895,44 +4830,44 @@ const members8 = [{
   }]
 }];
 const paths5 = [{
-  resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
   hasReferencee: true,
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.gcpApplicationFirstPartyVulnerabilitiesByTheirGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes,
-    resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
+    localAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationFirstPartyVulnerabilities.firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId.remoteAttributes,
+    resource: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
     isUnique: true
   }]
 }, {
-  resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource,
   hasReferencee: true,
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.gcpApplicationThirdPartyVulnerabilitiesByTheirGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes,
-    resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
+    localAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId.remoteAttributes,
+    resource: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName8 = {
+const resourceByTypeName12 = {
   __proto__: null,
-  FirstPartyVulnerability: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
-  ThirdPartyVulnerability: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource
+  FirstPartyVulnerability: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
+  ThirdPartyVulnerability: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource
 };
 const attributes3 = {};
 const members9 = [{
@@ -4950,8 +4885,8 @@ const paths6 = [{
   isUnique: true,
   layers: [{
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -4961,13 +4896,13 @@ const paths6 = [{
   isUnique: true,
   layers: [{
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName9 = {
+const resourceByTypeName13 = {
   __proto__: null,
   Person: otherSource_peoplePgResource,
   Organization: otherSource_organizationsPgResource
@@ -4987,44 +4922,44 @@ const members10 = [{
   }]
 }];
 const paths7 = [{
-  resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
   hasReferencee: true,
   isUnique: false,
   layers: [{
     relationName: "awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.awsApplicationFirstPartyVulnerabilitiesByTheirAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_application_first_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationFirstPartyVulnerabilities_firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId_remoteAttributes,
-    resource: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
+    localAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationFirstPartyVulnerabilities.firstPartyVulnerabilitiesByMyFirstPartyVulnerabilityId.remoteAttributes,
+    resource: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
     isUnique: true
   }]
 }, {
-  resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
+  resource: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource,
   hasReferencee: true,
   isUnique: false,
   layers: [{
     relationName: "awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.awsApplicationThirdPartyVulnerabilitiesByTheirAwsApplicationId.remoteAttributes,
     resource: members_1_resource_aws_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId_remoteAttributes,
-    resource: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource,
+    localAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.thirdPartyVulnerabilitiesByMyThirdPartyVulnerabilityId.remoteAttributes,
+    resource: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName10 = {
+const resourceByTypeName14 = {
   __proto__: null,
-  FirstPartyVulnerability: detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource,
-  ThirdPartyVulnerability: detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource
+  FirstPartyVulnerability: resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource,
+  ThirdPartyVulnerability: resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource
 };
 const attributes4 = {};
 const members11 = [{
@@ -5042,8 +4977,8 @@ const paths8 = [{
   isUnique: true,
   layers: [{
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -5053,13 +4988,13 @@ const paths8 = [{
   isUnique: true,
   layers: [{
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName11 = {
+const resourceByTypeName15 = {
   __proto__: null,
   Person: otherSource_peoplePgResource,
   Organization: otherSource_organizationsPgResource
@@ -5084,14 +5019,14 @@ const paths9 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_aws_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }]
@@ -5101,19 +5036,19 @@ const paths9 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName12 = {
+const resourceByTypeName16 = {
   __proto__: null,
   AwsApplication: members_0_resource_aws_applicationsPgResource,
   GcpApplication: members_1_resource_gcp_applicationsPgResource
@@ -5158,20 +5093,20 @@ const paths10 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_aws_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -5181,20 +5116,20 @@ const paths10 = [{
   isUnique: false,
   layers: [{
     relationName: "awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.awsApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_aws_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "awsApplicationsByMyAwsApplicationId",
-    localAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplicationThirdPartyVulnerabilities_awsApplicationsByMyAwsApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplicationThirdPartyVulnerabilities.awsApplicationsByMyAwsApplicationId.remoteAttributes,
     resource: members_0_resource_aws_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_awsApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.awsApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
@@ -5204,20 +5139,20 @@ const paths10 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "peopleByMyPersonId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_peopleByMyPersonId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.peopleByMyPersonId.remoteAttributes,
     resource: otherSource_peoplePgResource,
     isUnique: true
   }]
@@ -5227,25 +5162,25 @@ const paths10 = [{
   isUnique: false,
   layers: [{
     relationName: "gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId",
-    localAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_thirdPartyVulnerabilities_gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.thirdPartyVulnerabilities.gcpApplicationThirdPartyVulnerabilitiesByTheirThirdPartyVulnerabilityId.remoteAttributes,
     resource: members_1_resource_gcp_application_third_party_vulnerabilitiesPgResource,
     isUnique: false
   }, {
     relationName: "gcpApplicationsByMyGcpApplicationId",
-    localAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplicationThirdPartyVulnerabilities_gcpApplicationsByMyGcpApplicationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplicationThirdPartyVulnerabilities.gcpApplicationsByMyGcpApplicationId.remoteAttributes,
     resource: members_1_resource_gcp_applicationsPgResource,
     isUnique: true
   }, {
     relationName: "organizationsByMyOrganizationId",
-    localAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_localAttributes,
-    remoteAttributes: registryConfig_pgRelations_gcpApplications_organizationsByMyOrganizationId_remoteAttributes,
+    localAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.localAttributes,
+    remoteAttributes: registryConfig.pgRelations.gcpApplications.organizationsByMyOrganizationId.remoteAttributes,
     resource: otherSource_organizationsPgResource,
     isUnique: true
   }]
 }];
-const resourceByTypeName13 = {
+const resourceByTypeName17 = {
   __proto__: null,
   Person: otherSource_peoplePgResource,
   Organization: otherSource_organizationsPgResource
@@ -10929,8 +10864,8 @@ export const objects = {
       allApplications: {
         plan() {
           const $list = pgUnionAll({
-            attributes: ApplicationAttributes,
-            resourceByTypeName: resourceByTypeName3,
+            attributes: spec_Application.attributes,
+            resourceByTypeName: resourceByTypeName6,
             members: members3,
             name: "Application"
           });
@@ -11198,8 +11133,8 @@ export const objects = {
       allVulnerabilities: {
         plan() {
           const $list = pgUnionAll({
-            attributes: VulnerabilityAttributes,
-            resourceByTypeName: resourceByTypeName4,
+            attributes: spec_Vulnerability.attributes,
+            resourceByTypeName: resourceByTypeName7,
             members: members4,
             name: "Vulnerability"
           });
@@ -11219,8 +11154,8 @@ export const objects = {
       allZeroImplementations: {
         plan() {
           const $list = pgUnionAll({
-            attributes: ZeroImplementationAttributes,
-            resourceByTypeName: resourceByTypeName5,
+            attributes: spec_ZeroImplementation.attributes,
+            resourceByTypeName: resourceByTypeName8,
             members: members5,
             name: "ZeroImplementation"
           });
@@ -11410,7 +11345,7 @@ export const objects = {
         }
         const $list = pgUnionAll({
           attributes: attributes4,
-          resourceByTypeName: resourceByTypeName11,
+          resourceByTypeName: resourceByTypeName15,
           members: members11,
           name: "owner"
         });
@@ -11433,8 +11368,8 @@ export const objects = {
             }, Object.create(null));
           }
           const $list = pgUnionAll({
-            attributes: VulnerabilityAttributes,
-            resourceByTypeName: resourceByTypeName10,
+            attributes: spec_Vulnerability.attributes,
+            resourceByTypeName: resourceByTypeName14,
             members: members10,
             name: "vulnerabilities"
           });
@@ -11454,7 +11389,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of aws_applicationsUniques_0_attributes) {
+      for (const pkCol of aws_applicationsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return members_0_resource_aws_applicationsPgResource.get(spec);
@@ -11484,8 +11419,8 @@ export const objects = {
             }, Object.create(null));
           }
           const $list = pgUnionAll({
-            attributes: ApplicationAttributes,
-            resourceByTypeName: resourceByTypeName6,
+            attributes: spec_Application.attributes,
+            resourceByTypeName: resourceByTypeName10,
             members: members6,
             name: "applications"
           });
@@ -11521,7 +11456,7 @@ export const objects = {
         }
         const $list = pgUnionAll({
           attributes: attributes2,
-          resourceByTypeName: resourceByTypeName7,
+          resourceByTypeName: resourceByTypeName11,
           members: members7,
           name: "owners"
         });
@@ -11533,10 +11468,10 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of first_party_vulnerabilitiesUniques_0_attributes) {
+      for (const pkCol of first_party_vulnerabilitiesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
-      return detailsByTypeName_FirstPartyVulnerability_resource_first_party_vulnerabilitiesPgResource.get(spec);
+      return resourceByTypeName_FirstPartyVulnerability_first_party_vulnerabilitiesPgResource.get(spec);
     }
   },
   GcpApplication: {
@@ -11563,7 +11498,7 @@ export const objects = {
         }
         const $list = pgUnionAll({
           attributes: attributes3,
-          resourceByTypeName: resourceByTypeName9,
+          resourceByTypeName: resourceByTypeName13,
           members: members9,
           name: "owner"
         });
@@ -11586,8 +11521,8 @@ export const objects = {
             }, Object.create(null));
           }
           const $list = pgUnionAll({
-            attributes: VulnerabilityAttributes,
-            resourceByTypeName: resourceByTypeName8,
+            attributes: spec_Vulnerability.attributes,
+            resourceByTypeName: resourceByTypeName12,
             members: members8,
             name: "vulnerabilities"
           });
@@ -11607,7 +11542,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of gcp_applicationsUniques_0_attributes) {
+      for (const pkCol of gcp_applicationsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return members_1_resource_gcp_applicationsPgResource.get(spec);
@@ -11650,7 +11585,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of log_entriesUniques_0_attributes) {
+      for (const pkCol of log_entriesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_log_entriesPgResource.get(spec);
@@ -11786,7 +11721,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of organizationsUniques_0_attributes) {
+      for (const pkCol of organizationsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_organizationsPgResource.get(spec);
@@ -11822,7 +11757,7 @@ export const objects = {
             }, Object.create(null));
           }
           const $list = pgUnionAll({
-            attributes: ApplicationAttributes,
+            attributes: spec_Application.attributes,
             resourceByTypeName,
             members,
             name: "applications"
@@ -11895,7 +11830,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of peopleUniques_0_attributes) {
+      for (const pkCol of peopleUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_peoplePgResource.get(spec);
@@ -11933,7 +11868,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of prioritiesUniques_0_attributes) {
+      for (const pkCol of prioritiesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_prioritiesPgResource.get(spec);
@@ -12068,7 +12003,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_checklistsUniques_0_attributes) {
+      for (const pkCol of relational_checklistsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_checklistsPgResource.get(spec);
@@ -12203,7 +12138,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_checklist_itemsUniques_0_attributes) {
+      for (const pkCol of relational_checklist_itemsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_checklist_itemsPgResource.get(spec);
@@ -12350,7 +12285,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_dividersUniques_0_attributes) {
+      for (const pkCol of relational_dividersUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_dividersPgResource.get(spec);
@@ -12372,7 +12307,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_item_relationsUniques_0_attributes) {
+      for (const pkCol of relational_item_relationsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_item_relationsPgResource.get(spec);
@@ -12388,7 +12323,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_item_relation_composite_pksUniques_0_attributes) {
+      for (const pkCol of relational_item_relation_composite_pksUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_item_relation_composite_pksPgResource.get(spec);
@@ -12541,7 +12476,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_postsUniques_0_attributes) {
+      for (const pkCol of relational_postsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_postsPgResource.get(spec);
@@ -12703,7 +12638,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of relational_topicsUniques_0_attributes) {
+      for (const pkCol of relational_topicsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_relational_topicsPgResource.get(spec);
@@ -13092,7 +13027,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of single_table_item_relationsUniques_0_attributes) {
+      for (const pkCol of single_table_item_relationsUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_single_table_item_relationsPgResource.get(spec);
@@ -13108,7 +13043,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of single_table_item_relation_composite_pksUniques_0_attributes) {
+      for (const pkCol of single_table_item_relation_composite_pksUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return otherSource_single_table_item_relation_composite_pksPgResource.get(spec);
@@ -13333,8 +13268,8 @@ export const objects = {
             }, Object.create(null));
           }
           const $list = pgUnionAll({
-            attributes: ApplicationAttributes,
-            resourceByTypeName: resourceByTypeName12,
+            attributes: spec_Application.attributes,
+            resourceByTypeName: resourceByTypeName16,
             members: members12,
             name: "applications"
           });
@@ -13370,7 +13305,7 @@ export const objects = {
         }
         const $list = pgUnionAll({
           attributes: attributes5,
-          resourceByTypeName: resourceByTypeName13,
+          resourceByTypeName: resourceByTypeName17,
           members: members13,
           name: "owners"
         });
@@ -13382,10 +13317,10 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of third_party_vulnerabilitiesUniques_0_attributes) {
+      for (const pkCol of third_party_vulnerabilitiesUniques[0].attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
-      return detailsByTypeName_ThirdPartyVulnerability_resource_third_party_vulnerabilitiesPgResource.get(spec);
+      return resourceByTypeName_ThirdPartyVulnerability_third_party_vulnerabilitiesPgResource.get(spec);
     }
   },
   VulnerabilitiesConnection: {
@@ -13409,16 +13344,13 @@ export const interfaces = {
       return {
         $__typename,
         planForType(t) {
-          const details = detailsByTypeName2[t.name];
-          if (details == null) {
-            throw new Error(`Type ${t.name} is not suitable for polymorphic lookup`);
+          const resource = resourceByTypeName4[t.name];
+          if (!resource) {
+            throw new Error(`Type ${t.name} has no associated resource`);
           }
-          const {
-            resource,
-            attributes
-          } = details;
+          const pk = resource.uniques.find(u => u.isPrimary) ?? resource.uniques[0];
           const spec = Object.create(null);
-          for (const attrName of attributes) {
+          for (const attrName of pk.attributes) {
             spec[attrName] = get2($specifier, attrName);
           }
           return resource.get(spec);
@@ -13428,13 +13360,13 @@ export const interfaces = {
   },
   Collection: {
     toSpecifier(step) {
-      return object(Object.fromEntries(collectionsUniques_0_attributes.map(attrName => [attrName, get2(step, attrName)])));
+      return object(Object.fromEntries(collectionsUniques[0].attributes.map(attrName => [attrName, get2(step, attrName)])));
     },
     planType($specifier, {
       $original
     }) {
       const $inStep = $original ?? $specifier;
-      const $record = $inStep instanceof PgSelectSingleStep ? $inStep : resource_collectionsPgResource.get(Object.fromEntries(collectionsUniques_0_attributes.map(attrName => [attrName, get2($inStep, attrName)])));
+      const $record = $inStep instanceof PgSelectSingleStep ? $inStep : resource_collectionsPgResource.get(Object.fromEntries(collectionsUniques[0].attributes.map(attrName => [attrName, get2($inStep, attrName)])));
       const $typeVal = get2($record, "type");
       const $__typename = lambda($typeVal, Collection_typeNameFromType, true);
       return {
@@ -13456,10 +13388,10 @@ export const interfaces = {
         if (!pkColumns) {
           throw new Error(`Expected a relational record for ${otherSource_relational_itemsPgResource.name}, but '${step.resource.codec.name}' does not seem to be related!`);
         }
-        return object(Object.fromEntries(relational_itemsUniques_0_attributes.map((attrName, idx) => [attrName, get2(step, pkColumns[idx])])));
+        return object(Object.fromEntries(relational_itemsUniques[0].attributes.map((attrName, idx) => [attrName, get2(step, pkColumns[idx])])));
       } else {
         // Assume it is or describes the base:
-        return object(Object.fromEntries(relational_itemsUniques_0_attributes.map(attrName => [attrName, get2(step, attrName)])));
+        return object(Object.fromEntries(relational_itemsUniques[0].attributes.map(attrName => [attrName, get2(step, attrName)])));
       }
     },
     planType($specifier, {
@@ -13481,14 +13413,14 @@ export const interfaces = {
             if (!stepPk) {
               throw new Error(`Expected a relational record for ${otherSource_relational_itemsPgResource.name}, but found one for ${$inStep.resource.name} which has no primary key!`);
             }
-            if (stepPk.length !== relational_itemsUniques_0_attributes.length) {
+            if (stepPk.length !== relational_itemsUniques[0].attributes.length) {
               throw new Error(`Expected a relational record for ${otherSource_relational_itemsPgResource.name}, but found one for ${$inStep.resource.name} which has a primary key with a different number of columns!`);
             }
-            return otherSource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques_0_attributes.map((attrName, idx) => [attrName, get2($inStep, stepPk[idx])])));
+            return otherSource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques[0].attributes.map((attrName, idx) => [attrName, get2($inStep, stepPk[idx])])));
           }
         } else {
           // Assume it's an object representing the base table
-          return otherSource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques_0_attributes.map(attrName => [attrName, get2($inStep, attrName)])));
+          return otherSource_relational_itemsPgResource.get(Object.fromEntries(relational_itemsUniques[0].attributes.map(attrName => [attrName, get2($inStep, attrName)])));
         }
       })();
       const $typeVal = get2($base, "type");
@@ -13496,7 +13428,7 @@ export const interfaces = {
       return {
         $__typename,
         planForType(type) {
-          const spec = Object.values(spec_relationalItems_polymorphism.types).find(s => s.name === type.name);
+          const spec = Object.values(spec_relationalItems.polymorphism.types).find(s => s.name === type.name);
           if (!spec) {
             throw new Error(`${this} Could not find matching name for relational polymorphic '${type.name}'`);
           }
@@ -13507,13 +13439,13 @@ export const interfaces = {
   },
   SingleTableItem: {
     toSpecifier(step) {
-      return object(Object.fromEntries(single_table_itemsUniques_0_attributes.map(attrName => [attrName, get2(step, attrName)])));
+      return object(Object.fromEntries(single_table_itemsUniques[0].attributes.map(attrName => [attrName, get2(step, attrName)])));
     },
     planType($specifier, {
       $original
     }) {
       const $inStep = $original ?? $specifier;
-      const $record = $inStep instanceof PgSelectSingleStep ? $inStep : otherSource_single_table_itemsPgResource.get(Object.fromEntries(single_table_itemsUniques_0_attributes.map(attrName => [attrName, get2($inStep, attrName)])));
+      const $record = $inStep instanceof PgSelectSingleStep ? $inStep : otherSource_single_table_itemsPgResource.get(Object.fromEntries(single_table_itemsUniques[0].attributes.map(attrName => [attrName, get2($inStep, attrName)])));
       const $typeVal = get2($record, "type");
       const $__typename = lambda($typeVal, SingleTableItem_typeNameFromType, true);
       return {
@@ -13531,16 +13463,13 @@ export const interfaces = {
       return {
         $__typename,
         planForType(t) {
-          const details = detailsByTypeName3[t.name];
-          if (details == null) {
-            throw new Error(`Type ${t.name} is not suitable for polymorphic lookup`);
+          const resource = resourceByTypeName5[t.name];
+          if (!resource) {
+            throw new Error(`Type ${t.name} has no associated resource`);
           }
-          const {
-            resource,
-            attributes
-          } = details;
+          const pk = resource.uniques.find(u => u.isPrimary) ?? resource.uniques[0];
           const spec = Object.create(null);
-          for (const attrName of attributes) {
+          for (const attrName of pk.attributes) {
             spec[attrName] = get2($specifier, attrName);
           }
           return resource.get(spec);
@@ -13555,16 +13484,13 @@ export const interfaces = {
       return {
         $__typename,
         planForType(t) {
-          const details = detailsByTypeName4[t.name];
-          if (details == null) {
-            throw new Error(`Type ${t.name} is not suitable for polymorphic lookup`);
+          const resource = resourceByTypeName9[t.name];
+          if (!resource) {
+            throw new Error(`Type ${t.name} has no associated resource`);
           }
-          const {
-            resource,
-            attributes
-          } = details;
+          const pk = resource.uniques.find(u => u.isPrimary) ?? resource.uniques[0];
           const spec = Object.create(null);
-          for (const attrName of attributes) {
+          for (const attrName of pk.attributes) {
             spec[attrName] = get2($specifier, attrName);
           }
           return resource.get(spec);
@@ -13580,16 +13506,13 @@ export const unions = {
       return {
         $__typename,
         planForType(t) {
-          const details = detailsByTypeName[t.name];
-          if (details == null) {
-            throw new Error(`Type ${t.name} is not suitable for polymorphic lookup`);
+          const resource = resourceByTypeName3[t.name];
+          if (!resource) {
+            throw new Error(`Could not determine resource for ${t.name}`);
           }
-          const {
-            resource,
-            attributes
-          } = details;
+          const pk = resource.uniques.find(u => u.isPrimary) ?? resource.uniques[0];
           const spec = Object.create(null);
-          for (const attrName of attributes) {
+          for (const attrName of pk.attributes) {
             spec[attrName] = get2($specifier, attrName);
           }
           return resource.get(spec);
@@ -15690,22 +15613,22 @@ export const enums = {
       NAME_ASC: ApplicationsOrderBy_NAME_ASCApply,
       NAME_DESC: ApplicationsOrderBy_NAME_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        collectionsUniques_0_attributes.forEach(attributeName => {
+        collectionsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        collectionsUniques_0_attributes.forEach(attributeName => {
+        collectionsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       RECOMMENDATIONS_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -15752,22 +15675,22 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        log_entriesUniques_0_attributes.forEach(attributeName => {
+        log_entriesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        log_entriesUniques_0_attributes.forEach(attributeName => {
+        log_entriesUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       TEXT_ASC(queryBuilder) {
         queryBuilder.orderBy({
@@ -15790,46 +15713,46 @@ export const enums = {
           attribute: "name",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       NAME_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "name",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ORGANIZATION_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "organization_id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ORGANIZATION_ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "organization_id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        organizationsUniques_0_attributes.forEach(attributeName => {
+        organizationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        organizationsUniques_0_attributes.forEach(attributeName => {
+        organizationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -15840,46 +15763,46 @@ export const enums = {
           attribute: "person_id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PERSON_ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "person_id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        peopleUniques_0_attributes.forEach(attributeName => {
+        peopleUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       USERNAME_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "username",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       USERNAME_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "username",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -15953,22 +15876,22 @@ export const enums = {
       },
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_checklist_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_checklist_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_checklist_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_checklist_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyChecklistItemItemId");
@@ -16065,22 +15988,22 @@ export const enums = {
       },
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_checklistsUniques_0_attributes.forEach(attributeName => {
+        relational_checklistsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_checklistsUniques_0_attributes.forEach(attributeName => {
+        relational_checklistsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyChecklistItemId");
@@ -16191,22 +16114,22 @@ export const enums = {
       },
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_dividersUniques_0_attributes.forEach(attributeName => {
+        relational_dividersUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_dividersUniques_0_attributes.forEach(attributeName => {
+        relational_dividersUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyDividerItemId");
@@ -16246,22 +16169,22 @@ export const enums = {
       PARENT_ID_ASC: SingleTableItemsOrderBy_PARENT_ID_ASCApply,
       PARENT_ID_DESC: SingleTableItemsOrderBy_PARENT_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
+        relational_item_relation_composite_pksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
+        relational_item_relation_composite_pksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -16274,22 +16197,22 @@ export const enums = {
       PARENT_ID_ASC: SingleTableItemsOrderBy_PARENT_ID_ASCApply,
       PARENT_ID_DESC: SingleTableItemsOrderBy_PARENT_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_item_relationsUniques_0_attributes.forEach(attributeName => {
+        relational_item_relationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_item_relationsUniques_0_attributes.forEach(attributeName => {
+        relational_item_relationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -16310,22 +16233,22 @@ export const enums = {
       POSITION_ASC: SingleTableItemsOrderBy_POSITION_ASCApply,
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_itemsUniques_0_attributes.forEach(attributeName => {
+        relational_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC: SingleTableItemsOrderBy_ROOT_TOPIC_ID_ASCApply,
       ROOT_TOPIC_ID_DESC: SingleTableItemsOrderBy_ROOT_TOPIC_ID_DESCApply,
@@ -16405,22 +16328,22 @@ export const enums = {
       },
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_postsUniques_0_attributes.forEach(attributeName => {
+        relational_postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_postsUniques_0_attributes.forEach(attributeName => {
+        relational_postsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyPostItemId");
@@ -16519,22 +16442,22 @@ export const enums = {
       },
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        relational_topicsUniques_0_attributes.forEach(attributeName => {
+        relational_topicsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        relational_topicsUniques_0_attributes.forEach(attributeName => {
+        relational_topicsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyTopicItemId");
@@ -16574,22 +16497,22 @@ export const enums = {
       PARENT_ID_ASC: SingleTableItemsOrderBy_PARENT_ID_ASCApply,
       PARENT_ID_DESC: SingleTableItemsOrderBy_PARENT_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        single_table_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
+        single_table_item_relation_composite_pksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        single_table_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
+        single_table_item_relation_composite_pksUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -16602,22 +16525,22 @@ export const enums = {
       PARENT_ID_ASC: SingleTableItemsOrderBy_PARENT_ID_ASCApply,
       PARENT_ID_DESC: SingleTableItemsOrderBy_PARENT_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        single_table_item_relationsUniques_0_attributes.forEach(attributeName => {
+        single_table_item_relationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        single_table_item_relationsUniques_0_attributes.forEach(attributeName => {
+        single_table_item_relationsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -16638,22 +16561,22 @@ export const enums = {
       POSITION_ASC: SingleTableItemsOrderBy_POSITION_ASCApply,
       POSITION_DESC: SingleTableItemsOrderBy_POSITION_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        single_table_itemsUniques_0_attributes.forEach(attributeName => {
+        single_table_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        single_table_itemsUniques_0_attributes.forEach(attributeName => {
+        single_table_itemsUniques[0].attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC: SingleTableItemsOrderBy_ROOT_TOPIC_ID_ASCApply,
       ROOT_TOPIC_ID_DESC: SingleTableItemsOrderBy_ROOT_TOPIC_ID_DESCApply,
