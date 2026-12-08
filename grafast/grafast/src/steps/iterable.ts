@@ -92,13 +92,13 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         pending: PromiseLike<IteratorResult<PromiseOrDirect<T>>>,
       ) {
         let entry = await pending;
-        while (!closed) {
+        for (;;) {
           if (entry.done) {
             active.delete(iterator);
             break;
           }
           promises = appendListItem(items, entry.value, promises);
-          if (items.length >= size) break;
+          if (closed || items.length >= size) break;
           entry = await iterator.next();
         }
         if (promises !== undefined) await Promise.all(promises);

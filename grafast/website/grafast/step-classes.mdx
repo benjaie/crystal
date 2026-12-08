@@ -151,6 +151,8 @@ For a GraphQL list field, an ordinary step yields an array for each present
 list. If your source supplies a synchronous iterable, convert it to an array
 in the step, for example with `Array.from(source)`. <Grafast /> accesses the
 items by index. The array can contain promises for individual items.
+For compatibility, ordinary list steps that yield synchronous or async
+iterables are fully materialized and emit a deprecation warning.
 
 An ordinary list step completes the whole list up front, with or without
 `@stream`. <Grafast /> settles every item promise before dependent steps run.

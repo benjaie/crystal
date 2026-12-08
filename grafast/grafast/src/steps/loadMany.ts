@@ -15,10 +15,10 @@ import type { Multistep, UnwrapMultistep } from "../multistep.ts";
 import { multistep } from "../multistep.ts";
 import { Step } from "../step.ts";
 import {
+  isLegacyList,
   isPromiseLike,
   readCachedList,
   recordsMatch,
-  isLegacyList,
   warnIterableList,
 } from "../utils.ts";
 import {

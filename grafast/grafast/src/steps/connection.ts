@@ -13,9 +13,9 @@ import type {
 import { Step, UnbatchedStep } from "../step.ts";
 import {
   consume,
+  isLegacyList,
   isPromiseLike,
   readCachedList,
-  isLegacyList,
   warnIterableList,
 } from "../utils.ts";
 import { __FlagStep } from "./__flag.ts";
@@ -819,11 +819,10 @@ export class ConnectionStep<
     }
   }
 
-  public execute({
-    abortSignal,
-    values,
-    indexMap,
-  }: ExecutionDetails): GrafastResultsList<ConnectionResult<TItem> | null> {
+  public execute(
+    details: ExecutionDetails,
+  ): GrafastResultsList<ConnectionResult<TItem> | null> {
+    const { values, indexMap } = details;
     if (!this.neededCollection) {
       // The main collection is not actually fetched, so we don't need to do
       // any pagination stuff. Could be they just wanted `totalCount` for
@@ -861,12 +860,14 @@ export class ConnectionStep<
             );
           }
           warnIterableList(this.dependencies[this.collectionDepId]);
-          return readCachedList<TItem>(items, abortSignal).then((items) => ({
-            ...result,
-            items,
-            hasNextPage,
-            hasPreviousPage,
-          }));
+          return readCachedList<TItem>(items, details.abortSignal).then(
+            (items) => ({
+              ...result,
+              items,
+              hasNextPage,
+              hasPreviousPage,
+            }),
+          );
         }
         return hasNextPage === result.hasNextPage &&
           hasPreviousPage === result.hasPreviousPage
@@ -903,14 +904,15 @@ export class ConnectionStep<
           params.__limit,
         );
       }
-      return readCachedList<TItem>(collection, abortSignal).then((items) =>
-        connectionPage(
-          items,
-          params,
-          wrapIndices,
-          params.__skipOver,
-          params.__limit,
-        ),
+      return readCachedList<TItem>(collection, details.abortSignal).then(
+        (items) =>
+          connectionPage(
+            items,
+            params,
+            wrapIndices,
+            params.__skipOver,
+            params.__limit,
+          ),
       );
     });
   }
