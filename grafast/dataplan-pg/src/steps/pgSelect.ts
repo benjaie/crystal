@@ -2758,7 +2758,7 @@ function makeOrderUniqueIfPossible<
   // Never re-order aggregates
   if (info.mode === "aggregate") return;
   // If we're already uniquely ordered, no need to order
-  if (info.isOrderUnique) return;
+  if (info.isOrderUnique !== false) return;
   // No need to order a unique record
   if (info.isUnique) return;
   const { resource, orders } = info;
@@ -3732,7 +3732,7 @@ function buildTheQuery<
     queryValues.length > 0 ||
     (count !== 1 && (forceIdentity || hasSideEffects));
   const canPaginate =
-    info.isOrderUnique &&
+    info.isOrderUnique === true &&
     info.orders.length > 0 &&
     info.mode === "normal" &&
     last == null &&
@@ -4123,7 +4123,7 @@ function applyConditionFromCursor<
     supplied > 0 && supplied < orderCount ? orders.slice(0, supplied) : orders;
   const positional =
     parsedCursor[0] === cursorDigest && cursorDigest.startsWith("position-");
-  if (supplied > orderCount && orderCount > 0 && info.isOrderUnique) {
+  if (supplied > orderCount && orderCount > 0 && info.isOrderUnique === true) {
     // Earlier releases appended the default unique even when the requested
     // order already contained another complete identifier.
     const legacyOrders = orders.slice();
@@ -4173,7 +4173,7 @@ function applyConditionFromCursor<
     }
     return;
   }
-  if (prefix !== orders || !info.isOrderUnique) {
+  if (prefix !== orders || info.isOrderUnique === false) {
     // Older cursors can omit a newly appended tie-breaker. A complete
     // unique key with non-null components still identifies its boundary.
     const unambiguous =
