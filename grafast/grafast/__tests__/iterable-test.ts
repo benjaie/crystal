@@ -216,54 +216,82 @@ for (const asyncSource of [false, true]) {
               }
             : iterator;
         }
-        const typeDefs = `type Query { numbers: ${type}, sibling: Int }`;
-        const schema = makeGrafastSchema({
-          typeDefs,
-          enableDeferStream: true,
-          objects: {
-            Query: {
-              plans: {
-                numbers: { resolve: numbers },
-                sibling: () => constant(7),
-              },
-            },
-          },
-        });
-        const base = buildSchema(typeDefs);
-        const reference = new GraphQLSchema({
-          ...base.toConfig(),
-          directives: [...base.getDirectives(), GraphQLStreamDirective],
-        });
-        const source = `{ numbers ${directive} sibling }`;
-        const expected = new IncrementalResult();
-        const outcome = await experimentalExecuteIncrementally({
-          schema: reference,
-          document: parse(source),
-          rootValue: { numbers, sibling: 7 },
-        });
-        if ("initialResult" in outcome) {
-          expected.apply(outcome.initialResult);
-          for await (const packet of outcome.subsequentResults)
-            expected.apply(packet);
-        } else expected.apply(outcome);
-        expected.assertComplete();
-        const response = await grafast({
-          schema,
-          source,
-          onError: "PROPAGATE",
-        });
-        const result = new IncrementalResult();
-        if (Symbol.asyncIterator in response) {
-          for await (const packet of response) result.apply(packet);
-        } else result.apply(response);
-        result.assertComplete();
-        assert.deepEqual(result.data, expected.data);
-        assert.deepEqual(
-          result.errors.map((e) => [e.message, e.path]),
-          expected.errors.map((e) => [e.message, e.path]),
-        );
+        const result = await compareListResolver(numbers, type, directive);
         assert.deepEqual(result.errors[0].path, ["numbers", 1]);
       });
     }
   }
+}
+
+for (const asyncSource of [false, true]) {
+  it(`matches GraphQL.js when the list iterator's next fails (async=${asyncSource})`, async () => {
+    function numbers() {
+      let emitted = false;
+      function next(): IteratorResult<number> {
+        if (emitted) throw new Error("source failed");
+        emitted = true;
+        return { done: false, value: 42 };
+      }
+      return asyncSource
+        ? { [Symbol.asyncIterator]: () => ({ next: async () => next() }) }
+        : { [Symbol.iterator]: () => ({ next }) };
+    }
+    for (const directive of ["", "@stream(initialCount: 1)"]) {
+      await compareListResolver(numbers, "[Int]", directive);
+    }
+  });
+}
+
+async function compareListResolver(
+  numbers: () => unknown,
+  type: string,
+  directive: string,
+) {
+  const typeDefs = `type Query { numbers: ${type}, sibling: Int }`;
+  const schema = makeGrafastSchema({
+    typeDefs,
+    enableDeferStream: true,
+    objects: {
+      Query: {
+        plans: {
+          numbers: { resolve: numbers },
+          sibling: () => constant(7),
+        },
+      },
+    },
+  });
+  const base = buildSchema(typeDefs);
+  const reference = new GraphQLSchema({
+    ...base.toConfig(),
+    directives: [...base.getDirectives(), GraphQLStreamDirective],
+  });
+  const source = `{ numbers ${directive} sibling }`;
+  const expected = new IncrementalResult();
+  const outcome = await experimentalExecuteIncrementally({
+    schema: reference,
+    document: parse(source),
+    rootValue: { numbers, sibling: 7 },
+  });
+  if ("initialResult" in outcome) {
+    expected.apply(outcome.initialResult);
+    for await (const packet of outcome.subsequentResults)
+      expected.apply(packet);
+  } else expected.apply(outcome);
+  expected.assertComplete();
+  const response = await grafast({
+    schema,
+    source,
+    onError: "PROPAGATE",
+  });
+  const result = new IncrementalResult();
+  if (Symbol.asyncIterator in response) {
+    for await (const packet of response) result.apply(packet);
+  } else result.apply(response);
+  result.assertComplete();
+  assert.deepEqual(result.data, expected.data);
+  assert.deepEqual(
+    result.errors.map((e) => [e.message, e.path]),
+    expected.errors.map((e) => [e.message, e.path]),
+  );
+  return result;
 }
