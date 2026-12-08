@@ -1,5 +1,3 @@
-import { isAsyncIterable } from "iterall";
-
 import type {
   __ItemStep,
   ConnectionOptimizedStep,
@@ -20,7 +18,8 @@ import {
   isPromiseLike,
   readCachedList,
   recordsMatch,
-  warnAsyncIterableList,
+  isLegacyList,
+  warnIterableList,
 } from "../utils.ts";
 import {
   executeLoad,
@@ -306,8 +305,8 @@ export class LoadManyStep<
       return loaded;
     }
     const replay = (value: ExecutionResultValue<TData>) => {
-      if (!Array.isArray(value) && isAsyncIterable(value)) {
-        warnAsyncIterableList(this);
+      if (!Array.isArray(value) && isLegacyList(value)) {
+        warnIterableList(this);
         return readCachedList(
           value,
           details.abortSignal,

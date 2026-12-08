@@ -1,7 +1,11 @@
 import { getAsyncIterator, getIterator } from "iterall";
 
 import { flagError } from "../error.ts";
-import type { ExecutionDetails, PromiseOrDirect } from "../interfaces.ts";
+import type {
+  ExecutionDetails,
+  ExecutionResultValue,
+  PromiseOrDirect,
+} from "../interfaces.ts";
 import type {
   CollectionPage,
   CollectionPageDemand,
@@ -9,16 +13,23 @@ import type {
   MaterializableCollectionSpec,
 } from "../materializableCollection.ts";
 import type { Step } from "../step.ts";
-import { arrayOfLength, isPromiseLike, resolveListArray } from "../utils.ts";
+import {
+  appendListItem,
+  arrayOfLength,
+  isPromiseLike,
+  resolveListArray,
+} from "../utils.ts";
 import { MaterializableCollectionStep } from "./collection.ts";
 
 type IterableInput<T> =
   | readonly PromiseOrDirect<T>[]
-  | Iterable<T>
-  | AsyncIterable<T>
+  | Iterable<PromiseOrDirect<T>>
+  | AsyncIterable<PromiseOrDirect<T>>
   | null
   | undefined;
-type SourceIterator<T> = Iterator<T> | AsyncIterator<T>;
+type SourceIterator<T> =
+  | Iterator<PromiseOrDirect<T>>
+  | AsyncIterator<PromiseOrDirect<T>>;
 type Positions = number | number[];
 
 function closeIterator<T>(iterator: SourceIterator<T>) {
@@ -60,8 +71,9 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
     function read(
       iterator: SourceIterator<T>,
       size: number,
-    ): PromiseOrDirect<readonly T[]> {
-      const items: T[] = [];
+    ): PromiseOrDirect<readonly ExecutionResultValue<T>[]> {
+      const items: ExecutionResultValue<T>[] = [];
+      let promises: PromiseLike<void>[] | undefined;
       while (!closed && items.length < size) {
         const entry = iterator.next();
         if (isPromiseLike(entry)) return readAsync(entry);
@@ -69,21 +81,26 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
           active.delete(iterator);
           break;
         }
-        items.push(entry.value);
+        promises = appendListItem(items, entry.value, promises);
       }
-      return items;
+      return promises === undefined
+        ? items
+        : Promise.all(promises).then(() => items);
 
-      async function readAsync(pending: PromiseLike<IteratorResult<T>>) {
+      async function readAsync(
+        pending: PromiseLike<IteratorResult<PromiseOrDirect<T>>>,
+      ) {
         let entry = await pending;
         while (!closed) {
           if (entry.done) {
             active.delete(iterator);
             break;
           }
-          items.push(entry.value);
+          promises = appendListItem(items, entry.value, promises);
           if (items.length >= size) break;
           entry = await iterator.next();
         }
+        if (promises !== undefined) await Promise.all(promises);
         return items;
       }
     }
@@ -134,7 +151,7 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
           if (typeof positions === "number") results[positions] = entry;
           else for (const i of positions) results[i] = entry;
         };
-        const accept = (items: readonly T[]) =>
+        const accept = (items: readonly ExecutionResultValue<T>[]) =>
           store(!first && items.length === 0 ? null : items);
         const fail = (error: Error) => {
           if (active.delete(iterator)) closeIterator(iterator);

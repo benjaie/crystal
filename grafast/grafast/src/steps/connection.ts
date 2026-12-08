@@ -1,5 +1,3 @@
-import { isAsyncIterable } from "iterall";
-
 import * as assert from "../assert.ts";
 import { isCurrentFieldStreamed } from "../engine/lib/withGlobalLayerPlan.ts";
 import { flagError } from "../error.ts";
@@ -14,11 +12,11 @@ import type {
 } from "../interfaces.ts";
 import { Step, UnbatchedStep } from "../step.ts";
 import {
-  collectList,
   consume,
   isPromiseLike,
   readCachedList,
-  warnAsyncIterableList,
+  isLegacyList,
+  warnIterableList,
 } from "../utils.ts";
 import { __FlagStep } from "./__flag.ts";
 import { access } from "./access.ts";
@@ -450,6 +448,16 @@ export class ConnectionStep<
     }
   }
 
+  finalize() {
+    if (
+      this.collectionPaginationSupport === null &&
+      this.collectionRef === null
+    ) {
+      this.dependencies[this.collectionDepId]._stepOptions.walkIterable = true;
+    }
+    super.finalize();
+  }
+
   public getSubplan(): TCollectionStep {
     return (
       this.collectionRef === null
@@ -847,12 +855,12 @@ export class ConnectionStep<
         const hasPreviousPage = observePageFlag(result.hasPreviousPage);
         const items = result.items;
         if (items != null && !Array.isArray(items)) {
-          if (!isAsyncIterable(items)) {
+          if (!isLegacyList(items)) {
             return flagError(
               new Error("Expected an array for connection items."),
             );
           }
-          warnAsyncIterableList(this.dependencies[this.collectionDepId]);
+          warnIterableList(this.dependencies[this.collectionDepId]);
           return readCachedList<TItem>(items, abortSignal).then((items) => ({
             ...result,
             items,
@@ -873,17 +881,17 @@ export class ConnectionStep<
         collectionValue != null &&
         typeof collectionValue === "object" &&
         "items" in collectionValue &&
-        !isAsyncIterable(collectionValue)
+        !isLegacyList(collectionValue)
           ? collectionValue.items
           : collectionValue;
       if (collection == null) return null;
       if (!Array.isArray(collection)) {
-        if (!isAsyncIterable(collection)) {
+        if (!isLegacyList(collection)) {
           return flagError(
             new Error("Expected an array for connection items."),
           );
         }
-        warnAsyncIterableList(this.dependencies[this.collectionDepId]);
+        warnIterableList(this.dependencies[this.collectionDepId]);
       }
       const wrapIndices = !this.collectionPaginationSupport?.cursor;
       if (Array.isArray(collection)) {
@@ -895,23 +903,15 @@ export class ConnectionStep<
           params.__limit,
         );
       }
-      const trim = params.__hasMore;
-      const retainLast = typeof trim !== "boolean" && trim[0] === "l";
-      // A backward page needs only its tail and 1 lookahead item. Forwards we
-      // can stop the source as soon as the requested window is available.
-      const limit = Math.min(
-        params.__limit ?? Infinity,
-        typeof trim !== "boolean" && (!retainLast || trim[1] === 0)
-          ? trim[1] + 1
-          : Infinity,
+      return readCachedList<TItem>(collection, abortSignal).then((items) =>
+        connectionPage(
+          items,
+          params,
+          wrapIndices,
+          params.__skipOver,
+          params.__limit,
+        ),
       );
-      return collectList<TItem>(
-        collection,
-        abortSignal,
-        params.__skipOver,
-        limit,
-        retainLast ? trim[1] + 1 : Infinity,
-      ).then((items) => connectionPage(items, params, wrapIndices, 0, null));
     });
   }
 }
