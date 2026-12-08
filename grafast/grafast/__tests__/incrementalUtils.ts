@@ -1,10 +1,7 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
+import { composeIncremental } from "@localrepo/test-helpers";
 import { expect } from "chai";
-import type {
-  AsyncExecutionResult,
-  ExecutionResult,
-  GraphQLError,
-} from "graphql";
+import type { AsyncExecutionResult, ExecutionResult } from "graphql";
 import { isAsyncIterable } from "iterall";
 
 import type { PromiseOrDirect } from "../dist/index.js";
@@ -31,20 +28,6 @@ export async function streamToArray(r: Awaited<ReturnType<typeof grafast>>) {
   }
 }
 
-function getObj(
-  base: Record<string | number, any>,
-  path: ReadonlyArray<string | number>,
-) {
-  let current = base;
-  for (const part of path) {
-    current = current[part];
-    if (current == null) {
-      throw new Error(`Invalid path ${path} in ${JSON.stringify(base)}!`);
-    }
-  }
-  return current;
-}
-
 function deepMerge(target: Record<string | number, any>, source: object) {
   for (const [key, val] of Object.entries(source)) {
     if (target[key] === val) {
@@ -64,60 +47,15 @@ function deepMerge(target: Record<string | number, any>, source: object) {
   }
 }
 
-function deepClone(obj: object | null) {
-  return JSON.parse(JSON.stringify(obj));
-}
-
-export function resolveStreamDefer(r: AsyncExecutionResult[]): ExecutionResult {
-  const payload: {
-    errors?: GraphQLError[];
-    data?: object | null;
-    extensions?: object;
-  } = {
-    errors: [],
-    extensions: {},
-  };
-
-  for (const p of r) {
-    if (p.data !== undefined) {
-      const data = deepClone(p.data);
-      if ("path" in p && p.path) {
-        if (p.path.length === 0) {
-          deepMerge(payload.data!, data);
-        } else {
-          const lead = p.path.slice(0, p.path.length - 1)!;
-          const final = p.path[p.path.length - 1];
-          const target = getObj(payload.data!, lead);
-          if (!target[final]) {
-            target[final] = data;
-          } else {
-            if (!data) {
-              console.warn(`Cannot set position at path ${p.path} to ${data}`);
-            }
-            deepMerge(target[final], data);
-          }
-        }
-      } else {
-        if (payload.data !== undefined) {
-          throw new Error(`Refusing to clear data`);
-        }
-        payload.data = data;
-      }
-    }
-    if (p.errors) {
-      for (const e of p.errors) {
-        payload.errors!.push(e);
-      }
-    }
-    if (p.extensions) {
-      deepMerge(payload.extensions!, p.extensions);
-    }
+export function resolveStreamDefer(
+  payloads: AsyncExecutionResult[],
+): ExecutionResult {
+  const extensions = {};
+  for (const payload of payloads) {
+    if (payload.extensions !== undefined)
+      deepMerge(extensions, payload.extensions);
   }
-
-  if (payload.errors?.length === 0) {
-    delete payload.errors;
-  }
-  return payload as ExecutionResult;
+  return { ...composeIncremental(payloads), extensions };
 }
 
 function sigObj(obj: unknown) {
