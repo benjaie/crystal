@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { PgSelectQueryBuilder } from "@dataplan/pg";
-import { PgSelectStep } from "@dataplan/pg";
+import { PgSelectStep, sql } from "@dataplan/pg";
 import { makePgService } from "@dataplan/pg/adaptors/pg";
 import { IncrementalResult } from "@localrepo/test-helpers";
 import type { ConnectionStep, FieldArgs } from "grafast";
@@ -40,6 +41,7 @@ const callerMetadata = extendSchema((build) => {
     typeDefs: gql`
       extend type Query {
         metadataPosts(override: Boolean!): PostsConnection!
+        parityPosts: PostsConnection!
       }
       extend type PostsConnection {
         callerMetadata: String!
@@ -47,6 +49,15 @@ const callerMetadata = extendSchema((build) => {
     `,
     plans: {
       Query: {
+        parityPosts() {
+          const $posts = posts.find();
+          $posts.orderBy({
+            attribute: "id",
+            direction: "ASC",
+            callback: (column, codec) => [sql`(${column} % 2)`, codec, false],
+          });
+          return connection($posts);
+        },
         metadataPosts(
           _$root: unknown,
           { $override }: FieldArgs<{ override: boolean }>,
@@ -93,6 +104,27 @@ beforeAll(async () => {
       select 30000 + 2000 * i + j, i, 'Long page ' || j, null
       from generate_series(1, 2) i, generate_series(1, 1205) j;
   `);
+  await db.pgPool.query(`
+    create table a.paged_key (id int primary key, rank int unique);
+    create table a.composite_key (id int not null, rank int not null, part int not null, unique(rank, part));
+    insert into a.composite_key values (2, 3, 2), (1, 3, 1), (3, 4, 1);
+    create table a.alternate_key (id int unique not null, rank int unique);
+    create domain a.page_number as int not null;
+    create table a.unsafe_key (id int not null, rank a.page_number unique);
+    create unique index unsafe_partial on a.unsafe_key (id) where rank is not null;
+    insert into a.paged_key values (1, 1), (2, null), (3, null), (4, null);
+    insert into a.alternate_key select * from a.paged_key;
+    insert into a.unsafe_key values (1, 1), (2, (select null::a.page_number where false)), (3, (select null::a.page_number where false));
+  `);
+  const {
+    rows: [version],
+  } = await db.pgPool.query("show server_version_num");
+  if (+version.server_version_num >= 150000) {
+    await db.pgPool.query(`
+      create table a.null_key (id int, rank int unique nulls not distinct);
+      insert into a.null_key values (1, 1), (2, null);
+    `);
+  }
   api = await makeSchema({
     extends: [AmberPreset, makeV4Preset({ simpleCollections: "both" })],
     plugins: [StreamDeferPlugin, callerMetadata],
@@ -305,6 +337,76 @@ it.each(["ABOUT_ASC", "ABOUT_DESC"])(
   },
 );
 
+it.each([
+  ["allCompositeKeys", "composite_key", [1, 2, 3], true],
+  ["allPagedKeys", "paged_key", [1, 2, 3, 4], true],
+  ["allAlternateKeys", "alternate_key", [1, 2, 3, 4], true],
+  ["allUnsafeKeys", "unsafe_key", [1, 2, 3], false],
+  ["allNullKeys", "null_key", [1, 2], true],
+] as const)(
+  "paginates %s across nullable keys in either delivery mode",
+  async (field, table, ids, incremental) => {
+    if (table === "null_key" && !api.schema.getQueryType()!.getFields()[field])
+      return;
+    const query = (stream: boolean, cursor?: string) =>
+      parse(`{
+    ${field}(orderBy: RANK_ASC${cursor ? `, after: "${cursor}"` : ""}) {
+      edges ${stream ? "@stream(initialCount: 2)" : ""} { cursor node { id } }
+    }
+  }`);
+    for (const streamed of [true, false]) {
+      const result = await run(query(streamed), {});
+      const edges = result.data[field].edges;
+      expect(edges.map((edge: any) => edge.node.id)).toEqual(ids);
+      expect(edges.every((edge: any) => typeof edge.cursor === "string")).toBe(
+        true,
+      );
+      if (streamed) {
+        const reads = result.sql.filter((q) =>
+          q.includes(`from "a"."${table}"`),
+        );
+        expect(reads.length > 1).toBe(incremental);
+      }
+      const tail = await run(query(!streamed, edges[1].cursor), {});
+      expect(tail.data[field].edges).toEqual(edges.slice(2));
+    }
+  },
+);
+
+it("appends the underlying primary key after a non-unique order expression", async () => {
+  const { data, sql } = await run(
+    parse(`{ parityPosts(first: 5) {
+    nodes @stream(initialCount: 1) { id }
+  } }`),
+    {},
+  );
+  const ids = data.parityPosts.nodes.map((node: any) => node.id);
+  expect(ids).toHaveLength(5);
+  expect(new Set(ids).size).toBe(5);
+  expect(ids).toEqual([...ids].sort((a, z) => (a % 2) - (z % 2) || a - z));
+  expect(sql.filter((q) => q.includes('from "a"."post"'))).toHaveLength(2);
+});
+
+it("accepts an unambiguous legacy cursor and rejects a tied boundary", async () => {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(['__paged_key__."rank"']))
+    .digest("hex")
+    .slice(0, 10);
+  const query = (rank: number | null) => {
+    const cursor = Buffer.from(JSON.stringify([digest, rank])).toString(
+      "base64",
+    );
+    return parse(
+      `{ allPagedKeys(after: "${cursor}", orderBy: RANK_ASC) { nodes { id } } }`,
+    );
+  };
+  const result = await run(query(1), {});
+  expect(result.data.allPagedKeys.nodes.map((node: any) => node.id)).toEqual([
+    2, 3, 4,
+  ]);
+  await expect(run(query(null), {})).rejects.toThrow(/restart pagination/i);
+});
+
 it("releases the sole client between continuation page reads", async () => {
   const pool = getTestDb().pgPool;
   expect(pool.options.max).toBe(1);
@@ -383,9 +485,14 @@ it.each([
   },
 );
 
-it.each(["data first", "page first"])(
-  "shares the PostgreSQL prefix query with an urgent first-item read (%s)",
-  async (order) => {
+it.each([
+  ["data first", 3],
+  ["page first", 3],
+  ["data first", 2],
+  ["page first", 2],
+] as const)(
+  "shares the PostgreSQL prefix query with an urgent first-item read (%s, first: %i)",
+  async (order, limit) => {
     const original = PgSelectStep.prototype.execute;
     let checked = 0;
     const spy = jest
@@ -425,17 +532,20 @@ it.each(["data first", "page first"])(
       });
     try {
       const { data, sql } = await run(
-        parse(`{ allPeople(first: 3) {
-        pageInfo { startCursor }
+        parse(`{ allPeople(first: ${limit}) {
+        pageInfo { startCursor ... @defer { hasNextPage } }
         nodes @stream(initialCount: 2) { id }
       } }`),
         {},
       );
-      expect(data.allPeople.nodes).toHaveLength(3);
+      expect(data.allPeople.nodes.map((node: any) => node.id)).toEqual(
+        [1, 2, 3].slice(0, limit),
+      );
+      expect(data.allPeople.pageInfo.hasNextPage).toBe(true);
       expect(data.allPeople.pageInfo.startCursor).toEqual(expect.any(String));
       expect(checked).toBe(1);
       expect(sql.filter((q) => q.includes('from "c"."person"'))).toHaveLength(
-        2,
+        limit === 2 ? 1 : 2,
       );
     } finally {
       spy.mockRestore();

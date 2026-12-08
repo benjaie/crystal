@@ -91,7 +91,7 @@ export const PgOrderAllAttributesPlugin: GraphileConfig.Plugin = {
             )
           : allAttributes;
         const resource = build.pgTableResource(pgCodec);
-        const uniques = resource?.uniques ?? [];
+        const uniques = resource?.identifiers ?? [];
         return extend(
           values,
           Object.entries(attributes).reduce(
