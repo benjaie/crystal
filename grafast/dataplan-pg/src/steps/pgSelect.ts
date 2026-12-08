@@ -455,6 +455,11 @@ export class PgSelectStep<
 
   isSyncAndSafe = false;
 
+  private finalizedQueryInfo!: Omit<
+    PgSelectQueryInfo<TResource>,
+    "executionDetails"
+  >;
+
   // FROM
   private readonly from: SQL;
   private readonly hasImplicitOrder: boolean;
@@ -1225,24 +1230,7 @@ export class PgSelectStep<
       offset,
       cursorDetails,
       groupDetails,
-    } = buildTheQuery({
-      executionDetails: { count, values },
-
-      // Stuff directly referencing dependency IDs
-      firstStepId: this.firstStepId,
-      lastStepId: this.lastStepId,
-      offsetStepId: this.offsetStepId,
-      afterStepId: this.afterStepId,
-      beforeStepId: this.beforeStepId,
-      applyDepIds: this.applyDepIds,
-
-      // Stuff referencing dependency IDs in a nested fashion
-      placeholders: this.placeholders,
-      deferreds: this.deferreds,
-
-      // Fixed stuff that is local to us (aka "StaticInfo")
-      ...PgSelectStep.getStaticInfo(this),
-    });
+    } = buildTheQuery(this.finalizedQueryInfo, { count, values });
     const queryValuesLength = rawQueryValues.length;
     const context = values[this.contextId].unaryValue();
 
@@ -1752,6 +1740,21 @@ export class PgSelectStep<
     this.locker.locked = false;
 
     this.locker.locked = true;
+    this.finalizedQueryInfo = {
+      // Stuff directly referencing dependency IDs
+      firstStepId: this.firstStepId,
+      lastStepId: this.lastStepId,
+      offsetStepId: this.offsetStepId,
+      afterStepId: this.afterStepId,
+      beforeStepId: this.beforeStepId,
+      applyDepIds: this.applyDepIds,
+
+      // Stuff referencing dependency IDs in a nested fashion
+      placeholders: this.placeholders,
+      deferreds: this.deferreds,
+
+      ...PgSelectStep.getStaticInfo(this),
+    };
 
     super.finalize();
   }
@@ -3341,9 +3344,13 @@ interface ResolvedPgSelectQueryInfo<
 
 function buildTheQueryCore<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
->(rawInfo: CoreInfo<TResource>) {
+>(
+  rawInfo: Omit<CoreInfo<TResource>, "executionDetails">,
+  executionDetails: PgStmtCommonQueryInfo["executionDetails"],
+) {
   const info: MutablePgSelectQueryInfo<TResource> = {
     ...rawInfo,
+    executionDetails,
 
     // Make mutable:
     selects: [...rawInfo.selects],
@@ -3614,7 +3621,10 @@ function buildTheQueryCore<
 
 function buildTheQuery<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
->(rawInfo: Readonly<PgSelectQueryInfo<TResource>>): QueryBuildResult {
+>(
+  rawInfo: Omit<PgSelectQueryInfo<TResource>, "executionDetails">,
+  executionDetails: PgStmtCommonQueryInfo["executionDetails"],
+): QueryBuildResult {
   const {
     placeholders,
     deferreds,
@@ -3622,7 +3632,7 @@ function buildTheQuery<
     _symbolSubstitutes,
   } = rawInfo;
   const { count, info, meta } = runtimeScopedSQL(() =>
-    buildTheQueryCore(rawInfo),
+    buildTheQueryCore(rawInfo, executionDetails),
   );
 
   const {
@@ -4028,7 +4038,7 @@ interface PgSelectInlineViaSubqueryDetails {
 function buildPartsForInlining<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 >(rawInfo: CoreInfo<TResource>) {
-  const coreResult = buildTheQueryCore(rawInfo);
+  const coreResult = buildTheQueryCore(rawInfo, rawInfo.executionDetails);
   return {
     ...coreResult,
     parts: buildQueryParts(coreResult.info),
