@@ -596,6 +596,7 @@ export type {
   CollectionPreparation,
   MaterializableCollectionSpec,
 } from "./materializableCollection.ts";
+export { SinglePageCollection } from "./materializableCollection.ts";
 export type { PromiseWithResolve } from "./promiseWithResolve.ts";
 export {
   __DataStep,

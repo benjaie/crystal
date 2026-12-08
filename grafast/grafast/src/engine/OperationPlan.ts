@@ -291,6 +291,8 @@ export class OperationPlan {
 
   /** @internal */
   public rootLayerPlan: LayerPlan;
+  /** @internal The operation can outlive its initial execution. */
+  public hasIncrementalDelivery = false;
   /**
    * Assigned during OperationPlan.planOperation(), guaranteed to exist after
    * initialization.
@@ -640,6 +642,14 @@ export class OperationPlan {
    * @internal
    */
   public addLayerPlan(layerPlan: LayerPlan) {
+    const reason = layerPlan.reason;
+    if (
+      reason.type === "defer" ||
+      reason.type === "subscription" ||
+      (reason.type === "listItem" && reason.stream !== undefined)
+    ) {
+      this.hasIncrementalDelivery = true;
+    }
     return this.stepTracker.addLayerPlan(layerPlan);
   }
 

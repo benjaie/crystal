@@ -375,6 +375,7 @@ export function calculateLimitAndOffsetSQL(
   },
   pageSize?: number,
   pageOffset = 0,
+  parameterize = pageSize !== undefined,
 ) {
   const { cursorLower, cursorUpper, first, last, offset, fetchOneExtra } =
     params;
@@ -507,7 +508,7 @@ export function calculateLimitAndOffsetSQL(
     offsetValue = (offsetValue ?? 0) + pageOffset;
   }
   // Bind read sizes so different page demands can reuse the statement.
-  const bound = pageSize === undefined ? sql.literal : sql.value;
+  const bound = parameterize ? sql.value : sql.literal;
   const limitSql =
     limitValue == null ? sql.blank : sql`\nlimit ${bound(limitValue)}`;
   const offsetSql =
@@ -634,7 +635,10 @@ export function applyCommonPaginationStuff(
 }
 
 export function makeValues(
-  info: PgStmtCommonQueryInfo & PgStmtCompileQueryInfo,
+  info: Pick<
+    PgStmtCommonQueryInfo & PgStmtCompileQueryInfo,
+    "executionDetails" | "placeholders" | "deferreds"
+  >,
   name: string,
 ) {
   const { executionDetails, placeholders, deferreds } = info;

@@ -5,6 +5,7 @@ import {
   $$listContinuation,
   type InitialList,
 } from "../engine/ListDelivery.ts";
+import { flagError } from "../error.ts";
 import type {
   ExecutionDetails,
   ExecutionResultValue,
@@ -18,9 +19,10 @@ import {
   type CollectionPageEntry,
   type CollectionPreparation,
   type MaterializableCollectionSpec,
+  SinglePageCollection,
 } from "../materializableCollection.ts";
 import { Step } from "../step.ts";
-import { arrayOfLength, isPromiseLike } from "../utils.ts";
+import { arrayOfLength, consume, isPromiseLike } from "../utils.ts";
 import { __ListDeliveryStep } from "./__listDelivery.ts";
 import { AccessStep } from "./access.ts";
 import { ConstantStep } from "./constant.ts";
@@ -273,6 +275,20 @@ export abstract class MaterializableCollectionStep<
     source: MaterializableCollectionSpec<TItem, TData, TMeta>,
     details: ExecutionDetails,
   ) {
+    if (
+      !this.operationPlan.hasIncrementalDelivery &&
+      source.onPrepare === undefined &&
+      source.onClose === undefined &&
+      source.onDestroy === undefined &&
+      source instanceof SinglePageCollection &&
+      source.getFirstPage === SinglePageCollection.prototype.getFirstPage &&
+      source.getData === SinglePageCollection.prototype.getData
+    ) {
+      details.extra._requestContext.throwIfAborted();
+      if (source.count !== details.count)
+        throw new Error("Invalid collection batch length");
+      return details.indexMap((index) => ({ execution: source, index }));
+    }
     let prefixLength = this.prefixLength;
     if (this.prefixVariables !== undefined) {
       const variables = details.extra._requestContext.variableValues;
@@ -331,6 +347,13 @@ export function collectionRows<TItem>(
   );
 }
 
+type SinglePage = SinglePageCollection<any, any, any, any>;
+type SelectionSource = CollectionExecution | SinglePage;
+type SelectionPosition = {
+  readonly execution: SelectionSource;
+  readonly index: number;
+};
+
 // Internal base for the system-created projection steps.
 // eslint-disable-next-line graphile-export/export-subclasses
 abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
@@ -344,16 +367,29 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
   }
 
   protected abstract select(
-    execution: CollectionExecution,
+    execution: SelectionSource,
     details: ExecutionDetails,
   ): PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
 
-  execute(details: ExecutionDetails<[CollectionPosition]>) {
+  execute(
+    details: ExecutionDetails<[SelectionPosition]>,
+  ): PromiseOrDirect<readonly ExecutionResultValue<TValue>[]> {
     const positions = details.values[0];
     const first = positions.at(0).execution;
-    const finishHere =
-      details.extra._bucket.layerPlan === this.getDepOptions(0).step.layerPlan;
-    const read = (execution: CollectionExecution) => {
+    const producer = this.dependencies[0];
+    const finishHere = details.extra._bucket.layerPlan === producer.layerPlan;
+    const read = (execution: SelectionSource) => {
+      if (execution instanceof SinglePageCollection) {
+        details.extra._requestContext.throwIfAborted();
+        const values = this.select(execution, details);
+        if (producer.isSyncAndSafe && isPromiseLike(values)) {
+          consume(values);
+          throw new Error(
+            `${producer} must supply its collection values synchronously`,
+          );
+        }
+        return values;
+      }
       try {
         const values = this.select(execution, details);
         if (isPromiseLike(values)) {
@@ -368,6 +404,7 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
         throw error;
       }
     };
+    if (details.count === 1 && first.count === 1) return read(first);
     // Normally all positions came from the same producer invocation.
     let direct = true;
     let homogeneous = true;
@@ -387,23 +424,30 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
       return isPromiseLike(values) ? values.then(project) : project(values);
     }
     const reads = new Map<
-      CollectionExecution,
+      SelectionSource,
       readonly ExecutionResultValue<TValue>[]
     >();
     const pending: PromiseLike<void>[] = [];
     details.indexForEach((i) => {
       const { execution } = positions.at(i);
       if (reads.has(execution)) return;
-      const values = read(execution);
-      if (isPromiseLike(values)) {
-        reads.set(execution, []);
-        pending.push(
-          values.then((rows) => {
-            reads.set(execution, rows);
-          }),
-        );
-      } else {
-        reads.set(execution, values);
+      const fail = (error: Error) => {
+        reads.set(execution, arrayOfLength(execution.count, flagError(error)));
+      };
+      try {
+        const values = read(execution);
+        if (isPromiseLike(values)) {
+          reads.set(execution, []);
+          pending.push(
+            values.then((rows) => {
+              reads.set(execution, rows);
+            }, fail),
+          );
+        } else {
+          reads.set(execution, values);
+        }
+      } catch (error) {
+        fail(error);
       }
     });
     const project = () =>
@@ -416,7 +460,7 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
 }
 
 export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
-  protected select(execution: CollectionExecution) {
+  protected select(execution: SelectionSource) {
     return arrayOfLength(execution.count, execution.meta);
   }
 }
@@ -471,10 +515,12 @@ export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
   deduplicate(peers: this[]) {
     return peers.filter((peer) => peer.key === this.key);
   }
-  protected select(execution: CollectionExecution) {
-    return execution.readData(this.key) as PromiseOrDirect<
-      readonly ExecutionResultValue<TValue>[]
-    >;
+  protected select(execution: SelectionSource) {
+    return (
+      execution instanceof SinglePageCollection
+        ? execution.getData(this.key)
+        : execution.readData(this.key)
+    ) as PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
   }
 }
 
@@ -497,9 +543,10 @@ export class __RowsStep<TItem> extends CollectionSelectionStep<
   }
 
   protected select(
-    execution: CollectionExecution,
+    execution: SelectionSource,
     details: ExecutionDetails<[CollectionPosition]>,
   ) {
+    if (execution instanceof SinglePageCollection) return execution.rows();
     const scope = details.extra._bucket.sharedState.collectionScope;
     if (this.sharedRows === "full") return execution.fullRows(scope);
     const reader = execution.openReader(

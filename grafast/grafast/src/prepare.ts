@@ -359,6 +359,10 @@ class RequestAbortController {
     return controller.signal;
   }
 
+  throwIfAborted() {
+    if (this.aborted) this.signal.throwIfAborted();
+  }
+
   abort(reason?: unknown): void {
     if (!this.aborted) {
       this.aborted = true;
@@ -397,6 +401,11 @@ class ExecutionRequestTools implements RequestTools {
       args.abortSignal == null
         ? undefined
         : AbortSignal.any([args.abortSignal, abortController.signal]);
+  }
+
+  throwIfAborted() {
+    if (this.combinedSignal !== undefined) this.combinedSignal.throwIfAborted();
+    else this.abortController.throwIfAborted();
   }
 
   // Keep the getter shared across requests so request tools use fast properties.
