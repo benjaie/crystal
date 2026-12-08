@@ -109,23 +109,60 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const maskError = rawMaskError
     ? makeMaskError(rawMaskError)
     : defaultMaskError;
-  const maskPayload = (payload: any) => {
-    if (payload.errors !== undefined) {
-      payload.errors = payload.errors.map(maskError);
-    }
-    for (const group of [payload.incremental, payload.completed]) {
-      if (group !== undefined) {
-        for (const entry of group) {
-          if (entry.errors !== undefined)
-            entry.errors = entry.errors.map(maskError);
+  function maskEntries(entries: readonly any[] | undefined) {
+    let masked: any[] | undefined;
+    if (entries !== undefined) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.errors !== undefined) {
+          masked ??= entries.slice();
+          masked[i] = { ...entry, errors: entry.errors.map(maskError) };
         }
       }
     }
-    return payload;
+    return masked ?? entries;
+  }
+  const maskPayload = (payload: any) => {
+    const incremental = maskEntries(payload.incremental);
+    const completed = maskEntries(payload.completed);
+    if (
+      payload.errors === undefined &&
+      incremental === payload.incremental &&
+      completed === payload.completed
+    )
+      return payload;
+    const masked = { ...payload };
+    if (payload.errors !== undefined)
+      masked.errors = payload.errors.map(maskError);
+    if (incremental !== payload.incremental) masked.incremental = incremental;
+    if (completed !== payload.completed) masked.completed = completed;
+    return masked;
   };
   const maskIterator = (
     result: AsyncGenerator<AsyncExecutionResult>,
   ): AsyncGenerator<AsyncExecutionResult> => {
+    async function invoke(
+      method: "next" | "return" | "throw",
+      args: [] | [any],
+    ) {
+      let ir: IteratorResult<AsyncExecutionResult>;
+      try {
+        ir = await Reflect.apply(result[method], result, args);
+      } catch (reason) {
+        const error =
+          reason instanceof Error
+            ? reason
+            : new Error("Result iterator failed", { cause: reason });
+        throw maskError(
+          error instanceof GraphQLError
+            ? error
+            : new GraphQLError(error.message, { originalError: error }),
+        );
+      }
+      if (ir.value == null) return ir;
+      const value = maskPayload(ir.value);
+      return value === ir.value ? ir : { done: ir.done, value };
+    }
     return {
       [Symbol.asyncIterator]() {
         return this;
@@ -134,21 +171,13 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
         await this.return(undefined);
       },
       return(value) {
-        return result.return(value);
+        return invoke("return", [value]);
       },
       throw(e) {
-        return result.throw(e);
+        return invoke("throw", [e]);
       },
-      async next(...args: any) {
-        const ir = await result.next(...args);
-        if (ir.value != null) {
-          return {
-            done: ir.done,
-            value: maskPayload(ir.value),
-          };
-        } else {
-          return ir;
-        }
+      next(...args) {
+        return invoke("next", args);
       },
     };
   };
