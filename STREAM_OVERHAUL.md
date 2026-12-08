@@ -1149,13 +1149,15 @@ property when gathering the resource so order plugins and the query builder use
 the same decision. A nullable identifier still needs null-aware cursor
 comparisons.
 
-Domain-only nullability needs a policy decision. Codec attribute `notNull`
-combines column and domain declarations. PostgreSQL permits a stored null in a
-column of a non-null domain when the inserted value already has the domain type,
-for example from an empty scalar subquery. A default unique can then contain
-duplicate nulls. For inferred identifiers, prefer a column-level guarantee or
-nulls not distinct in this case. An application that guarantees the domain
-invariant can declare its key an identifier explicitly. See the
+Codec attribute `notNull` combines column and domain declarations. PostgreSQL
+permits a stored null in a column of a non-null domain when the inserted value
+already has the domain type, for example from an empty scalar subquery. A
+default unique can then contain duplicate nulls. Require a column-level
+guarantee or nulls not distinct when inferring an identifier for this case.
+`PgResource.identifiers` contains the qualifying uniques in preference order. A
+plugin can set `isIdentifier` explicitly. An application declaring a key through
+a smart tag, for example on a view, takes responsibility for its uniqueness
+including nulls. See the
 [PostgreSQL domain notes](https://www.postgresql.org/docs/current/sql-createdomain.html#SQL-CREATEDOMAIN-NOTES).
 
 For orders inferred from database metadata, including built-in order plugins
@@ -1172,9 +1174,12 @@ that call `setOrderIsUnique()`, use these rules:
    attributes. Keep the requested ordering first.
 4. If no key establishes a total order over the **actual result**, materialize
    the requested page inside the GMC. Check the scope of a constraint when a
-   query includes inherited rows or multiplies rows in a join. A custom plan
-   explicitly declaring its final order unique takes responsibility for that
-   guarantee.
+   query includes inherited rows, replaces the resource's FROM expression, or
+   multiplies rows in a join. A reconstructed single resource row preserves its
+   identifiers. Built-in order plugins call `setOrderIsUnique("resource")` for a
+   guarantee derived from that resource. A custom plan calling
+   `setOrderIsUnique()` explicitly guarantees uniqueness across its final
+   result.
 
 Distinguish the internal SQL resume tuple from the public GraphQL cursor.
 Preserve existing encodings and digests wherever they identify the same
@@ -1183,6 +1188,15 @@ subsequent GraphQL request, both delivery modes must emit and accept the same
 cursor. An old cursor that identifies several tied rows cannot establish which
 row the client saw. Reject ambiguous cursors and tell the client to restart
 pagination.
+
+When a declared unique cannot identify rows and the result must materialize,
+positional cursors refer to the ordinal in the ordered result. Accepting an
+unambiguous legacy value cursor requires numbering the rows before applying its
+boundary. Filtering by the boundary first would restart the ordinals at 1 and
+could repeat a row on the next request. A subquery is necessary in this case
+because PostgreSQL evaluates window functions after the WHERE clause. Ordering
+among tied rows across requests remains best effort. Resources with no declared
+unique retain their existing public cursor rules.
 
 ### Fetching a page
 
@@ -1196,12 +1210,12 @@ When `targetItemCount` is null, the first SQL page targets 10,000 rows across
 the execution batch and later pages target 50,000. Tests can override these
 targets with `DATAPLAN_PG_FIRST_PAGE_ROWS` and
 `DATAPLAN_PG_CONTINUATION_PAGE_ROWS`. The independent streamed item bucket
-target can be overridden with `GRAFAST_STREAM_BATCH_TARGET`. A finite target supplies the
-requested batch total. For continuation reads, divide that total by the batch
-size and round up to obtain the per-parent limit. With `Infinity`, fetch all
-remaining rows within each parent's pagination bounds, omitting the SQL page
-limit when there is no remaining bound. A presence-only read leaves the first
-SQL page outstanding.
+target can be overridden with `GRAFAST_STREAM_BATCH_TARGET`. A finite target
+supplies the requested batch total. For continuation reads, divide that total by
+the batch size and round up to obtain the per-parent limit. With `Infinity`,
+fetch all remaining rows within each parent's pagination bounds, omitting the
+SQL page limit when there is no remaining bound. A presence-only read leaves the
+first SQL page outstanding.
 
 Combine the connection bounds and the SQL read size in the ordered select for
 each parent. The first item read starts at the user-requested offset. Later
@@ -1282,11 +1296,37 @@ experimental incremental protocol are permitted. PostGraphile's versioning
 policy also permits TypeScript changes in patch releases. Preserve existing
 signatures wherever possible.
 
+Use these migration paths for the experimental APIs:
+
+- Custom incremental list producers extend `MaterializableCollectionStep` and
+  return a spec from `execute()`. Move the first fetch to `getFirstPage()` and
+  return a continuation for later fetches. This replaces the per-entry stream
+  option, `cloneStreams` and the PostgreSQL `executeStream()` cursor API.
+  Gra*fast* owns sharing, backpressure and disposal. Remove distributor tuning
+  settings from the preset.
+- Plan resolvers that only need to detect a streamed field can use
+  `isCurrentFieldStreamed()`. A custom connection handler can implement
+  `setMightStream()` to influence planning. The GMC receives the delivery mode
+  and prefix ceiling through `onPrepare()`.
+- Ordinary steps can yield arrays. Existing list and connection positions
+  collect legacy iterables, with a deprecation warning. Use `iterable($source)`
+  for an explicit adapter. Subscription event sources keep their async iterable
+  interface. Existing PostgreSQL plans can select rows through `.items()` and
+  caller metadata through `.getMeta(key)`.
+- Incremental transport consumers must handle pending IDs, incremental entries
+  and completions. Ordinary GraphQL responses retain their data and errors
+  format. Regenerate exported schemas to capture inferred SQL identifier
+  guarantees where relevant.
+
 Review ordinary query plans and SQL snapshots against `next`. Justify additional
 steps, execution phases, allocations, selected columns, SQL wrappers and
 statements by the correctness requirement or shared GMC operation they serve.
-Remove incidental changes. Distinguish reordered independent statements and
-renumbered aliases from added database work.
+Queue mandatory ordinary PostgreSQL reads together. An ordinary rows selection
+under a native connection whose sole dependency is the producer's synchronous
+meta can join its siblings in the producer's phase. A deferred or conditional
+selection must still be able to skip its read. Remove incidental changes.
+Distinguish reordered independent statements and renumbered aliases from added
+database work.
 
 Benchmark ordinary operations against `main` before shipping. Record both commit
 IDs, runtime and database versions, fixture size, concurrency and sample
@@ -1294,7 +1334,8 @@ dispersion. Use the same queries and data for cold planning, warmed cached
 execution and ordinary request throughput. Count SQL statements and measure
 allocation volume and post-GC retained heap separately. Include flat lists,
 nested connections and a connection selecting only page info. Investigate
-ordinary-path regressions before release.
+ordinary-path regressions before release. See the
+[ordinary query benchmark](./postgraphile/postgraphile/__tests__/streaming/README.md#ordinary-query-benchmark).
 
 ## Acceptance criteria
 
