@@ -54,307 +54,6 @@ select
   __types__."bytea_array"::text as "43",
   __types__."ltree"::text as "44",
   __types__."ltree_array"::text as "45",
-  __post__."id"::text as "46",
-  __post__."headline" as "47",
-  __post_2."id"::text as "48",
-  __post_2."headline" as "49",
-  __frmcdc_compound_type__."a"::text as "50",
-  __frmcdc_compound_type__."b" as "51",
-  __frmcdc_compound_type__."c"::text as "52",
-  __frmcdc_compound_type__."d" as "53",
-  __frmcdc_compound_type__."e"::text as "54",
-  __frmcdc_compound_type__."f"::text as "55",
-  __frmcdc_compound_type__."foo_bar"::text as "56",
-  (not (__frmcdc_compound_type__ is null))::text as "57",
-  (
-    select array[
-      __frmcdc_nested_compound_type__."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type__ is null))::text,
-      __frmcdc_compound_type_2."a"::text,
-      __frmcdc_compound_type_2."b",
-      __frmcdc_compound_type_2."c"::text,
-      __frmcdc_compound_type_2."d",
-      __frmcdc_compound_type_2."e"::text,
-      __frmcdc_compound_type_2."f"::text,
-      __frmcdc_compound_type_2."foo_bar"::text,
-      (not (__frmcdc_compound_type_2 is null))::text,
-      __frmcdc_compound_type_3."a"::text,
-      __frmcdc_compound_type_3."b",
-      __frmcdc_compound_type_3."c"::text,
-      __frmcdc_compound_type_3."d",
-      __frmcdc_compound_type_3."e"::text,
-      __frmcdc_compound_type_3."f"::text,
-      __frmcdc_compound_type_3."foo_bar"::text,
-      (not (__frmcdc_compound_type_3 is null))::text
-    ]::text[]
-    from (select (__types__."nested_compound_type").*) as __frmcdc_nested_compound_type__
-    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
-    on TRUE
-  )::text as "58",
-  (
-    select array[
-      __frmcdc_compound_type_4."a"::text,
-      __frmcdc_compound_type_4."b",
-      __frmcdc_compound_type_4."c"::text,
-      __frmcdc_compound_type_4."d",
-      __frmcdc_compound_type_4."e"::text,
-      __frmcdc_compound_type_4."f"::text,
-      __frmcdc_compound_type_4."foo_bar"::text,
-      (not (__frmcdc_compound_type_4 is null))::text
-    ]::text[]
-    from (select (__types__."nullable_compound_type").*) as __frmcdc_compound_type_4
-  )::text as "59",
-  (
-    select array[
-      __frmcdc_nested_compound_type_2."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type_2 is null))::text,
-      __frmcdc_compound_type_5."a"::text,
-      __frmcdc_compound_type_5."b",
-      __frmcdc_compound_type_5."c"::text,
-      __frmcdc_compound_type_5."d",
-      __frmcdc_compound_type_5."e"::text,
-      __frmcdc_compound_type_5."f"::text,
-      __frmcdc_compound_type_5."foo_bar"::text,
-      (not (__frmcdc_compound_type_5 is null))::text,
-      __frmcdc_compound_type_6."a"::text,
-      __frmcdc_compound_type_6."b",
-      __frmcdc_compound_type_6."c"::text,
-      __frmcdc_compound_type_6."d",
-      __frmcdc_compound_type_6."e"::text,
-      __frmcdc_compound_type_6."f"::text,
-      __frmcdc_compound_type_6."foo_bar"::text,
-      (not (__frmcdc_compound_type_6 is null))::text
-    ]::text[]
-    from (select (__types__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
-    on TRUE
-  )::text as "60"
-from "b"."types" as __types__
-left outer join "a"."post" as __post__
-on (
-/* WHERE becoming ON */ (
-  __post__."id" = __types__."id"
-))
-left outer join "a"."post" as __post_2
-on (
-/* WHERE becoming ON */ (
-  __post_2."id" = __types__."smallint"
-))
-left outer join lateral (select (__types__."compound_type").*) as __frmcdc_compound_type__
-on TRUE
-where (
-  __types__."id" = $1::"int4"
-);
-
-select
-  __type_function_list__."id"::text as "0",
-  __type_function_list__."smallint"::text as "1",
-  __type_function_list__."bigint"::text as "2",
-  __type_function_list__."numeric"::text as "3",
-  __type_function_list__."decimal"::text as "4",
-  __type_function_list__."boolean"::text as "5",
-  __type_function_list__."varchar" as "6",
-  __type_function_list__."enum"::text as "7",
-  __type_function_list__."enum_array"::text as "8",
-  __type_function_list__."domain"::text as "9",
-  __type_function_list__."domain2"::text as "10",
-  __type_function_list__."text_array"::text as "11",
-  __type_function_list__."json"::text as "12",
-  __type_function_list__."jsonb"::text as "13",
-  __type_function_list__."nullable_range"::text as "14",
-  __type_function_list__."numrange"::text as "15",
-  json_build_array(
-    lower_inc(__type_function_list__."daterange"),
-    to_char(lower(__type_function_list__."daterange"), 'YYYY-MM-DD'::text),
-    to_char(upper(__type_function_list__."daterange"), 'YYYY-MM-DD'::text),
-    upper_inc(__type_function_list__."daterange"),
-    isempty(__type_function_list__."daterange")
-  )::text as "16",
-  __type_function_list__."an_int_range"::text as "17",
-  to_char(__type_function_list__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
-  to_char(__type_function_list__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
-  to_char(__type_function_list__."date", 'YYYY-MM-DD'::text) as "20",
-  to_char(date '1970-01-01' + __type_function_list__."time", 'HH24:MI:SS.US'::text) as "21",
-  to_char(date '1970-01-01' + __type_function_list__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
-  to_char(__type_function_list__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
-  array(
-    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
-    from unnest(__type_function_list__."interval_array") __entry__
-  )::text as "24",
-  __type_function_list__."money"::numeric::text as "25",
-  __type_function_list__."point"::text as "26",
-  __type_function_list__."nullablePoint"::text as "27",
-  __type_function_list__."inet"::text as "28",
-  __type_function_list__."cidr"::text as "29",
-  __type_function_list__."macaddr"::text as "30",
-  __type_function_list__."oid"::text as "31",
-  __type_function_list__."regproc"::text as "32",
-  __type_function_list__."regprocedure"::text as "33",
-  __type_function_list__."regoper"::text as "34",
-  __type_function_list__."regoperator"::text as "35",
-  __type_function_list__."regclass"::text as "36",
-  __type_function_list__."regtype"::text as "37",
-  __type_function_list__."regconfig"::text as "38",
-  __type_function_list__."regdictionary"::text as "39",
-  __type_function_list__."text_array_domain"::text as "40",
-  __type_function_list__."int8_array_domain"::text as "41",
-  __type_function_list__."bytea"::text as "42",
-  __type_function_list__."bytea_array"::text as "43",
-  __type_function_list__."ltree"::text as "44",
-  __type_function_list__."ltree_array"::text as "45",
-  __post__."id"::text as "46",
-  __post__."headline" as "47",
-  __post_2."id"::text as "48",
-  __post_2."headline" as "49",
-  __frmcdc_compound_type__."a"::text as "50",
-  __frmcdc_compound_type__."b" as "51",
-  __frmcdc_compound_type__."c"::text as "52",
-  __frmcdc_compound_type__."d" as "53",
-  __frmcdc_compound_type__."e"::text as "54",
-  __frmcdc_compound_type__."f"::text as "55",
-  __frmcdc_compound_type__."foo_bar"::text as "56",
-  (not (__frmcdc_compound_type__ is null))::text as "57",
-  (
-    select array[
-      __frmcdc_nested_compound_type__."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type__ is null))::text,
-      __frmcdc_compound_type_2."a"::text,
-      __frmcdc_compound_type_2."b",
-      __frmcdc_compound_type_2."c"::text,
-      __frmcdc_compound_type_2."d",
-      __frmcdc_compound_type_2."e"::text,
-      __frmcdc_compound_type_2."f"::text,
-      __frmcdc_compound_type_2."foo_bar"::text,
-      (not (__frmcdc_compound_type_2 is null))::text,
-      __frmcdc_compound_type_3."a"::text,
-      __frmcdc_compound_type_3."b",
-      __frmcdc_compound_type_3."c"::text,
-      __frmcdc_compound_type_3."d",
-      __frmcdc_compound_type_3."e"::text,
-      __frmcdc_compound_type_3."f"::text,
-      __frmcdc_compound_type_3."foo_bar"::text,
-      (not (__frmcdc_compound_type_3 is null))::text
-    ]::text[]
-    from (select (__type_function_list__."nested_compound_type").*) as __frmcdc_nested_compound_type__
-    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
-    on TRUE
-  )::text as "58",
-  (
-    select array[
-      __frmcdc_compound_type_4."a"::text,
-      __frmcdc_compound_type_4."b",
-      __frmcdc_compound_type_4."c"::text,
-      __frmcdc_compound_type_4."d",
-      __frmcdc_compound_type_4."e"::text,
-      __frmcdc_compound_type_4."f"::text,
-      __frmcdc_compound_type_4."foo_bar"::text,
-      (not (__frmcdc_compound_type_4 is null))::text
-    ]::text[]
-    from (select (__type_function_list__."nullable_compound_type").*) as __frmcdc_compound_type_4
-  )::text as "59",
-  (
-    select array[
-      __frmcdc_nested_compound_type_2."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type_2 is null))::text,
-      __frmcdc_compound_type_5."a"::text,
-      __frmcdc_compound_type_5."b",
-      __frmcdc_compound_type_5."c"::text,
-      __frmcdc_compound_type_5."d",
-      __frmcdc_compound_type_5."e"::text,
-      __frmcdc_compound_type_5."f"::text,
-      __frmcdc_compound_type_5."foo_bar"::text,
-      (not (__frmcdc_compound_type_5 is null))::text,
-      __frmcdc_compound_type_6."a"::text,
-      __frmcdc_compound_type_6."b",
-      __frmcdc_compound_type_6."c"::text,
-      __frmcdc_compound_type_6."d",
-      __frmcdc_compound_type_6."e"::text,
-      __frmcdc_compound_type_6."f"::text,
-      __frmcdc_compound_type_6."foo_bar"::text,
-      (not (__frmcdc_compound_type_6 is null))::text
-    ]::text[]
-    from (select (__type_function_list__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
-    on TRUE
-  )::text as "60"
-from unnest("b"."type_function_list"()) as __type_function_list__
-left outer join "a"."post" as __post__
-on (
-/* WHERE becoming ON */ (
-  __post__."id" = __type_function_list__."id"
-))
-left outer join "a"."post" as __post_2
-on (
-/* WHERE becoming ON */ (
-  __post_2."id" = __type_function_list__."smallint"
-))
-left outer join lateral (select (__type_function_list__."compound_type").*) as __frmcdc_compound_type__
-on TRUE;
-
-select
-  __types__."id"::text as "0",
-  __types__."smallint"::text as "1",
-  __types__."bigint"::text as "2",
-  __types__."numeric"::text as "3",
-  __types__."decimal"::text as "4",
-  __types__."boolean"::text as "5",
-  __types__."varchar" as "6",
-  __types__."enum"::text as "7",
-  __types__."enum_array"::text as "8",
-  __types__."domain"::text as "9",
-  __types__."domain2"::text as "10",
-  __types__."text_array"::text as "11",
-  __types__."json"::text as "12",
-  __types__."jsonb"::text as "13",
-  __types__."nullable_range"::text as "14",
-  __types__."numrange"::text as "15",
-  json_build_array(
-    lower_inc(__types__."daterange"),
-    to_char(lower(__types__."daterange"), 'YYYY-MM-DD'::text),
-    to_char(upper(__types__."daterange"), 'YYYY-MM-DD'::text),
-    upper_inc(__types__."daterange"),
-    isempty(__types__."daterange")
-  )::text as "16",
-  __types__."an_int_range"::text as "17",
-  to_char(__types__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
-  to_char(__types__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
-  to_char(__types__."date", 'YYYY-MM-DD'::text) as "20",
-  to_char(date '1970-01-01' + __types__."time", 'HH24:MI:SS.US'::text) as "21",
-  to_char(date '1970-01-01' + __types__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
-  to_char(__types__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
-  array(
-    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
-    from unnest(__types__."interval_array") __entry__
-  )::text as "24",
-  __types__."money"::numeric::text as "25",
-  __types__."point"::text as "26",
-  __types__."nullablePoint"::text as "27",
-  __types__."inet"::text as "28",
-  __types__."cidr"::text as "29",
-  __types__."macaddr"::text as "30",
-  __types__."oid"::text as "31",
-  __types__."regproc"::text as "32",
-  __types__."regprocedure"::text as "33",
-  __types__."regoper"::text as "34",
-  __types__."regoperator"::text as "35",
-  __types__."regclass"::text as "36",
-  __types__."regtype"::text as "37",
-  __types__."regconfig"::text as "38",
-  __types__."regdictionary"::text as "39",
-  __types__."text_array_domain"::text as "40",
-  __types__."int8_array_domain"::text as "41",
-  __types__."bytea"::text as "42",
-  __types__."bytea_array"::text as "43",
-  __types__."ltree"::text as "44",
-  __types__."ltree_array"::text as "45",
   array(
     select to_char(__entry_2, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
     from unnest(__types__."interval_array") __entry_2
@@ -552,6 +251,304 @@ on (
 left outer join lateral (select (__types__."compound_type").*) as __frmcdc_compound_type__
 on TRUE
 order by __types__."id" asc;
+
+select
+  __type_function__."id"::text as "0",
+  __type_function__."smallint"::text as "1",
+  __type_function__."bigint"::text as "2",
+  __type_function__."numeric"::text as "3",
+  __type_function__."decimal"::text as "4",
+  __type_function__."boolean"::text as "5",
+  __type_function__."varchar" as "6",
+  __type_function__."enum"::text as "7",
+  __type_function__."enum_array"::text as "8",
+  __type_function__."domain"::text as "9",
+  __type_function__."domain2"::text as "10",
+  __type_function__."text_array"::text as "11",
+  __type_function__."json"::text as "12",
+  __type_function__."jsonb"::text as "13",
+  __type_function__."nullable_range"::text as "14",
+  __type_function__."numrange"::text as "15",
+  json_build_array(
+    lower_inc(__type_function__."daterange"),
+    to_char(lower(__type_function__."daterange"), 'YYYY-MM-DD'::text),
+    to_char(upper(__type_function__."daterange"), 'YYYY-MM-DD'::text),
+    upper_inc(__type_function__."daterange"),
+    isempty(__type_function__."daterange")
+  )::text as "16",
+  __type_function__."an_int_range"::text as "17",
+  to_char(__type_function__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
+  to_char(__type_function__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
+  to_char(__type_function__."date", 'YYYY-MM-DD'::text) as "20",
+  to_char(date '1970-01-01' + __type_function__."time", 'HH24:MI:SS.US'::text) as "21",
+  to_char(date '1970-01-01' + __type_function__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
+  to_char(__type_function__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
+  array(
+    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
+    from unnest(__type_function__."interval_array") __entry__
+  )::text as "24",
+  __type_function__."money"::numeric::text as "25",
+  __type_function__."point"::text as "26",
+  __type_function__."nullablePoint"::text as "27",
+  __type_function__."inet"::text as "28",
+  __type_function__."cidr"::text as "29",
+  __type_function__."macaddr"::text as "30",
+  __type_function__."oid"::text as "31",
+  __type_function__."regproc"::text as "32",
+  __type_function__."regprocedure"::text as "33",
+  __type_function__."regoper"::text as "34",
+  __type_function__."regoperator"::text as "35",
+  __type_function__."regclass"::text as "36",
+  __type_function__."regtype"::text as "37",
+  __type_function__."regconfig"::text as "38",
+  __type_function__."regdictionary"::text as "39",
+  __type_function__."text_array_domain"::text as "40",
+  __type_function__."int8_array_domain"::text as "41",
+  __type_function__."bytea"::text as "42",
+  __type_function__."bytea_array"::text as "43",
+  __type_function__."ltree"::text as "44",
+  __type_function__."ltree_array"::text as "45",
+  __post__."id"::text as "46",
+  __post__."headline" as "47",
+  __post_2."id"::text as "48",
+  __post_2."headline" as "49",
+  __frmcdc_compound_type__."a"::text as "50",
+  __frmcdc_compound_type__."b" as "51",
+  __frmcdc_compound_type__."c"::text as "52",
+  __frmcdc_compound_type__."d" as "53",
+  __frmcdc_compound_type__."e"::text as "54",
+  __frmcdc_compound_type__."f"::text as "55",
+  __frmcdc_compound_type__."foo_bar"::text as "56",
+  (not (__frmcdc_compound_type__ is null))::text as "57",
+  (
+    select array[
+      __frmcdc_nested_compound_type__."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type__ is null))::text,
+      __frmcdc_compound_type_2."a"::text,
+      __frmcdc_compound_type_2."b",
+      __frmcdc_compound_type_2."c"::text,
+      __frmcdc_compound_type_2."d",
+      __frmcdc_compound_type_2."e"::text,
+      __frmcdc_compound_type_2."f"::text,
+      __frmcdc_compound_type_2."foo_bar"::text,
+      (not (__frmcdc_compound_type_2 is null))::text,
+      __frmcdc_compound_type_3."a"::text,
+      __frmcdc_compound_type_3."b",
+      __frmcdc_compound_type_3."c"::text,
+      __frmcdc_compound_type_3."d",
+      __frmcdc_compound_type_3."e"::text,
+      __frmcdc_compound_type_3."f"::text,
+      __frmcdc_compound_type_3."foo_bar"::text,
+      (not (__frmcdc_compound_type_3 is null))::text
+    ]::text[]
+    from (select (__type_function__."nested_compound_type").*) as __frmcdc_nested_compound_type__
+    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
+    on TRUE
+  )::text as "58",
+  (
+    select array[
+      __frmcdc_compound_type_4."a"::text,
+      __frmcdc_compound_type_4."b",
+      __frmcdc_compound_type_4."c"::text,
+      __frmcdc_compound_type_4."d",
+      __frmcdc_compound_type_4."e"::text,
+      __frmcdc_compound_type_4."f"::text,
+      __frmcdc_compound_type_4."foo_bar"::text,
+      (not (__frmcdc_compound_type_4 is null))::text
+    ]::text[]
+    from (select (__type_function__."nullable_compound_type").*) as __frmcdc_compound_type_4
+  )::text as "59",
+  (
+    select array[
+      __frmcdc_nested_compound_type_2."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type_2 is null))::text,
+      __frmcdc_compound_type_5."a"::text,
+      __frmcdc_compound_type_5."b",
+      __frmcdc_compound_type_5."c"::text,
+      __frmcdc_compound_type_5."d",
+      __frmcdc_compound_type_5."e"::text,
+      __frmcdc_compound_type_5."f"::text,
+      __frmcdc_compound_type_5."foo_bar"::text,
+      (not (__frmcdc_compound_type_5 is null))::text,
+      __frmcdc_compound_type_6."a"::text,
+      __frmcdc_compound_type_6."b",
+      __frmcdc_compound_type_6."c"::text,
+      __frmcdc_compound_type_6."d",
+      __frmcdc_compound_type_6."e"::text,
+      __frmcdc_compound_type_6."f"::text,
+      __frmcdc_compound_type_6."foo_bar"::text,
+      (not (__frmcdc_compound_type_6 is null))::text
+    ]::text[]
+    from (select (__type_function__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
+    on TRUE
+  )::text as "60"
+from "b"."type_function"($1::"int4") as __type_function__
+left outer join "a"."post" as __post__
+on (
+/* WHERE becoming ON */ (
+  __post__."id" = __type_function__."id"
+))
+left outer join "a"."post" as __post_2
+on (
+/* WHERE becoming ON */ (
+  __post_2."id" = __type_function__."smallint"
+))
+left outer join lateral (select (__type_function__."compound_type").*) as __frmcdc_compound_type__
+on TRUE;
+
+select
+  __type_function_list__."id"::text as "0",
+  __type_function_list__."smallint"::text as "1",
+  __type_function_list__."bigint"::text as "2",
+  __type_function_list__."numeric"::text as "3",
+  __type_function_list__."decimal"::text as "4",
+  __type_function_list__."boolean"::text as "5",
+  __type_function_list__."varchar" as "6",
+  __type_function_list__."enum"::text as "7",
+  __type_function_list__."enum_array"::text as "8",
+  __type_function_list__."domain"::text as "9",
+  __type_function_list__."domain2"::text as "10",
+  __type_function_list__."text_array"::text as "11",
+  __type_function_list__."json"::text as "12",
+  __type_function_list__."jsonb"::text as "13",
+  __type_function_list__."nullable_range"::text as "14",
+  __type_function_list__."numrange"::text as "15",
+  json_build_array(
+    lower_inc(__type_function_list__."daterange"),
+    to_char(lower(__type_function_list__."daterange"), 'YYYY-MM-DD'::text),
+    to_char(upper(__type_function_list__."daterange"), 'YYYY-MM-DD'::text),
+    upper_inc(__type_function_list__."daterange"),
+    isempty(__type_function_list__."daterange")
+  )::text as "16",
+  __type_function_list__."an_int_range"::text as "17",
+  to_char(__type_function_list__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
+  to_char(__type_function_list__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
+  to_char(__type_function_list__."date", 'YYYY-MM-DD'::text) as "20",
+  to_char(date '1970-01-01' + __type_function_list__."time", 'HH24:MI:SS.US'::text) as "21",
+  to_char(date '1970-01-01' + __type_function_list__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
+  to_char(__type_function_list__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
+  array(
+    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
+    from unnest(__type_function_list__."interval_array") __entry__
+  )::text as "24",
+  __type_function_list__."money"::numeric::text as "25",
+  __type_function_list__."point"::text as "26",
+  __type_function_list__."nullablePoint"::text as "27",
+  __type_function_list__."inet"::text as "28",
+  __type_function_list__."cidr"::text as "29",
+  __type_function_list__."macaddr"::text as "30",
+  __type_function_list__."oid"::text as "31",
+  __type_function_list__."regproc"::text as "32",
+  __type_function_list__."regprocedure"::text as "33",
+  __type_function_list__."regoper"::text as "34",
+  __type_function_list__."regoperator"::text as "35",
+  __type_function_list__."regclass"::text as "36",
+  __type_function_list__."regtype"::text as "37",
+  __type_function_list__."regconfig"::text as "38",
+  __type_function_list__."regdictionary"::text as "39",
+  __type_function_list__."text_array_domain"::text as "40",
+  __type_function_list__."int8_array_domain"::text as "41",
+  __type_function_list__."bytea"::text as "42",
+  __type_function_list__."bytea_array"::text as "43",
+  __type_function_list__."ltree"::text as "44",
+  __type_function_list__."ltree_array"::text as "45",
+  __post__."id"::text as "46",
+  __post__."headline" as "47",
+  __post_2."id"::text as "48",
+  __post_2."headline" as "49",
+  __frmcdc_compound_type__."a"::text as "50",
+  __frmcdc_compound_type__."b" as "51",
+  __frmcdc_compound_type__."c"::text as "52",
+  __frmcdc_compound_type__."d" as "53",
+  __frmcdc_compound_type__."e"::text as "54",
+  __frmcdc_compound_type__."f"::text as "55",
+  __frmcdc_compound_type__."foo_bar"::text as "56",
+  (not (__frmcdc_compound_type__ is null))::text as "57",
+  (
+    select array[
+      __frmcdc_nested_compound_type__."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type__ is null))::text,
+      __frmcdc_compound_type_2."a"::text,
+      __frmcdc_compound_type_2."b",
+      __frmcdc_compound_type_2."c"::text,
+      __frmcdc_compound_type_2."d",
+      __frmcdc_compound_type_2."e"::text,
+      __frmcdc_compound_type_2."f"::text,
+      __frmcdc_compound_type_2."foo_bar"::text,
+      (not (__frmcdc_compound_type_2 is null))::text,
+      __frmcdc_compound_type_3."a"::text,
+      __frmcdc_compound_type_3."b",
+      __frmcdc_compound_type_3."c"::text,
+      __frmcdc_compound_type_3."d",
+      __frmcdc_compound_type_3."e"::text,
+      __frmcdc_compound_type_3."f"::text,
+      __frmcdc_compound_type_3."foo_bar"::text,
+      (not (__frmcdc_compound_type_3 is null))::text
+    ]::text[]
+    from (select (__type_function_list__."nested_compound_type").*) as __frmcdc_nested_compound_type__
+    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
+    on TRUE
+  )::text as "58",
+  (
+    select array[
+      __frmcdc_compound_type_4."a"::text,
+      __frmcdc_compound_type_4."b",
+      __frmcdc_compound_type_4."c"::text,
+      __frmcdc_compound_type_4."d",
+      __frmcdc_compound_type_4."e"::text,
+      __frmcdc_compound_type_4."f"::text,
+      __frmcdc_compound_type_4."foo_bar"::text,
+      (not (__frmcdc_compound_type_4 is null))::text
+    ]::text[]
+    from (select (__type_function_list__."nullable_compound_type").*) as __frmcdc_compound_type_4
+  )::text as "59",
+  (
+    select array[
+      __frmcdc_nested_compound_type_2."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type_2 is null))::text,
+      __frmcdc_compound_type_5."a"::text,
+      __frmcdc_compound_type_5."b",
+      __frmcdc_compound_type_5."c"::text,
+      __frmcdc_compound_type_5."d",
+      __frmcdc_compound_type_5."e"::text,
+      __frmcdc_compound_type_5."f"::text,
+      __frmcdc_compound_type_5."foo_bar"::text,
+      (not (__frmcdc_compound_type_5 is null))::text,
+      __frmcdc_compound_type_6."a"::text,
+      __frmcdc_compound_type_6."b",
+      __frmcdc_compound_type_6."c"::text,
+      __frmcdc_compound_type_6."d",
+      __frmcdc_compound_type_6."e"::text,
+      __frmcdc_compound_type_6."f"::text,
+      __frmcdc_compound_type_6."foo_bar"::text,
+      (not (__frmcdc_compound_type_6 is null))::text
+    ]::text[]
+    from (select (__type_function_list__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
+    on TRUE
+  )::text as "60"
+from unnest("b"."type_function_list"()) as __type_function_list__
+left outer join "a"."post" as __post__
+on (
+/* WHERE becoming ON */ (
+  __post__."id" = __type_function_list__."id"
+))
+left outer join "a"."post" as __post_2
+on (
+/* WHERE becoming ON */ (
+  __post_2."id" = __type_function_list__."smallint"
+))
+left outer join lateral (select (__type_function_list__."compound_type").*) as __frmcdc_compound_type__
+on TRUE;
 
 select
   __type_function_connection__."id"::text as "0",
@@ -769,305 +766,6 @@ left outer join lateral (select (__type_function_connection__."compound_type").*
 on TRUE
 left outer join lateral (select (__type_function_connection__."nullable_compound_type").*) as __frmcdc_compound_type_4
 on TRUE;
-
-select
-  __type_function__."id"::text as "0",
-  __type_function__."smallint"::text as "1",
-  __type_function__."bigint"::text as "2",
-  __type_function__."numeric"::text as "3",
-  __type_function__."decimal"::text as "4",
-  __type_function__."boolean"::text as "5",
-  __type_function__."varchar" as "6",
-  __type_function__."enum"::text as "7",
-  __type_function__."enum_array"::text as "8",
-  __type_function__."domain"::text as "9",
-  __type_function__."domain2"::text as "10",
-  __type_function__."text_array"::text as "11",
-  __type_function__."json"::text as "12",
-  __type_function__."jsonb"::text as "13",
-  __type_function__."nullable_range"::text as "14",
-  __type_function__."numrange"::text as "15",
-  json_build_array(
-    lower_inc(__type_function__."daterange"),
-    to_char(lower(__type_function__."daterange"), 'YYYY-MM-DD'::text),
-    to_char(upper(__type_function__."daterange"), 'YYYY-MM-DD'::text),
-    upper_inc(__type_function__."daterange"),
-    isempty(__type_function__."daterange")
-  )::text as "16",
-  __type_function__."an_int_range"::text as "17",
-  to_char(__type_function__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
-  to_char(__type_function__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
-  to_char(__type_function__."date", 'YYYY-MM-DD'::text) as "20",
-  to_char(date '1970-01-01' + __type_function__."time", 'HH24:MI:SS.US'::text) as "21",
-  to_char(date '1970-01-01' + __type_function__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
-  to_char(__type_function__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
-  array(
-    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
-    from unnest(__type_function__."interval_array") __entry__
-  )::text as "24",
-  __type_function__."money"::numeric::text as "25",
-  __type_function__."point"::text as "26",
-  __type_function__."nullablePoint"::text as "27",
-  __type_function__."inet"::text as "28",
-  __type_function__."cidr"::text as "29",
-  __type_function__."macaddr"::text as "30",
-  __type_function__."oid"::text as "31",
-  __type_function__."regproc"::text as "32",
-  __type_function__."regprocedure"::text as "33",
-  __type_function__."regoper"::text as "34",
-  __type_function__."regoperator"::text as "35",
-  __type_function__."regclass"::text as "36",
-  __type_function__."regtype"::text as "37",
-  __type_function__."regconfig"::text as "38",
-  __type_function__."regdictionary"::text as "39",
-  __type_function__."text_array_domain"::text as "40",
-  __type_function__."int8_array_domain"::text as "41",
-  __type_function__."bytea"::text as "42",
-  __type_function__."bytea_array"::text as "43",
-  __type_function__."ltree"::text as "44",
-  __type_function__."ltree_array"::text as "45",
-  __post__."id"::text as "46",
-  __post__."headline" as "47",
-  __post_2."id"::text as "48",
-  __post_2."headline" as "49",
-  __frmcdc_compound_type__."a"::text as "50",
-  __frmcdc_compound_type__."b" as "51",
-  __frmcdc_compound_type__."c"::text as "52",
-  __frmcdc_compound_type__."d" as "53",
-  __frmcdc_compound_type__."e"::text as "54",
-  __frmcdc_compound_type__."f"::text as "55",
-  __frmcdc_compound_type__."foo_bar"::text as "56",
-  (not (__frmcdc_compound_type__ is null))::text as "57",
-  (
-    select array[
-      __frmcdc_nested_compound_type__."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type__ is null))::text,
-      __frmcdc_compound_type_2."a"::text,
-      __frmcdc_compound_type_2."b",
-      __frmcdc_compound_type_2."c"::text,
-      __frmcdc_compound_type_2."d",
-      __frmcdc_compound_type_2."e"::text,
-      __frmcdc_compound_type_2."f"::text,
-      __frmcdc_compound_type_2."foo_bar"::text,
-      (not (__frmcdc_compound_type_2 is null))::text,
-      __frmcdc_compound_type_3."a"::text,
-      __frmcdc_compound_type_3."b",
-      __frmcdc_compound_type_3."c"::text,
-      __frmcdc_compound_type_3."d",
-      __frmcdc_compound_type_3."e"::text,
-      __frmcdc_compound_type_3."f"::text,
-      __frmcdc_compound_type_3."foo_bar"::text,
-      (not (__frmcdc_compound_type_3 is null))::text
-    ]::text[]
-    from (select (__type_function__."nested_compound_type").*) as __frmcdc_nested_compound_type__
-    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
-    on TRUE
-  )::text as "58",
-  (
-    select array[
-      __frmcdc_compound_type_4."a"::text,
-      __frmcdc_compound_type_4."b",
-      __frmcdc_compound_type_4."c"::text,
-      __frmcdc_compound_type_4."d",
-      __frmcdc_compound_type_4."e"::text,
-      __frmcdc_compound_type_4."f"::text,
-      __frmcdc_compound_type_4."foo_bar"::text,
-      (not (__frmcdc_compound_type_4 is null))::text
-    ]::text[]
-    from (select (__type_function__."nullable_compound_type").*) as __frmcdc_compound_type_4
-  )::text as "59",
-  (
-    select array[
-      __frmcdc_nested_compound_type_2."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type_2 is null))::text,
-      __frmcdc_compound_type_5."a"::text,
-      __frmcdc_compound_type_5."b",
-      __frmcdc_compound_type_5."c"::text,
-      __frmcdc_compound_type_5."d",
-      __frmcdc_compound_type_5."e"::text,
-      __frmcdc_compound_type_5."f"::text,
-      __frmcdc_compound_type_5."foo_bar"::text,
-      (not (__frmcdc_compound_type_5 is null))::text,
-      __frmcdc_compound_type_6."a"::text,
-      __frmcdc_compound_type_6."b",
-      __frmcdc_compound_type_6."c"::text,
-      __frmcdc_compound_type_6."d",
-      __frmcdc_compound_type_6."e"::text,
-      __frmcdc_compound_type_6."f"::text,
-      __frmcdc_compound_type_6."foo_bar"::text,
-      (not (__frmcdc_compound_type_6 is null))::text
-    ]::text[]
-    from (select (__type_function__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
-    on TRUE
-  )::text as "60"
-from "b"."type_function"($1::"int4") as __type_function__
-left outer join "a"."post" as __post__
-on (
-/* WHERE becoming ON */ (
-  __post__."id" = __type_function__."id"
-))
-left outer join "a"."post" as __post_2
-on (
-/* WHERE becoming ON */ (
-  __post_2."id" = __type_function__."smallint"
-))
-left outer join lateral (select (__type_function__."compound_type").*) as __frmcdc_compound_type__
-on TRUE;
-
-select
-  __types__."id"::text as "0",
-  __types__."smallint"::text as "1",
-  __types__."bigint"::text as "2",
-  __types__."numeric"::text as "3",
-  __types__."decimal"::text as "4",
-  __types__."boolean"::text as "5",
-  __types__."varchar" as "6",
-  __types__."enum"::text as "7",
-  __types__."enum_array"::text as "8",
-  __types__."domain"::text as "9",
-  __types__."domain2"::text as "10",
-  __types__."text_array"::text as "11",
-  __types__."json"::text as "12",
-  __types__."jsonb"::text as "13",
-  __types__."nullable_range"::text as "14",
-  __types__."numrange"::text as "15",
-  json_build_array(
-    lower_inc(__types__."daterange"),
-    to_char(lower(__types__."daterange"), 'YYYY-MM-DD'::text),
-    to_char(upper(__types__."daterange"), 'YYYY-MM-DD'::text),
-    upper_inc(__types__."daterange"),
-    isempty(__types__."daterange")
-  )::text as "16",
-  __types__."an_int_range"::text as "17",
-  to_char(__types__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
-  to_char(__types__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
-  to_char(__types__."date", 'YYYY-MM-DD'::text) as "20",
-  to_char(date '1970-01-01' + __types__."time", 'HH24:MI:SS.US'::text) as "21",
-  to_char(date '1970-01-01' + __types__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
-  to_char(__types__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
-  array(
-    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
-    from unnest(__types__."interval_array") __entry__
-  )::text as "24",
-  __types__."money"::numeric::text as "25",
-  __types__."point"::text as "26",
-  __types__."nullablePoint"::text as "27",
-  __types__."inet"::text as "28",
-  __types__."cidr"::text as "29",
-  __types__."macaddr"::text as "30",
-  __types__."oid"::text as "31",
-  __types__."regproc"::text as "32",
-  __types__."regprocedure"::text as "33",
-  __types__."regoper"::text as "34",
-  __types__."regoperator"::text as "35",
-  __types__."regclass"::text as "36",
-  __types__."regtype"::text as "37",
-  __types__."regconfig"::text as "38",
-  __types__."regdictionary"::text as "39",
-  __types__."text_array_domain"::text as "40",
-  __types__."int8_array_domain"::text as "41",
-  __types__."bytea"::text as "42",
-  __types__."bytea_array"::text as "43",
-  __types__."ltree"::text as "44",
-  __types__."ltree_array"::text as "45",
-  __post__."id"::text as "46",
-  __post__."headline" as "47",
-  __post_2."id"::text as "48",
-  __post_2."headline" as "49",
-  __frmcdc_compound_type__."a"::text as "50",
-  __frmcdc_compound_type__."b" as "51",
-  __frmcdc_compound_type__."c"::text as "52",
-  __frmcdc_compound_type__."d" as "53",
-  __frmcdc_compound_type__."e"::text as "54",
-  __frmcdc_compound_type__."f"::text as "55",
-  __frmcdc_compound_type__."foo_bar"::text as "56",
-  (not (__frmcdc_compound_type__ is null))::text as "57",
-  (
-    select array[
-      __frmcdc_nested_compound_type__."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type__ is null))::text,
-      __frmcdc_compound_type_2."a"::text,
-      __frmcdc_compound_type_2."b",
-      __frmcdc_compound_type_2."c"::text,
-      __frmcdc_compound_type_2."d",
-      __frmcdc_compound_type_2."e"::text,
-      __frmcdc_compound_type_2."f"::text,
-      __frmcdc_compound_type_2."foo_bar"::text,
-      (not (__frmcdc_compound_type_2 is null))::text,
-      __frmcdc_compound_type_3."a"::text,
-      __frmcdc_compound_type_3."b",
-      __frmcdc_compound_type_3."c"::text,
-      __frmcdc_compound_type_3."d",
-      __frmcdc_compound_type_3."e"::text,
-      __frmcdc_compound_type_3."f"::text,
-      __frmcdc_compound_type_3."foo_bar"::text,
-      (not (__frmcdc_compound_type_3 is null))::text
-    ]::text[]
-    from (select (__types__."nested_compound_type").*) as __frmcdc_nested_compound_type__
-    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
-    on TRUE
-  )::text as "58",
-  (
-    select array[
-      __frmcdc_compound_type_4."a"::text,
-      __frmcdc_compound_type_4."b",
-      __frmcdc_compound_type_4."c"::text,
-      __frmcdc_compound_type_4."d",
-      __frmcdc_compound_type_4."e"::text,
-      __frmcdc_compound_type_4."f"::text,
-      __frmcdc_compound_type_4."foo_bar"::text,
-      (not (__frmcdc_compound_type_4 is null))::text
-    ]::text[]
-    from (select (__types__."nullable_compound_type").*) as __frmcdc_compound_type_4
-  )::text as "59",
-  (
-    select array[
-      __frmcdc_nested_compound_type_2."baz_buz"::text,
-      (not (__frmcdc_nested_compound_type_2 is null))::text,
-      __frmcdc_compound_type_5."a"::text,
-      __frmcdc_compound_type_5."b",
-      __frmcdc_compound_type_5."c"::text,
-      __frmcdc_compound_type_5."d",
-      __frmcdc_compound_type_5."e"::text,
-      __frmcdc_compound_type_5."f"::text,
-      __frmcdc_compound_type_5."foo_bar"::text,
-      (not (__frmcdc_compound_type_5 is null))::text,
-      __frmcdc_compound_type_6."a"::text,
-      __frmcdc_compound_type_6."b",
-      __frmcdc_compound_type_6."c"::text,
-      __frmcdc_compound_type_6."d",
-      __frmcdc_compound_type_6."e"::text,
-      __frmcdc_compound_type_6."f"::text,
-      __frmcdc_compound_type_6."foo_bar"::text,
-      (not (__frmcdc_compound_type_6 is null))::text
-    ]::text[]
-    from (select (__types__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
-    on TRUE
-    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
-    on TRUE
-  )::text as "60"
-from "b"."types" as __types__
-left outer join "a"."post" as __post__
-on (
-/* WHERE becoming ON */ (
-  __post__."id" = __types__."id"
-))
-left outer join "a"."post" as __post_2
-on (
-/* WHERE becoming ON */ (
-  __post_2."id" = __types__."smallint"
-))
-left outer join lateral (select (__types__."compound_type").*) as __frmcdc_compound_type__
-on TRUE
-order by __types__."id" asc;
 
 select
   __person__."id"::text as "0",
@@ -2034,6 +1732,308 @@ select
 from "a"."post" as __post__
 where (
   __post__."id" = $1::"int4"
+);
+
+select
+  __types__."id"::text as "0",
+  __types__."smallint"::text as "1",
+  __types__."bigint"::text as "2",
+  __types__."numeric"::text as "3",
+  __types__."decimal"::text as "4",
+  __types__."boolean"::text as "5",
+  __types__."varchar" as "6",
+  __types__."enum"::text as "7",
+  __types__."enum_array"::text as "8",
+  __types__."domain"::text as "9",
+  __types__."domain2"::text as "10",
+  __types__."text_array"::text as "11",
+  __types__."json"::text as "12",
+  __types__."jsonb"::text as "13",
+  __types__."nullable_range"::text as "14",
+  __types__."numrange"::text as "15",
+  json_build_array(
+    lower_inc(__types__."daterange"),
+    to_char(lower(__types__."daterange"), 'YYYY-MM-DD'::text),
+    to_char(upper(__types__."daterange"), 'YYYY-MM-DD'::text),
+    upper_inc(__types__."daterange"),
+    isempty(__types__."daterange")
+  )::text as "16",
+  __types__."an_int_range"::text as "17",
+  to_char(__types__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
+  to_char(__types__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
+  to_char(__types__."date", 'YYYY-MM-DD'::text) as "20",
+  to_char(date '1970-01-01' + __types__."time", 'HH24:MI:SS.US'::text) as "21",
+  to_char(date '1970-01-01' + __types__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
+  to_char(__types__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
+  array(
+    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
+    from unnest(__types__."interval_array") __entry__
+  )::text as "24",
+  __types__."money"::numeric::text as "25",
+  __types__."point"::text as "26",
+  __types__."nullablePoint"::text as "27",
+  __types__."inet"::text as "28",
+  __types__."cidr"::text as "29",
+  __types__."macaddr"::text as "30",
+  __types__."oid"::text as "31",
+  __types__."regproc"::text as "32",
+  __types__."regprocedure"::text as "33",
+  __types__."regoper"::text as "34",
+  __types__."regoperator"::text as "35",
+  __types__."regclass"::text as "36",
+  __types__."regtype"::text as "37",
+  __types__."regconfig"::text as "38",
+  __types__."regdictionary"::text as "39",
+  __types__."text_array_domain"::text as "40",
+  __types__."int8_array_domain"::text as "41",
+  __types__."bytea"::text as "42",
+  __types__."bytea_array"::text as "43",
+  __types__."ltree"::text as "44",
+  __types__."ltree_array"::text as "45",
+  __post__."id"::text as "46",
+  __post__."headline" as "47",
+  __post_2."id"::text as "48",
+  __post_2."headline" as "49",
+  __frmcdc_compound_type__."a"::text as "50",
+  __frmcdc_compound_type__."b" as "51",
+  __frmcdc_compound_type__."c"::text as "52",
+  __frmcdc_compound_type__."d" as "53",
+  __frmcdc_compound_type__."e"::text as "54",
+  __frmcdc_compound_type__."f"::text as "55",
+  __frmcdc_compound_type__."foo_bar"::text as "56",
+  (not (__frmcdc_compound_type__ is null))::text as "57",
+  (
+    select array[
+      __frmcdc_nested_compound_type__."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type__ is null))::text,
+      __frmcdc_compound_type_2."a"::text,
+      __frmcdc_compound_type_2."b",
+      __frmcdc_compound_type_2."c"::text,
+      __frmcdc_compound_type_2."d",
+      __frmcdc_compound_type_2."e"::text,
+      __frmcdc_compound_type_2."f"::text,
+      __frmcdc_compound_type_2."foo_bar"::text,
+      (not (__frmcdc_compound_type_2 is null))::text,
+      __frmcdc_compound_type_3."a"::text,
+      __frmcdc_compound_type_3."b",
+      __frmcdc_compound_type_3."c"::text,
+      __frmcdc_compound_type_3."d",
+      __frmcdc_compound_type_3."e"::text,
+      __frmcdc_compound_type_3."f"::text,
+      __frmcdc_compound_type_3."foo_bar"::text,
+      (not (__frmcdc_compound_type_3 is null))::text
+    ]::text[]
+    from (select (__types__."nested_compound_type").*) as __frmcdc_nested_compound_type__
+    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
+    on TRUE
+  )::text as "58",
+  (
+    select array[
+      __frmcdc_compound_type_4."a"::text,
+      __frmcdc_compound_type_4."b",
+      __frmcdc_compound_type_4."c"::text,
+      __frmcdc_compound_type_4."d",
+      __frmcdc_compound_type_4."e"::text,
+      __frmcdc_compound_type_4."f"::text,
+      __frmcdc_compound_type_4."foo_bar"::text,
+      (not (__frmcdc_compound_type_4 is null))::text
+    ]::text[]
+    from (select (__types__."nullable_compound_type").*) as __frmcdc_compound_type_4
+  )::text as "59",
+  (
+    select array[
+      __frmcdc_nested_compound_type_2."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type_2 is null))::text,
+      __frmcdc_compound_type_5."a"::text,
+      __frmcdc_compound_type_5."b",
+      __frmcdc_compound_type_5."c"::text,
+      __frmcdc_compound_type_5."d",
+      __frmcdc_compound_type_5."e"::text,
+      __frmcdc_compound_type_5."f"::text,
+      __frmcdc_compound_type_5."foo_bar"::text,
+      (not (__frmcdc_compound_type_5 is null))::text,
+      __frmcdc_compound_type_6."a"::text,
+      __frmcdc_compound_type_6."b",
+      __frmcdc_compound_type_6."c"::text,
+      __frmcdc_compound_type_6."d",
+      __frmcdc_compound_type_6."e"::text,
+      __frmcdc_compound_type_6."f"::text,
+      __frmcdc_compound_type_6."foo_bar"::text,
+      (not (__frmcdc_compound_type_6 is null))::text
+    ]::text[]
+    from (select (__types__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
+    on TRUE
+  )::text as "60"
+from "b"."types" as __types__
+left outer join "a"."post" as __post__
+on (
+/* WHERE becoming ON */ (
+  __post__."id" = __types__."id"
+))
+left outer join "a"."post" as __post_2
+on (
+/* WHERE becoming ON */ (
+  __post_2."id" = __types__."smallint"
+))
+left outer join lateral (select (__types__."compound_type").*) as __frmcdc_compound_type__
+on TRUE
+order by __types__."id" asc;
+
+select
+  __types__."id"::text as "0",
+  __types__."smallint"::text as "1",
+  __types__."bigint"::text as "2",
+  __types__."numeric"::text as "3",
+  __types__."decimal"::text as "4",
+  __types__."boolean"::text as "5",
+  __types__."varchar" as "6",
+  __types__."enum"::text as "7",
+  __types__."enum_array"::text as "8",
+  __types__."domain"::text as "9",
+  __types__."domain2"::text as "10",
+  __types__."text_array"::text as "11",
+  __types__."json"::text as "12",
+  __types__."jsonb"::text as "13",
+  __types__."nullable_range"::text as "14",
+  __types__."numrange"::text as "15",
+  json_build_array(
+    lower_inc(__types__."daterange"),
+    to_char(lower(__types__."daterange"), 'YYYY-MM-DD'::text),
+    to_char(upper(__types__."daterange"), 'YYYY-MM-DD'::text),
+    upper_inc(__types__."daterange"),
+    isempty(__types__."daterange")
+  )::text as "16",
+  __types__."an_int_range"::text as "17",
+  to_char(__types__."timestamp", 'YYYY-MM-DD"T"HH24:MI:SS.US'::text) as "18",
+  to_char(__types__."timestamptz", 'YYYY-MM-DD"T"HH24:MI:SS.USTZH:TZM'::text) as "19",
+  to_char(__types__."date", 'YYYY-MM-DD'::text) as "20",
+  to_char(date '1970-01-01' + __types__."time", 'HH24:MI:SS.US'::text) as "21",
+  to_char(date '1970-01-01' + __types__."timetz", 'HH24:MI:SS.USTZH:TZM'::text) as "22",
+  to_char(__types__."interval", 'YYYY_MM_DD_HH24_MI_SS.US'::text) as "23",
+  array(
+    select to_char(__entry__, 'YYYY_MM_DD_HH24_MI_SS.US'::text)
+    from unnest(__types__."interval_array") __entry__
+  )::text as "24",
+  __types__."money"::numeric::text as "25",
+  __types__."point"::text as "26",
+  __types__."nullablePoint"::text as "27",
+  __types__."inet"::text as "28",
+  __types__."cidr"::text as "29",
+  __types__."macaddr"::text as "30",
+  __types__."oid"::text as "31",
+  __types__."regproc"::text as "32",
+  __types__."regprocedure"::text as "33",
+  __types__."regoper"::text as "34",
+  __types__."regoperator"::text as "35",
+  __types__."regclass"::text as "36",
+  __types__."regtype"::text as "37",
+  __types__."regconfig"::text as "38",
+  __types__."regdictionary"::text as "39",
+  __types__."text_array_domain"::text as "40",
+  __types__."int8_array_domain"::text as "41",
+  __types__."bytea"::text as "42",
+  __types__."bytea_array"::text as "43",
+  __types__."ltree"::text as "44",
+  __types__."ltree_array"::text as "45",
+  __post__."id"::text as "46",
+  __post__."headline" as "47",
+  __post_2."id"::text as "48",
+  __post_2."headline" as "49",
+  __frmcdc_compound_type__."a"::text as "50",
+  __frmcdc_compound_type__."b" as "51",
+  __frmcdc_compound_type__."c"::text as "52",
+  __frmcdc_compound_type__."d" as "53",
+  __frmcdc_compound_type__."e"::text as "54",
+  __frmcdc_compound_type__."f"::text as "55",
+  __frmcdc_compound_type__."foo_bar"::text as "56",
+  (not (__frmcdc_compound_type__ is null))::text as "57",
+  (
+    select array[
+      __frmcdc_nested_compound_type__."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type__ is null))::text,
+      __frmcdc_compound_type_2."a"::text,
+      __frmcdc_compound_type_2."b",
+      __frmcdc_compound_type_2."c"::text,
+      __frmcdc_compound_type_2."d",
+      __frmcdc_compound_type_2."e"::text,
+      __frmcdc_compound_type_2."f"::text,
+      __frmcdc_compound_type_2."foo_bar"::text,
+      (not (__frmcdc_compound_type_2 is null))::text,
+      __frmcdc_compound_type_3."a"::text,
+      __frmcdc_compound_type_3."b",
+      __frmcdc_compound_type_3."c"::text,
+      __frmcdc_compound_type_3."d",
+      __frmcdc_compound_type_3."e"::text,
+      __frmcdc_compound_type_3."f"::text,
+      __frmcdc_compound_type_3."foo_bar"::text,
+      (not (__frmcdc_compound_type_3 is null))::text
+    ]::text[]
+    from (select (__types__."nested_compound_type").*) as __frmcdc_nested_compound_type__
+    left outer join lateral (select (__frmcdc_nested_compound_type__."a").*) as __frmcdc_compound_type_2
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type__."b").*) as __frmcdc_compound_type_3
+    on TRUE
+  )::text as "58",
+  (
+    select array[
+      __frmcdc_compound_type_4."a"::text,
+      __frmcdc_compound_type_4."b",
+      __frmcdc_compound_type_4."c"::text,
+      __frmcdc_compound_type_4."d",
+      __frmcdc_compound_type_4."e"::text,
+      __frmcdc_compound_type_4."f"::text,
+      __frmcdc_compound_type_4."foo_bar"::text,
+      (not (__frmcdc_compound_type_4 is null))::text
+    ]::text[]
+    from (select (__types__."nullable_compound_type").*) as __frmcdc_compound_type_4
+  )::text as "59",
+  (
+    select array[
+      __frmcdc_nested_compound_type_2."baz_buz"::text,
+      (not (__frmcdc_nested_compound_type_2 is null))::text,
+      __frmcdc_compound_type_5."a"::text,
+      __frmcdc_compound_type_5."b",
+      __frmcdc_compound_type_5."c"::text,
+      __frmcdc_compound_type_5."d",
+      __frmcdc_compound_type_5."e"::text,
+      __frmcdc_compound_type_5."f"::text,
+      __frmcdc_compound_type_5."foo_bar"::text,
+      (not (__frmcdc_compound_type_5 is null))::text,
+      __frmcdc_compound_type_6."a"::text,
+      __frmcdc_compound_type_6."b",
+      __frmcdc_compound_type_6."c"::text,
+      __frmcdc_compound_type_6."d",
+      __frmcdc_compound_type_6."e"::text,
+      __frmcdc_compound_type_6."f"::text,
+      __frmcdc_compound_type_6."foo_bar"::text,
+      (not (__frmcdc_compound_type_6 is null))::text
+    ]::text[]
+    from (select (__types__."nullable_nested_compound_type").*) as __frmcdc_nested_compound_type_2
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."a").*) as __frmcdc_compound_type_5
+    on TRUE
+    left outer join lateral (select (__frmcdc_nested_compound_type_2."b").*) as __frmcdc_compound_type_6
+    on TRUE
+  )::text as "60"
+from "b"."types" as __types__
+left outer join "a"."post" as __post__
+on (
+/* WHERE becoming ON */ (
+  __post__."id" = __types__."id"
+))
+left outer join "a"."post" as __post_2
+on (
+/* WHERE becoming ON */ (
+  __post_2."id" = __types__."smallint"
+))
+left outer join lateral (select (__types__."compound_type").*) as __frmcdc_compound_type__
+on TRUE
+where (
+  __types__."id" = $1::"int4"
 );
 
 select
