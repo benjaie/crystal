@@ -38,11 +38,30 @@ let supportsNullsNotDistinct: boolean;
 
 const callerMetadata = extendSchema((build) => {
   const { post: posts } = build.input.pgRegistry.pgResources;
+  const duplicate = (joined: boolean) => () => {
+    const $posts = joined
+      ? posts.find()
+      : new PgSelectStep({
+          resource: posts,
+          identifiers: [],
+          from: sql`(select source.* from "a"."post" source cross join generate_series(1, 2))`,
+        });
+    if (joined) {
+      $posts.join({
+        type: "cross",
+        from: sql`generate_series(1, 2)`,
+        alias: sql.identifier("copies"),
+      });
+    }
+    return connection($posts);
+  };
   return {
     typeDefs: gql`
       extend type Query {
         metadataPosts(override: Boolean!): PostsConnection!
         parityPosts: PostsConnection!
+        multipliedPosts: PostsConnection!
+        repeatedPosts: PostsConnection!
       }
       extend type PostsConnection {
         callerMetadata: String!
@@ -50,6 +69,8 @@ const callerMetadata = extendSchema((build) => {
     `,
     plans: {
       Query: {
+        multipliedPosts: duplicate(true),
+        repeatedPosts: duplicate(false),
         parityPosts() {
           const $posts = posts.find();
           $posts.orderBy({
@@ -427,6 +448,26 @@ it("preserves absolute positions after an unambiguous legacy boundary on a mater
   expect(second).toHaveLength(1);
   expect([first[0].node.id, second[0].node.id].sort()).toEqual([2, 3]);
 });
+it.each([true, false])(
+  "preserves repeated source rows across a streamed cursor boundary (join: %s)",
+  async (joined) => {
+    const page = (after?: string) =>
+      parse(`{ duplicatedPosts: ${joined ? "multipliedPosts" : "repeatedPosts"}(first: ${after ? 2 : 3}${after ? `, after: "${after}"` : ""}) {
+    edges ${after ? "" : "@stream(initialCount: 1)"} { cursor node { id } }
+  } }`);
+    const initial = await run(page(), {});
+    const edges = initial.data.duplicatedPosts.edges;
+    expect(edges.map((edge: any) => edge.node.id)).toEqual([1, 1, 2]);
+    expect(
+      initial.sql.filter((query) => query.includes('"a"."post"')),
+    ).toHaveLength(1);
+    const tail = await run(page(edges[2].cursor), {});
+    expect(
+      tail.data.duplicatedPosts.edges.map((edge: any) => edge.node.id),
+    ).toEqual([2, 3]);
+  },
+);
+
 it("releases the sole client between continuation page reads", async () => {
   const pool = getTestDb().pgPool;
   expect(pool.options.max).toBe(1);
