@@ -360,26 +360,23 @@ gets an array (or `null` for a null list). A step that consumes a list item gets
 the item itself. Descendant buckets copy these values just as they would for any
 other list.
 
-Ordinary list steps yield arrays. A step backed by a synchronous iterable
-materializes it itself so Gra*fast* can index the array directly. Deprecate
-async iterables yielded by ordinary steps in list positions. Remove this option
-from the public TypeScript list result types immediately. For one release, warn
-the first time each step instance yields an async iterable and materialize it.
-Ask users who encounter the warning to report their use case. In the next
-release, report an execution error on every occurrence. In the following
-release, remove the experimental async iterable handling from this path.
+Ordinary list steps yield arrays. Preserve their synchronous fast path. With or
+without `@stream`, settle any promises in the array before the step completes.
+In `executeBucket`, fully collect legacy synchronous and asynchronous iterable
+objects into arrays when the plan consumes the value as a list. A generic
+`connection($source)` consumes its source as a list even when no output plan
+selects that source directly. Apply pagination to the resulting array.
+Connections backed by a GMC or a handler with native pagination can limit the
+fetch at the source.
 
-An ordinary `execute()` completes the whole list up front, with or without
-`@stream`. Gra*fast* settles every promise in a list array. During the
-deprecation period, a generic connection consumes a legacy async iterable up to
-the requested page boundary, including any requested lookahead, before yielding
-the page as an array. Its pagination parameters describe the page independently
-of stream delivery. When `first()` and `last()` opt into the legacy iterable
-fallback on the same input, both read the completed array. Each iterator result
-must supply the item itself. Preserve an iterable object's identity in an
-ordinary object position. A streamed list-item layer can project and deliver the
-materialized items in batches. Only a GMC can fetch further source items between
-batches.
+Confine this deprecated fallback to list positions. An iterable in an object
+position keeps its identity and properties. An explicit iterable adapter takes
+ownership of its raw input. Subscription event sources retain their iterator
+lifecycle. When multiple ordinary list consumers share a single-use source,
+including `first()` and `last()`, give each the complete list. Keep iterables
+out of ordinary step list result types and warn on first legacy use per step
+instance. Migrate callers to arrays or to a GMC for incremental fetching. A
+streamed list-item layer can project and deliver an array in batches.
 
 A connection handler that supplies promise-valued page flags can finish its
 items, `hasNextPage` and `hasPreviousPage` independently. Each selected flag
@@ -403,6 +400,15 @@ return $posts.items();
 If several parents supply the same single-use iterator in a batch, read it once
 and give those parents the same items. Compare the iterators returned by the
 sources. A reusable iterable can return a distinct iterator for each parent.
+
+At the adapter boundary, complete promise-valued items from arrays and both
+iterator protocols. Observe each promise as soon as its item is obtained,
+including while a later `next()` is pending. Preserve item order. For example, a
+synchronous generator yielding a fulfilled promise for 42, a rejection and 43
+for a `[Int]` field yields `[42, null, 43]` with an error at index 1. Preserve
+absolute item indexes across page boundaries. An exception or rejection from
+`next()` itself is a source failure. Native GMC pages supply settled items or
+flagged errors.
 
 On abandonment, `IterableStep` calls the optional `return()` method of each
 still-open source iterator exactly once. An iterator that has already returned
@@ -1073,6 +1079,23 @@ final `hasNext: false` once all pending work is accounted for.
   recheck applicable variable constraints when reusing a plan. Attribute a
   negative stream count to its own selection so a valid alias can continue.
 
+### Grafserv error masking
+
+Mask every error at the Grafserv boundary, including ordinary and initial
+`errors`, patch errors and pending-ID completion errors. Preserve paths, IDs and
+intentionally public information from the configured masker. Use copy-on-write
+for payloads, entry arrays and entries containing errors. Keep error-free
+results and unaffected subtrees reusable by other consumers.
+
+A failure escaping a result iterator must reach the transport as a masked
+failure. Cover synchronous throws and rejections from `next()`, `return()` and
+`throw()`, and mask any payloads those methods return. A subscription source
+failing after startup is a distinct protocol decision. Preserve the subscription
+executor's error channel and mask it at the transport boundary. [GraphQL
+proposal #1127][source-errors] would report such a source failure in a final
+errors payload. A transport disconnect can end delivery without a final GraphQL
+payload.
+
 ## PostgreSQL collections
 
 `PgStmtBaseStep` inherits from `MaterializableCollectionStep`, so both
@@ -1095,9 +1118,9 @@ gmc.meta.cursorDetails; // PostgreSQL descriptor requested by cursorForItem()
 
 The property name `m` is internal to `@dataplan/pg`.
 
-For the spike, `PgUnionAllStep` supplies a GMC that materializes the requested
-union page for each parent. It executes the batched query once, applies each
-parent's pagination bounds and ordering, and shares the result between page and
+`PgUnionAllStep` supplies a GMC that materializes the requested union page for
+each parent. It executes the batched query once, applies each parent's
+pagination bounds and ordering, and shares the result between page and
 keyed-data reads. Its first GMC page is terminal (`next: false`) with 1 entry
 per input. Cursor construction, page flags and per-parent errors retain their
 connection semantics. Gra*fast* can execute and deliver streamed items in
@@ -1110,19 +1133,93 @@ the SQL, pagination strategy and client lifetime. Each page fetch releases its
 client or transaction after its database work. A paused consumer can leave a
 stream open while another request uses the only client in the pool.
 
-For a forward order declared unique, fetch the required prefix for each parent
-and resume from each parent's last ordering tuple. Use the null-aware
-comparisons of ordinary `after` cursor pagination, including for custom orders.
-Apply the original offset once. Honour a required prefix larger than the usual
-source page size. Apply each parent's pagination bounds and fetch a lookahead
-row when needed for `hasNextPage`; exclude it from visible items. A zero-prefix
-read can establish presence without fetching rows. When `targetItemCount` is
-null, the first SQL page targets 10,000 rows across the execution batch and
-later pages target 50,000. A finite target supplies the requested batch total.
-For continuation reads, divide that total by the batch size and round up to
-obtain the per-parent limit. With `Infinity`, fetch all remaining rows within
-each parent's pagination bounds, omitting the SQL page limit when there is no
-remaining bound. A presence-only read leaves the first SQL page outstanding.
+### Choosing a continuation order
+
+A forward keyset needs a total order within each parent's result. During
+introspection, `PgTablesPlugin` derives `PgResourceUnique` entries from primary
+and unique constraints on attributes. A partial unique index guarantees
+uniqueness only among rows satisfying its predicate. Exclude such indexes from
+resource-wide uniqueness wherever index metadata is used.
+
+Use `PgResourceUnique.isIdentifier` to indicate that the key identifies a row
+even when comparing nulls as equal. A primary key qualifies. So does a unique
+with a column-level non-null guarantee on every key attribute, or a unique whose
+backing index has `pg_index.indnullsnotdistinct` on PostgreSQL 15+. Compute this
+property when gathering the resource so order plugins and the query builder use
+the same decision. A nullable identifier still needs null-aware cursor
+comparisons.
+
+Domain-only nullability needs a policy decision. Codec attribute `notNull`
+combines column and domain declarations. PostgreSQL permits a stored null in a
+column of a non-null domain when the inserted value already has the domain type,
+for example from an empty scalar subquery. A default unique can then contain
+duplicate nulls. For inferred identifiers, prefer a column-level guarantee or
+nulls not distinct in this case. An application that guarantees the domain
+invariant can declare its key an identifier explicitly. See the
+[PostgreSQL domain notes](https://www.postgresql.org/docs/current/sql-createdomain.html#SQL-CREATEDOMAIN-NOTES).
+
+For orders inferred from database metadata, including built-in order plugins
+that call `setOrderIsUnique()`, use these rules:
+
+1. Find resource uniques whose **entire key** occurs as unmodified ordering
+   attributes with compatible comparison semantics. A transformation of an
+   attribute does not establish ordering by the underlying attribute.
+2. Keep the order if any matching key is an identifier. A nullable composite
+   unique with default semantics can admit repeated tuples even when only 1
+   component is null.
+3. Otherwise append the missing attributes of the primary key, in key order.
+   With no primary key, choose a deterministic identifier and append its missing
+   attributes. Keep the requested ordering first.
+4. If no key establishes a total order over the **actual result**, materialize
+   the requested page inside the GMC. Check the scope of a constraint when a
+   query includes inherited rows or multiplies rows in a join. A custom plan
+   explicitly declaring its final order unique takes responsibility for that
+   guarantee.
+
+Distinguish the internal SQL resume tuple from the public GraphQL cursor.
+Preserve existing encodings and digests wherever they identify the same
+boundary. If a tie-breaker is necessary to identify the boundary for a
+subsequent GraphQL request, both delivery modes must emit and accept the same
+cursor. An old cursor that identifies several tied rows cannot establish which
+row the client saw. Reject ambiguous cursors and tell the client to restart
+pagination.
+
+### Fetching a page
+
+Fetch the required prefix for each parent and resume from its last ordering
+tuple. Use the null-aware comparisons of ordinary `after` cursor pagination,
+including for custom orders. Apply the original offset once. Honour a required
+prefix larger than the usual source page size. Apply each parent's pagination
+bounds and fetch a lookahead row when needed for `hasNextPage`; exclude it from
+visible items. A zero-prefix read can establish presence without fetching rows.
+When `targetItemCount` is null, the first SQL page targets 10,000 rows across
+the execution batch and later pages target 50,000. A finite target supplies the
+requested batch total. For continuation reads, divide that total by the batch
+size and round up to obtain the per-parent limit. With `Infinity`, fetch all
+remaining rows within each parent's pagination bounds, omitting the SQL page
+limit when there is no remaining bound. A presence-only read leaves the first
+SQL page outstanding.
+
+The logical connection page and the SQL read size are independent bounds. An
+outer limit can cap the result of the ordered connection query for each parent.
+The first item read starts at the user-requested offset. Later item reads seek
+past the saved ordering tuple. Both take the first rows available from their
+respective query, so omit the outer offset on item reads.
+
+For example, suppose each author streams `posts(first: 3)` and needs
+`hasNextPage` in the initial payload. A batched probe can answer the flag for
+each author before the item traversal reaches the boundary. Inside the lateral
+subquery for each author, apply that connection's filters, order, cursor bounds
+and user offset. Allow 4 candidates and apply `limit 1 offset 3` there. A fourth
+post for Alice gives Alice `true`. If Bob has exactly 3 posts, the probe returns
+no row for Bob and his flag is `false`. The enclosing query collects the matches
+across authors. The probe can scan the first 3 posts per author in PostgreSQL
+and leaves each traversal's position untouched. Reuse a known lookahead when
+available.
+
+Combine the bounds in the underlying select where it preserves their meaning.
+Ordinary reads must avoid continuation-only wrappers, duplicate ordering
+selections and work to encode resume keys.
 
 For a non-unique order, backward pagination or another shape that cannot safely
 resume, materialize the requested lists **inside the GMC** and return a final
@@ -1150,11 +1247,13 @@ alongside their item tuples. Named collection data supplies page info:
   the cursor descriptor to build `startCursor`. The key has the `firstItem`
   hint. Track the first row per parent, distinguishing unknown, empty, null and
   failed lists. Either the first page request or an upfront data request can
-  initiate the prefix fetch using `maxPrefixLength`. If the first page requests
-  a smaller prefix, the GMC can return the surplus it already fetched. Share the
-  fetch and its continuation keys irrespective of field selection order. If a
-  data read needs first rows still unknown, fetch them for the unresolved
-  parents in a single bounded query.
+  initiate the prefix fetch using `maxPrefixLength`. Reuse an in-flight or
+  completed read that satisfies the actual prefix. Retain any surplus visible
+  rows for delivery and extend a smaller prefix from the saved key when needed.
+  Resume after the last visible row delivered or buffered. A lookahead used
+  solely to establish a page flag never becomes the resume boundary. If a data
+  read needs first rows still unknown, fetch them for the unresolved parents in
+  a single bounded query.
 - `lastItem` supplies the last visible row. `PgCursorStep` uses that row and the
   cursor descriptor to build `endCursor`. The key has the `complete` hint. Keep
   the most recent visible row per parent. It becomes authoritative when that
@@ -1170,6 +1269,31 @@ alongside their item tuples. Named collection data supplies page info:
 Check the abort signal before submitting work and after a database read. Observe
 late failures and release the client when that statement finishes. Gra*fast*
 manages the rows it retains; the producer owns its internal buffers.
+
+## Release compatibility and performance
+
+Target an upgrade within PostGraphile's current major version. Review public
+runtime exports, step and connection helpers, plugin hooks, subscription
+handlers and exported schemas against upstream `next`. Run representative
+existing plans, handlers and exported schemas through ordinary entry points.
+Document unavoidable runtime changes with a migration. Changes to the
+experimental incremental protocol are permitted. PostGraphile's versioning
+policy also permits TypeScript changes in patch releases. Preserve existing
+signatures wherever possible.
+
+Review ordinary query plans and SQL snapshots against `next`. Justify additional
+steps, execution phases, allocations, selected columns, SQL wrappers and
+statements by the correctness requirement or shared GMC operation they serve.
+Remove incidental changes. Distinguish reordered independent statements and
+renumbered aliases from added database work.
+
+Benchmark ordinary operations against `main` before shipping. Record both commit
+IDs, runtime and database versions, fixture size, concurrency and sample
+dispersion. Use the same queries and data for cold planning, warmed cached
+execution and ordinary request throughput. Count SQL statements and measure
+allocation volume and post-GC retained heap separately. Include flat lists,
+nested connections and a connection selecting only page info. Investigate
+ordinary-path regressions before release.
 
 ## Acceptance criteria
 
@@ -1233,10 +1357,11 @@ manages the rows it retains; the producer owns its internal buffers.
   validation error before execution.
 - Exercise an ordinary list step yielding an array with a pending item promise,
   with and without `@stream`. Both executions must finish the array before the
-  initial payload, including with `initialCount: 0`. For a legacy async iterable
-  in a list position, verify upfront materialization and a warning on the first
-  occurrence per step instance. An async-iterable object in an object position
-  must retain its identity.
+  initial payload, including with `initialCount: 0`. Exercise legacy synchronous
+  and async iterables as list fields and as inputs to a generic connection.
+  Verify full materialization, shared consumption and a deprecation warning on
+  first use per step. An iterable object in an object position keeps its
+  identity.
 - Exercise both an explicit `iterable($source)` and an emulated list resolver
   returning the same kind of gated async generator. With
   `@stream(initialCount: 1)`, verify that the first item is delivered while the
@@ -1402,6 +1527,79 @@ manages the rows it retains; the producer owns its internal buffers.
   POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001
   ```
 
+### Release regression coverage
+
+- Make the PostgreSQL first and subsequent read targets and the Gra*fast*
+  streamed item-bucket target independently adjustable for tests. Include the
+  iterable adapter's default read target when exercising that source. Use
+  isolated internal overrides or process-level environment variables set before
+  module loading. Keep production defaults in the large-export test. Finite
+  defaults must be positive integers. Preserve explicit demand, including
+  `Infinity`. These tuning parameters need no public configuration API.
+- Audit the SQL fixtures against `next`, particularly `streamLoads`. Exercise
+  the same logical fetches with smaller pages. Snapshot 3–5 actual SQL page
+  reads for a forward collection with a user offset. Inspect statement
+  parameters as well as SQL text to check the original offset, successive resume
+  tuples and per-parent limits. Compare the concatenated rows with an ordinary
+  query. Check an indexed continuation with `explain (analyze, buffers)` on
+  representative data, including a late page. Look at rows scanned and discarded
+  as well as index choice. Prefer these checks and the single-client release
+  test to keyword blacklists.
+- Cross a page boundary between repeated nulls in a default nullable unique,
+  including a composite order. Cover a primary-key tie-breaker, an alternative
+  non-null unique, column and domain non-null declarations, a partial unique
+  index, PostgreSQL 15+ nulls not distinct, and materialization when no suitable
+  key exists. Include a transformed order attribute and an incomplete composite
+  key. Use an edge cursor from streamed results as `after` in an ordinary
+  request and vice versa. Check actual identities and order. Include a cursor
+  issued by the previous version where its boundary is unambiguous, and check
+  the restart error for an ambiguous legacy cursor.
+- Exercise the PostgreSQL producer directly with a prepared prefix ceiling
+  greater than the actual first-page demand. Start keyed data first, then pages
+  first, including an in-flight prefix. Check the first item, surplus delivery,
+  continuation keys, terminal lookahead and SQL read count. Distinguish rows
+  shared by these reads from an independent page-flag probe, which can observe a
+  later database snapshot.
+- Run the GraphQL.js v17 differential cases with ordinary arrays and native
+  GMCs. Cover overlapping fragments, unlabelled defers, abstract types, nested
+  lists, nullable ancestors, item errors and cached operations with changing
+  directive variables. Compare initial data, path/label and field contributions
+  and composed data/errors under matching error policies. Allow legal changes in
+  packet boundaries, sibling order and ID spelling. Independent unlabelled
+  defers can have the same path.
+- Check the incremental protocol on each packet. Announce each pending ID once,
+  reference it only while live and complete it once. Track delivered fields and
+  absolute list indexes so overlapping selections can add different fields to
+  the same object. When a patch introduces a path with nested pending work,
+  require its pending announcement in that packet. A path already exposed by an
+  overlapping selection can acquire new pending work when its defer activates.
+  On successful exhaustion of an incremental iterator, require exactly 1 final
+  `hasNext: false` and no remaining IDs. Cancellation and transport failure can
+  interrupt delivery.
+- Generate logical lists and partition them into seeded, uneven GMC pages.
+  Include null and empty lists, different per-parent closure points, surplus,
+  and pages that close a list without adding items. Check the 4 modes that
+  consume pages against the original lists. In `noPages`, check the expected
+  keyed data and zero page reads. Print the seed and partition on failure.
+- Cancel with concurrent result `next()` calls during asynchronous producer
+  execution, the first page, a continuation, keyed data, replay and deferred
+  projection. Also cancel after graceful close while requested work is still
+  pending. Check completion of outstanding pulls, absence of later publication,
+  observation of late rejections and exactly-once destruction, including for a
+  spec received after cancellation.
+- Test Grafserv with frozen ordinary, streamed and subscription payloads. Place
+  a private error in each supported error position. Cover rejected iterator
+  operations and cleanup, using both the default and a configured masker. Check
+  exactly what reaches the transport and that the original payloads survive.
+  Exercise subscription startup failures, source failures between events and a
+  list item failing inside an otherwise valid event. A passing subscription test
+  must establish lazy event consumption and source cleanup as well as sequential
+  event execution.
+- For `IterableStep`, compare the generator above with GraphQL.js for nullable
+  and non-null item types. Exercise synchronous and asynchronous iterators,
+  rejected item promises in the prefix and in later pages, plus a throwing or
+  rejecting `next()`. Verify indexed error paths and sibling results.
+
 All JSON5 data and error fixtures are fixed expectations. Where a fixture
 contains incremental payloads, compare composed results. Check individual
 payloads separately against #1110. To regenerate SQL, plan diagrams, schemas and
@@ -1479,10 +1677,6 @@ offending member. Cover these cases with focused tests:
 - A globally limited PostgreSQL tail query across parents for collections
   without per-list `first`, `last` or `offset`. Such a query needs an ordering
   unique across the combined result and must exclude every parent's prefix.
-- Ensuring built-in attribute orders declare uniqueness only for the complete
-  key. For a composite key `(tenant_id, id)`, ordering by `tenant_id` alone
-  requires a tie-breaker. Cover ascending, descending and genuinely unique
-  single-column orders for ordinary cursor pagination too.
 - Cancelling an already-submitted PostgreSQL statement safely on a shared
   client, and adopting GraphQL.js v17's full document-validation rules.
 
@@ -1523,6 +1717,7 @@ offending member. Cover these cases with focused tests:
 
 [distributor-plan]:
   https://github.com/graphile/crystal/blob/eb6e56d5a79367dcfbdeb4b02ae78311cce86bc3/grafast/grafast/src/engine/OperationPlan.ts#L5153-L5206
+[source-errors]: https://github.com/graphql/graphql-spec/pull/1127
 [incremental-spec]: https://github.com/graphql/graphql-spec/pull/1110/changes
 [v17]:
   https://www.graphql-js.org/api-v17/execution/#experimentalexecuteincrementally
