@@ -1,14 +1,4 @@
-/*
- * Compare ordinary GraphQL query performance across 2 built checkouts.
- * A Git worktree can serve as the baseline. Build both checkouts and prepare
- * the PostgreSQL test template before running this from the candidate's root:
- *
- *   node postgraphile/postgraphile/scripts/benchmark-ordinary.mjs /path/to/built/baseline
- *
- * Both checkouts use the same temporary database. The script prints the
- * commit hash before each run's measurements. Set BENCH_STEADY=1 for a
- * longer warm-up and more timed requests.
- */
+// Run from a built checkout, passing a second built checkout as the baseline.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Session } from "node:inspector/promises";
@@ -57,7 +47,6 @@ if (process.argv[2] === "--measure") {
           env: {
             ...process.env,
             NODE_ENV: "production",
-            GRAPHILE_ENV: "production",
             BENCH_DATABASE: database.connectionString,
           },
         },
@@ -69,12 +58,27 @@ if (process.argv[2] === "--measure") {
 }
 
 async function measure() {
+  // Time planning separately from SQL and execution. Install the counter
+  // before loading the executor from the checkout being measured.
+  const planner = requirePackage(
+    resolve(root, "grafast/grafast/dist/establishOperationPlan.js"),
+  );
+  const establish = planner.establishOperationPlan;
+  let planning = [];
+  planner.establishOperationPlan = function (...args) {
+    const start = performance.now();
+    try {
+      return establish.apply(this, args);
+    } finally {
+      planning.push(performance.now() - start);
+    }
+  };
   const { makeSchema } = requirePackage("postgraphile");
-  const amber = requirePackage("postgraphile/presets/amber").default;
-  const { makeV4Preset } = requirePackage("postgraphile/presets/v4");
+  const amber = requirePackage("./dist/presets/amber.js").default;
+  const { makeV4Preset } = requirePackage("./dist/presets/v4.js");
   const { makePgService } = requirePackage("@dataplan/pg/adaptors/pg");
   const { parse } = requirePackage("grafast/graphql");
-  const { execute, hookArgs, prepare } = requirePackage("grafast");
+  const { execute, hookArgs } = requirePackage("grafast");
   const { Pool } = requirePackage("pg");
   const pool = new Pool({ connectionString: process.env.BENCH_DATABASE });
   let statements = 0;
@@ -92,17 +96,16 @@ async function measure() {
       schema: { muteWarnings: true },
       gather: { muteWarnings: true },
     });
-    function argsFor(document) {
-      return hookArgs({
-        schema,
-        document,
-        resolvedPreset,
-        requestContext: {},
-        variableValues: {},
-      });
-    }
     async function run(document) {
-      const result = await execute(await argsFor(document));
+      const result = await execute(
+        await hookArgs({
+          schema,
+          document,
+          resolvedPreset,
+          requestContext: {},
+          variableValues: {},
+        }),
+      );
       if (result.errors) throw result.errors[0];
     }
     const queries = {
@@ -111,33 +114,23 @@ async function measure() {
         "{ allPeople(first: 4) { nodes { id postsByAuthorId(first: 3) { nodes { id headline } } } } }",
       pageInfo: "{ allPosts(first: 3) { pageInfo { hasNextPage } } }",
     };
-    const steady = process.env.BENCH_STEADY === "1";
-    const warmups = steady ? 400 : 25;
-    const cachedRequests = steady ? 3000 : 400;
     for (const [name, query] of Object.entries(queries)) {
       const document = parse(query);
-      for (let i = 0; i < warmups; i++) await run(document);
-      const prepareTimes = [];
-      for (let i = 0; i < 60; i++) {
-        const args = await argsFor(parse(query));
-        const start = performance.now();
-        const result = prepare(args);
-        prepareTimes.push(performance.now() - start);
-        if (result.errors) throw result.errors[0];
-      }
-      const coldPrepareMs = median(prepareTimes);
+      for (let i = 0; i < 25; i++) await run(document);
+      planning = [];
+      for (let i = 0; i < 60; i++) await run(parse(query));
+      const coldPlanMs = median(planning);
       global.gc();
       statements = 0;
       const latencies = [];
       const start = performance.now();
-      for (let i = 0; i < cachedRequests; i++) {
+      for (let i = 0; i < 400; i++) {
         const request = performance.now();
         await run(document);
         latencies.push(performance.now() - request);
       }
-      const requestsPerSecond =
-        (cachedRequests * 1000) / (performance.now() - start);
-      const sqlPerRequest = statements / cachedRequests;
+      const requestsPerSecond = 400000 / (performance.now() - start);
+      const sqlPerRequest = statements / 400;
       const session = new Session();
       session.connect();
       let allocatedBytes;
@@ -153,15 +146,17 @@ async function measure() {
       } finally {
         session.disconnect();
       }
+      planning = [];
       global.gc();
       const heap = process.memoryUsage().heapUsed;
       for (let i = 0; i < 400; i++) await run(document);
+      planning = [];
       global.gc();
       const retainedBytes = process.memoryUsage().heapUsed - heap;
       console.log(
         JSON.stringify({
           name,
-          coldPrepareMs,
+          coldPlanMs,
           cachedMs: median(latencies),
           requestsPerSecond,
           sqlPerRequest,
