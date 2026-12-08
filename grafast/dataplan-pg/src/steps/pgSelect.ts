@@ -100,7 +100,7 @@ import type {
 } from "./pgStmt.ts";
 import {
   applyCommonPaginationStuff,
-  calculateLimitAndOffsetSQLFromInfo,
+  calculateLimitAndOffsetSQL,
   getUnary,
   makeValues,
   pgDataValue,
@@ -1345,7 +1345,7 @@ export class PgSelectStep<
       let query = resume && resumeSize === sliceSize ? resumeQuery : undefined;
       if (query === undefined) {
         query = makeQuery({
-          pageOffset: resume ? 0 : pageOffset,
+          pageOffset,
           pageSize: sliceSize,
           readKeys: keys !== undefined,
           resume,
@@ -1367,7 +1367,7 @@ export class PgSelectStep<
         useTransaction: isMutation,
       };
       const values =
-        isMutation || pageOffset !== undefined
+        isMutation || keys !== undefined || sliceSize !== undefined
           ? (await this.resource.executeWithoutCache(inputs, common)).values
           : await batch(
               pgStepBatchExecutor,
@@ -1452,7 +1452,7 @@ export class PgSelectStep<
         firstProbe = {
           size,
           keys,
-          rows: fetch({ pageOffset: 0, sliceSize: size, keys }),
+          rows: fetch({ sliceSize: size, keys }),
         };
       }
       return firstProbe;
@@ -1569,7 +1569,7 @@ export class PgSelectStep<
             keys = probe.keys;
             rows = probe.rows;
           } else {
-            rows = fetch({ pageOffset: start, sliceSize, keys });
+            rows = fetch({ sliceSize, keys });
           }
           return rows.then((entries) => {
             if (start === 0) firstProbe = undefined;
@@ -3599,24 +3599,20 @@ function buildTheQuery<
                 ),
               ]
             : info.conditions,
-          offsetStepId: resume ? null : info.offsetStepId,
           offset: resume ? null : info.offset,
         }
       : info;
-    const slice = (query: SQL) =>
-      pageSize === undefined
-        ? query
-        : sql`select * from (${query}) as page limit ${sql.value(pageSize)} offset ${sql.value(pageOffset ?? 0)}`;
     const options = { placeholderValues };
     if (usesIdentifiers || resume) {
       const rowIdentifierIndex = sourceInfo.selects.length;
-      const baseQuery = buildQueryFromParts(
+      const query = buildQueryFromParts(
         buildQueryParts(sourceInfo, {
+          pageSize,
+          pageOffset,
           identifier: sql`${identifiersAlias}.idx`,
         }),
       );
       const identifierIndex = rowIdentifierIndex;
-      const query = slice(baseQuery);
 
       // PERF: if the query does not have a limit/offset; should we use an
       // `inner join` in a flattened query instead of a wrapped query with
@@ -3665,8 +3661,9 @@ ${lateralText};`;
 
       return { text, rawSqlValues, identifierIndex };
     } else {
-      const baseQuery = buildQueryFromParts(buildQueryParts(sourceInfo));
-      const query = slice(baseQuery);
+      const query = buildQueryFromParts(
+        buildQueryParts(sourceInfo, { pageSize, pageOffset }),
+      );
       const { text, values: rawSqlValues } = sql.compile(
         sql`${query};`,
         options,
@@ -4165,7 +4162,11 @@ function buildQueryParts<
   TResource extends PgResource<any, any, any, any, any, any, any>,
 >(
   info: ResolvedPgSelectQueryInfo<TResource>,
-  { identifier }: { identifier?: SQL } = {},
+  {
+    identifier,
+    pageSize,
+    pageOffset,
+  }: { identifier?: SQL; pageSize?: number; pageOffset?: number } = {},
 ) {
   const { alias, resource, selects: baseSelects, _symbolSubstitutes } = info;
 
@@ -4196,8 +4197,19 @@ function buildQueryParts<
   // then we do the last artificially later.
   // https://relay.dev/graphql/connections.htm#EdgesToReturn()
 
-  const pageRequirements = info.last == null ? info.pageRequirements : null;
-  const [limitAndOffset] = calculateLimitAndOffsetSQLFromInfo(info);
+  let pageRequirements = info.last == null ? info.pageRequirements : null;
+  let limit = pageSize;
+  let offset = pageOffset;
+  if (pageRequirements !== null && !pageRequirements.end) {
+    const { start, next } = pageRequirements;
+    if (!start || !next || info.first == null || info.first === 0) {
+      // Only the first row or only the lookahead is needed.
+      limit = 1;
+      offset = start ? 0 : (info.first ?? 0);
+      pageRequirements = null;
+    }
+  }
+  const [limitAndOffset] = calculateLimitAndOffsetSQL(info, limit, offset);
 
   const { sql: from } = buildFrom();
   const { sql: groupBy } = buildGroupBy();
@@ -4250,35 +4262,27 @@ function buildQueryFromParts(
   if (pageRequirements === null) return baseQuery;
   const { start, end, next } = pageRequirements;
   const lookahead = next && first != null && first > 0;
-  let query: SQL;
-  if (!end && !start) {
-    query = sql`select * from (${baseQuery}) as page limit 1 offset ${sql.literal(first!)}`;
-  } else if (!end && !lookahead) {
-    query = sql`select * from (${baseQuery}) as page limit 1`;
-  } else {
-    // lead only needs the following row, including when the page is short.
-    // Project the original tuple back out so cursor column indexes stay valid.
-    const positions: SQL[] = [];
-    if (start) {
-      positions.push(sql`pos = 1`);
-    }
-    if (end) {
-      positions.push(
-        first == null
-          ? sql`at_end`
-          : sql`(pos = ${sql.literal(first)} or (at_end and pos < ${sql.literal(first)}))`,
-      );
-    }
-    if (lookahead) {
-      positions.push(sql`pos = ${sql.literal(first + 1)}`);
-    }
-    query = sql`select (bounds.row_data).* from (
+  // lead only needs the following row, including when the page is short.
+  // Project the original tuple back out so cursor column indexes stay valid.
+  const positions: SQL[] = [];
+  if (start) {
+    positions.push(sql`pos = 1`);
+  }
+  if (end) {
+    positions.push(
+      first == null
+        ? sql`at_end`
+        : sql`(pos = ${sql.literal(first)} or (at_end and pos < ${sql.literal(first)}))`,
+    );
+  }
+  if (lookahead) {
+    positions.push(sql`pos = ${sql.literal(first + 1)}`);
+  }
+  return sql`select (bounds.row_data).* from (
       select page as row_data, row_number() over () as pos,
         not lead(true, 1, false) over () as at_end
       from (${baseQuery}) as page
     ) as bounds where ${sql.join(positions, " or ")} order by pos`;
-  }
-  return query;
 }
 
 function buildOrderBy<

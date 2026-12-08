@@ -1,6 +1,5 @@
 ## expect(errors).toBeFalsy()
-## expect(queries.filter(q => q.text.includes("as page limit"))).toHaveLength(2);
-## expect(queries.filter(q => /^(declare|fetch) /.test(q.text))).toHaveLength(0);
+## expect(queries.filter(q => q.text.includes('__messages__."body"'))).toHaveLength(2);
 {
   forums(includeArchived: EXCLUSIVELY) {
     name

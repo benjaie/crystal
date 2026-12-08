@@ -364,14 +364,18 @@ export function limitSQL(limit: Maybe<number>): SQL {
   return limit == null ? sql.blank : sql`\nlimit ${sql.literal(limit)}`;
 }
 
-export function calculateLimitAndOffsetSQL(params: {
-  cursorLower: Maybe<number>;
-  cursorUpper: Maybe<number>;
-  first: Maybe<number>;
-  last: Maybe<number>;
-  offset: Maybe<number>;
-  fetchOneExtra: boolean;
-}) {
+export function calculateLimitAndOffsetSQL(
+  params: {
+    cursorLower: Maybe<number>;
+    cursorUpper: Maybe<number>;
+    first: Maybe<number>;
+    last: Maybe<number>;
+    offset: Maybe<number>;
+    fetchOneExtra: boolean;
+  },
+  pageSize?: number,
+  pageOffset = 0,
+) {
   const { cursorLower, cursorUpper, first, last, offset, fetchOneExtra } =
     params;
   let limitValue: Maybe<number>;
@@ -489,14 +493,27 @@ export function calculateLimitAndOffsetSQL(params: {
           : null;
     offsetValue = offset;
   }
-  // PERF: consider changing from `${sql.literal(v)}` to
-  // `${sql.value(v)}::"int4"`. (The advantage being that fewer SQL queries are
-  // generated, and thus chances of reusing a query are greater.)
-  const limitSql = limitSQL(limitValue);
+  // Leave invalid connection bounds intact so PostgreSQL reports the error.
+  if (
+    pageSize !== undefined &&
+    (limitValue ?? 0) >= 0 &&
+    (offsetValue ?? 0) >= 0
+  ) {
+    // Slice within the connection's bounds, including its optional lookahead.
+    limitValue = Math.min(
+      pageSize,
+      Math.max(0, (limitValue ?? Infinity) - pageOffset),
+    );
+    offsetValue = (offsetValue ?? 0) + pageOffset;
+  }
+  // Bind read sizes so different page demands can reuse the statement.
+  const bound = pageSize === undefined ? sql.literal : sql.value;
+  const limitSql =
+    limitValue == null ? sql.blank : sql`\nlimit ${bound(limitValue)}`;
   const offsetSql =
     offsetValue == null || offsetValue === 0
       ? sql.blank
-      : sql`\noffset ${sql.literal(offsetValue)}`;
+      : sql`\noffset ${bound(offsetValue)}`;
   const limitAndOffset = sql`${limitSql}${offsetSql}`;
   const innerLimitSQL = limitSQL(
     limitValue == null ? null : limitValue + (offsetValue ?? 0),

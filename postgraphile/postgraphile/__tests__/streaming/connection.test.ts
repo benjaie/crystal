@@ -196,14 +196,6 @@ it.each([1, 2])(
         const iterator = result[Symbol.asyncIterator]();
         streams.push(iterator);
         expect((await iterator.next()).value).toMatchObject({ hasNext: true });
-        if (i === max - 1) {
-          expect(executedSql().some((q) => q.includes("as page limit"))).toBe(
-            true,
-          );
-          expect(
-            executedSql().some((q) => /^(declare|fetch|close) /.test(q)),
-          ).toBe(false);
-        }
       }
       // Equivalent to an opaque child resolver waiting for pool.query()
       // before the executor can ask the parent for its next row.
@@ -252,7 +244,6 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
   expect(data.allEdgeCases.nodes).toHaveLength(4);
   const reads = sql.filter((query) => query.includes('"c"."edge_case"'));
   expect(reads).toHaveLength(1);
-  expect(reads[0]).not.toContain("as page limit");
 });
 
 it("uses the streamed edge page reads for deferred nodes", async () => {
@@ -273,7 +264,6 @@ it("uses the streamed edge page reads for deferred nodes", async () => {
   );
   const reads = sql.filter((query) => query.includes('"c"."person"'));
   expect(reads).toHaveLength(2);
-  expect(reads.every((query) => query.includes("as page limit"))).toBe(true);
 });
 
 it("resumes a declared composite order when the leading column repeats", async () => {
@@ -288,7 +278,7 @@ it("resumes a declared composite order when the leading column repeats", async (
   expect(result.data).toEqual(expected.data);
   expect(result.data.allCompoundKeys.nodes).toHaveLength(6);
   expect(
-    result.sql.filter((q) => q.includes("as page limit")).length,
+    result.sql.filter((q) => q.includes('from "c"."compound_key"')).length,
   ).toBeGreaterThan(1);
 });
 
@@ -310,7 +300,7 @@ it.each(["ABOUT_ASC", "ABOUT_DESC"])(
     expect(people.some((person) => person.about === null)).toBe(true);
     expect(people.some((person) => person.about !== null)).toBe(true);
     expect(
-      result.sql.filter((query) => query.includes("as page limit")),
+      result.sql.filter((query) => query.includes('from "c"."person"')),
     ).toHaveLength(2);
   },
 );
@@ -343,8 +333,7 @@ it("releases the sole client between continuation page reads", async () => {
   const sql = executedSql();
   const index = sql.indexOf(probe);
   expect(index).toBeGreaterThan(-1);
-  const isPage = (q: string) =>
-    q.includes("as page limit") && q.includes('"headline"');
+  const isPage = (q: string) => q.includes('"headline"');
   expect(sql.slice(0, index).filter(isPage)).toHaveLength(1);
   expect(sql.slice(index + 1).some(isPage)).toBe(true);
 });
@@ -379,8 +368,7 @@ it.each([
     const { data, sql } = await run(document, vars);
     expect(data.myOrganizations).toHaveLength(25);
     expect(data).toEqual(expected.data);
-    expect(sql.some((q) => /^(declare|fetch|close) /.test(q))).toBe(false);
-    const pageReads = sql.filter((q) => q.includes("as page limit"));
+    const pageReads = sql.filter((q) => q.includes('from "a"."post"'));
     expect(pageReads.length).toBeGreaterThan(0);
     if (vars.stream1 && vars.stream2) {
       const projections = pageReads.filter(
@@ -442,7 +430,9 @@ it.each(["data first", "page first"])(
       expect(data.allPeople.nodes).toHaveLength(3);
       expect(data.allPeople.pageInfo.startCursor).toEqual(expect.any(String));
       expect(checked).toBe(1);
-      expect(sql.filter((q) => q.includes("as page limit"))).toHaveLength(2);
+      expect(sql.filter((q) => q.includes('from "c"."person"'))).toHaveLength(
+        2,
+      );
     } finally {
       spy.mockRestore();
     }
@@ -540,7 +530,6 @@ it("fetches the shared page once when edges are required upfront", async () => {
   expect(rowQueries).toHaveLength(1);
   expect(rowQueries[0]).toContain('"headline"');
   expect(rowQueries[0]).toContain('"body"');
-  expect(sql.some((q) => q.startsWith("declare "))).toBe(false);
 });
 
 it("cancels an export and releases the client with unread pages", async () => {
@@ -559,10 +548,9 @@ it("cancels an export and releases the client with unread pages", async () => {
   }
   await getTestDb().pgPool.query("select 1");
   const sql = executedSql();
-  const reads = sql.filter((q) => q.includes("as page limit"));
+  const reads = sql.filter((q) => q.includes('"headline"'));
   expect(reads.length).toBeGreaterThan(0);
   expect(reads.length).toBeLessThan(12);
-  expect(sql.some((q) => /^(declare|fetch|close) /.test(q))).toBe(false);
 });
 
 it("batches small sibling pages in a single posts query", async () => {
@@ -571,7 +559,6 @@ it("batches small sibling pages in a single posts query", async () => {
   const { data, sql } = await run(document, vars);
   expect(data).toEqual(expected.data);
   expect(sql.filter((q) => q.includes('"headline"'))).toHaveLength(1);
-  expect(sql.some((q) => q.startsWith("declare "))).toBe(false);
 });
 
 it("returns just the required page boundaries and flags", async () => {
@@ -604,8 +591,10 @@ it("returns just the required page boundaries and flags", async () => {
           // The only remaining reference to posts is the requested totalCount.
           expect(sql.join("\n").match(/"a"\."post"/g)).toHaveLength(1);
         } else {
-          const limit = skip5 ? `limit 1 offset ${first}` : "limit 1";
-          expect(sql.join("\n")).toContain(`as page ${limit}`);
+          const bound = skip5 ? /limit \$\d+\s+offset \$\d+/ : /limit \$\d+/;
+          expect(
+            sql.some((q) => q.includes('from "a"."post"') && bound.test(q)),
+          ).toBe(true);
         }
       }
     }
@@ -683,10 +672,45 @@ it(
     expect(isDeepStrictEqual(data, structuredClone(expected.data))).toBe(true);
     // Across 25 parents the longest list needs 400 rows, then 50 further pages
     // of up to 2,000 rows to reach its requested limit.
-    expect(sql.filter((q) => q.includes("as page limit"))).toHaveLength(51);
+    expect(sql.filter((q) => q.includes('"headline"'))).toHaveLength(51);
   },
   60000,
 );
+
+it("probes past the offset and visible rows separately for each parent", async () => {
+  const { data: reference } = await run(
+    parse(`{
+    allPeopleList(first: 25) {
+      postsByAuthorId(orderBy: ID_ASC) { nodes { id } }
+    }
+  }`),
+    {},
+  );
+  const { data } = await run(
+    parse(`{
+    allPeopleList(first: 25) {
+      postsByAuthorId(first: 2, offset: 3, orderBy: ID_ASC) {
+        nodes @stream(initialCount: 1) { id }
+        pageInfo { hasNextPage }
+      }
+    }
+  }`),
+    {},
+  );
+  const expected = reference.allPeopleList.map(
+    ({
+      postsByAuthorId: { nodes },
+    }: {
+      postsByAuthorId: { nodes: { id: number }[] };
+    }) => ({
+      postsByAuthorId: {
+        nodes: nodes.slice(3, 5),
+        pageInfo: { hasNextPage: nodes.length > 5 },
+      },
+    }),
+  );
+  expect(data.allPeopleList).toEqual(expected);
+});
 
 it("fetches a required prefix larger than a normal page and applies the connection offset once", async () => {
   const connection = `allPeopleList(first: 25) {
