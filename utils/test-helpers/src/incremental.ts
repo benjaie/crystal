@@ -29,7 +29,11 @@ export class IncrementalResult {
       }[];
       completed?: readonly { id: string; errors?: readonly any[] }[];
     },
-    onPatch?: (path: readonly (string | number)[], data: unknown) => void,
+    onPatch?: (
+      path: readonly (string | number)[],
+      data: unknown,
+      id: string,
+    ) => void,
   ) {
     if (this.finished) throw new Error("Unexpected payload after completion");
     if (this.initial) {
@@ -68,11 +72,11 @@ export class IncrementalResult {
       if (patch.items !== undefined) {
         if (!Array.isArray(target)) throw new Error(`Expected list at ${path}`);
         for (const item of patch.items) {
-          onPatch?.([...fullPath, target.length], item);
+          onPatch?.([...fullPath, target.length], item, patch.id);
           target.push(structuredClone(item));
         }
       } else {
-        onPatch?.(fullPath, patch.data);
+        onPatch?.(fullPath, patch.data, patch.id);
         for (const key of Object.keys(patch.data)) {
           if (Object.hasOwn(target, key)) {
             throw new Error(
@@ -84,6 +88,8 @@ export class IncrementalResult {
       }
       if (patch.errors !== undefined) this.errors.push(...patch.errors);
     }
+    // A patch in this packet can introduce the path for a nested announcement.
+    for (const notice of payload.pending ?? []) this.at(notice.path);
     for (const { id, errors } of payload.completed ?? []) {
       if (!this.pending.delete(id))
         throw new Error(`Unexpected completed ID ${id}`);

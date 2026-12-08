@@ -1377,46 +1377,56 @@ it("waits for the source before executing a deferred group that needs its final 
   }
 });
 
-it("closes after the last request and lets outstanding data finish before destruction", async () => {
-  const events: string[] = [];
-  const data = Promise.withResolvers<number[]>();
-  const scope = new CollectionScope();
-  const execution = new CollectionExecution(
-    {
-      getFirstPage() {
-        throw new Error("Unexpected page request");
+for (const abort of [false, true])
+  it(`closes after the last request with outstanding keyed data (abort: ${abort})`, async () => {
+    const events: string[] = [];
+    const data = Promise.withResolvers<number[]>();
+    const scope = new CollectionScope();
+    const controller = new AbortController();
+    const execution = new CollectionExecution(
+      {
+        getFirstPage() {
+          throw new Error("Unexpected page request");
+        },
+        onPrepare() {
+          events.push("prepare");
+        },
+        getData() {
+          return data.promise as never;
+        },
+        onClose() {
+          events.push("close");
+        },
+        onDestroy() {
+          events.push("destroy");
+        },
       },
-      onPrepare() {
-        events.push("prepare");
+      1,
+      controller.signal,
+      {
+        mode: "noPages",
+        dataKeys: new Map([["count", "any"]]),
+        maxPrefixLength: 0,
       },
-      getData() {
-        return data.promise as never;
-      },
-      onClose() {
-        events.push("close");
-      },
-      onDestroy() {
-        events.push("destroy");
-      },
-    },
-    1,
-    new AbortController().signal,
-    {
-      mode: "noPages",
-      dataKeys: new Map([["count", "any"]]),
-      maxPrefixLength: 0,
-    },
-    [1],
-    scope,
-  );
-  const pending = execution.readData("count");
-  scope.finish();
-  assert.deepEqual(events, ["prepare", "close"]);
-  data.resolve([42]);
-  assert.deepEqual(await pending, [42]);
-  scope.finish();
-  assert.deepEqual(events, ["prepare", "close", "destroy"]);
-});
+      [1],
+      scope,
+    );
+    const pending = execution.readData("count");
+    scope.finish();
+    assert.deepEqual(events, ["prepare", "close"]);
+    if (abort) {
+      controller.abort();
+      assert.deepEqual(events, ["prepare", "close", "destroy"]);
+      const error = new Error("cancelled after close");
+      data.reject(error);
+      assert.deepEqual(await pending, [flagError(error)]);
+    } else {
+      data.resolve([42]);
+      assert.deepEqual(await pending, [42]);
+    }
+    scope.finish();
+    assert.deepEqual(events, ["prepare", "close", "destroy"]);
+  });
 
 it("closes after entering a failing prepare and skips close if prepare was absent", () => {
   const create = (source: MaterializableCollectionSpec<never>) =>
@@ -2698,5 +2708,214 @@ for (const separateTypes of [false, true]) {
           ]
         : [[1, 2, 3, 4]],
     );
+  });
+}
+
+it("composes seeded uneven page partitions in every collection mode", async () => {
+  for (let seed = 1; seed <= 32; seed++) {
+    let state = seed;
+    const pick = (max: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 0x100000000) * max);
+    };
+    const lists = [
+      null,
+      [],
+      ...Array.from({ length: 4 }, (_, i) =>
+        Array.from({ length: pick(22) }, (_, j) => i * 100 + j),
+      ),
+    ];
+    const initial = lists.map((list) =>
+      list === null ? null : list.slice(0, pick(list.length + 1)),
+    );
+    const offsets = initial.map((rows) => rows?.length ?? 0);
+    const open = [1, 2, 3, 4, 5];
+    const pages = [initial];
+    while (open.length > 0) {
+      const position = pick(open.length);
+      const i = open[position];
+      const rows = lists[i]!;
+      const page = lists.map((): number[] | null => []);
+      if (offsets[i] === rows.length) {
+        page[i] = null;
+        open.splice(position, 1);
+      } else {
+        page[i] = rows.slice(offsets[i], offsets[i] + 1 + pick(5));
+        offsets[i] += page[i].length;
+      }
+      pages.push(page);
+    }
+    for (const mode of [
+      "noPages",
+      "materializeOnly",
+      "streamOnly",
+      "streamAndMaterialize",
+      "streamWithReplay",
+    ] as const) {
+      const diagnostic = JSON.stringify({ seed, mode, pages });
+      let index = 0;
+      const next = (): CollectionPage<number> => ({
+        results: pages[index++],
+        next: index === pages.length ? false : next,
+      });
+      const scope = new CollectionScope();
+      const execution = new CollectionExecution(
+        {
+          getFirstPage: next,
+          getData: () => lists.map((list) => list?.length),
+        },
+        lists.length,
+        new AbortController().signal,
+        { mode, maxPrefixLength: 0, dataKeys: new Map([["length", "any"]]) },
+        [1, 2],
+        scope,
+        mode === "streamWithReplay" ? 2 : 1,
+      );
+      assert.deepEqual(
+        await execution.readData("length"),
+        lists.map((list) => list?.length),
+        diagnostic,
+      );
+      if (mode === "materializeOnly") {
+        assert.deepEqual(await execution.fullRows(scope), lists, diagnostic);
+      } else if (mode !== "noPages") {
+        const consume = async (reader: CollectionReader<number>) => {
+          const prefix = await reader.take(0);
+          const actual = prefix.map((rows) =>
+            Array.isArray(rows) ? rows.slice() : null,
+          );
+          while (lists.some((_, i) => reader.hasMore(i))) {
+            const batch = await reader.nextBatch();
+            batch.forEach((rows, i) => {
+              if (Array.isArray(rows)) actual[i]?.push(...rows);
+            });
+          }
+          assert.deepEqual(actual, lists, diagnostic);
+        };
+        const reader = execution.openReader(
+          scope,
+          mode === "streamAndMaterialize",
+        );
+        const delayed =
+          mode === "streamWithReplay" ? execution.openReader(scope) : null;
+        await consume(reader);
+        if (delayed !== null) await consume(delayed);
+        if (mode === "streamAndMaterialize")
+          assert.deepEqual(await execution.fullRows(scope), lists, diagnostic);
+      }
+      assert.equal(index, mode === "noPages" ? 0 : pages.length, diagnostic);
+      scope.finish();
+    }
+  }
+});
+
+for (const boundary of [
+  "producer",
+  "first page",
+  "continuation",
+  "keyed data",
+  "projection",
+  "replay",
+] as const) {
+  it(`cancels concurrent pulls during ${boundary}`, async () => {
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<never>();
+    let destroyed = 0;
+    function block() {
+      entered.resolve();
+      return gate.promise;
+    }
+    class Rows extends MaterializableCollectionStep<number, { total: number }> {
+      execute():
+        | MaterializableCollectionSpec<number, { total: number }>
+        | Promise<MaterializableCollectionSpec<number, { total: number }>> {
+        const spec: MaterializableCollectionSpec<number, { total: number }> = {
+          getFirstPage() {
+            if (boundary === "first page") return block();
+            return {
+              results: [[1]],
+              next() {
+                if (boundary === "continuation") return block();
+                return { results: [[2]], next: false };
+              },
+            };
+          },
+          getData: block,
+          onDestroy() {
+            destroyed++;
+          },
+        };
+        if (boundary === "producer") {
+          entered.resolve();
+          return gate.promise.catch(() => spec);
+        }
+        return spec;
+      }
+    }
+    const select = () => new Rows();
+    class Box extends Step<boolean> {
+      isSyncAndSafe = true;
+      rows() {
+        return boundary === "replay"
+          ? this.withMyLayerPlan(() => this.cacheStep("rows", "", select))
+          : select();
+      }
+      execute({ indexMap }: ExecutionDetails) {
+        return indexMap(() => true);
+      }
+    }
+    const schema = makeGrafastSchema({
+      enableDeferStream: true,
+      typeDefs:
+        "type Query { box: Box } type Box { rows: [Item], total: Int, slow: Int } type Item { id: Int, slow: Int }",
+      objects: {
+        Query: { plans: { box: () => new Box() } },
+        Box: {
+          plans: {
+            rows: ($box: Box) => $box.rows().items(),
+            total: ($box: Box) => $box.rows().get("total"),
+            slow: ($box) => lambda($box, block),
+          },
+        },
+        Item: {
+          plans: {
+            id: ($item) => $item,
+            slow: ($item) => lambda($item, block),
+          },
+        },
+      },
+    });
+    const fields =
+      boundary === "keyed data"
+        ? "... @defer { total }"
+        : boundary === "projection"
+          ? "... @defer { slow }"
+          : boundary === "replay"
+            ? "rows @stream { id } ... @defer { delayed: rows @stream { slow } }"
+            : "... @defer { rows @stream { id } }";
+    const response = await grafast({
+      schema,
+      source: `{ box { __typename ${fields} } }`,
+    });
+    assert.ok(Symbol.asyncIterator in response);
+    const initial = await response.next();
+    assert.equal(initial.done, false);
+    const drain = async () => {
+      while (!(await response.next()).done) {
+        /* pull ready packets */
+      }
+    };
+    const pulls = [drain(), drain(), drain()];
+    try {
+      await entered.promise;
+      await response.return(undefined);
+      await Promise.all(pulls);
+      assert.equal((await response.next()).done, true);
+    } finally {
+      gate.reject(new Error("late failure"));
+      await response.return(undefined);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(destroyed, boundary === "projection" ? 0 : 1);
   });
 }
