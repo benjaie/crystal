@@ -1,7 +1,7 @@
 import type { Readable } from "node:stream";
 
 import type { execute, GrafastExecutionArgs, subscribe } from "grafast";
-import { hookArgs, SafeError, stripAnsi } from "grafast";
+import { hookArgs, isAsyncIterable, SafeError, stripAnsi } from "grafast";
 import type { ExecutionArgs } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 import type {
@@ -314,7 +314,35 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
   ) {
     const extended = args as ExtendedExecutionArgs;
     try {
-      return (await extended[method](extended)) as OperationResult;
+      const result = (await extended[method](extended)) as OperationResult;
+      if (!isAsyncIterable(result)) return result;
+      // graphql-ws routes next() failures through onError. Cancellation calls
+      // return() directly, including a fire-and-forget call after late startup.
+      const iterator = result[Symbol.asyncIterator]();
+      return {
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+        next: () => iterator.next(),
+        return(value?: unknown) {
+          const closed = close(value);
+          void closed.catch(noop);
+          return closed;
+        },
+      };
+
+      async function close(value: unknown) {
+        try {
+          return (
+            (await iterator.return?.(value)) ?? {
+              done: true as const,
+              value: undefined,
+            }
+          );
+        } catch (reason) {
+          throw instance.dynamicOptions.maskError(operationError(reason));
+        }
+      }
     } catch (reason) {
       return { errors: [operationError(reason)] };
     }

@@ -178,6 +178,21 @@ test.each([false, true])(
         ["events", "error"],
       ]);
       expect(messages[1].payload.errors[0].path).toEqual(["event", 1]);
+      const cleanup = async function* () {
+        try {
+          yield packet;
+        } finally {
+          throw privateError;
+        }
+      };
+      const source = await config.subscribe!({ subscribe: cleanup } as never);
+      if (!(Symbol.asyncIterator in source))
+        throw new Error("Expected subscription iterator");
+      const iterator = source[Symbol.asyncIterator]();
+      await iterator.next();
+      await expect(iterator.return!()).rejects.toThrow(
+        custom ? /^Hidden$/ : /An error occurred/,
+      );
       expect(closed).toBe(1);
       expect(packet.errors[0]).toBe(error);
       for (const frame of messages)
