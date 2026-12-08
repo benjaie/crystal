@@ -531,7 +531,9 @@ const _makeGraphQLHandlerInternal = (instance: GrafservBase) => {
         statusCode: e.statusCode ?? (isLegacy ? 200 : 500),
         contentType: chosenContentType,
         payload: {
-          errors: [maskError(new GraphQLError(e.message))],
+          errors: [
+            maskError(new GraphQLError(e.message, { originalError: e })),
+          ],
           extensions: (args.rootValue as any)?.[$$extensions],
         },
       };
@@ -565,10 +567,12 @@ function handleGraphQLHandlerError(
       dynamicOptions,
       payload: {
         errors: [
-          new GraphQLError(e.message, {
-            originalError: e,
-            extensions: e.extensions,
-          }),
+          dynamicOptions.maskError(
+            new GraphQLError(e.message, {
+              originalError: e,
+              extensions: e.extensions,
+            }),
+          ),
         ],
       },
       statusCode: e.extensions?.statusCode ?? 500,
@@ -590,7 +594,7 @@ function handleGraphQLHandlerError(
     type: "graphql",
     request,
     dynamicOptions,
-    payload: { errors: [graphqlError] },
+    payload: { errors: [dynamicOptions.maskError(graphqlError)] },
     statusCode:
       (graphqlError.extensions?.statusCode as number | undefined) ?? 500,
     // Fall back to application/json; this is when an unexpected error happens

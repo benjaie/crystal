@@ -114,3 +114,8 @@ export async function withTestDbPgClientTransaction<T>(
     client.release();
   }
 }
+export {
+  composeIncremental,
+  IncrementalResult,
+  isIncrementalSnapshot,
+} from "./incremental.ts";
