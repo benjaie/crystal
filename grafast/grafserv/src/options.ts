@@ -93,6 +93,52 @@ export const makeMaskError: (callback: MaskErrorFn) => MaskErrorFn = isDev
   ? devMakeMaskError
   : (callback: MaskErrorFn) => callback;
 
+class MaskedIterator implements AsyncGenerator<AsyncExecutionResult> {
+  readonly #result: AsyncGenerator<AsyncExecutionResult>;
+  readonly #maskError: MaskErrorFn;
+
+  constructor(
+    result: AsyncGenerator<AsyncExecutionResult>,
+    maskError: MaskErrorFn,
+  ) {
+    this.#result = result;
+    this.#maskError = maskError;
+  }
+
+  async #mask(callback: () => Promise<IteratorResult<AsyncExecutionResult>>) {
+    const maskError = this.#maskError;
+    let ir: IteratorResult<AsyncExecutionResult>;
+    try {
+      ir = await callback();
+    } catch (reason) {
+      throw maskError(operationError(reason));
+    }
+    if (ir.done || ir.value == null) return ir;
+    const value = mapPayloadErrors(ir.value, maskError);
+    return value === ir.value ? ir : { done: ir.done, value };
+  }
+
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.return(undefined);
+  }
+
+  return(value: unknown) {
+    return this.#mask(() => this.#result.return(value));
+  }
+
+  throw(e: unknown) {
+    return this.#mask(() => this.#result.throw(e));
+  }
+
+  next(...args: [] | [unknown]) {
+    return this.#mask(() => this.#result.next(...args));
+  }
+}
+
 export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const {
     graphqlPath = "/graphql",
@@ -115,38 +161,8 @@ export function optionsFromConfig(config: GraphileConfig.ResolvedPreset) {
   const maskPayload = (payload: any) => mapPayloadErrors(payload, maskError);
   const maskIterator = (
     result: AsyncGenerator<AsyncExecutionResult>,
-  ): AsyncGenerator<AsyncExecutionResult> => {
-    async function mask(
-      callback: () => Promise<IteratorResult<AsyncExecutionResult>>,
-    ) {
-      let ir: IteratorResult<AsyncExecutionResult>;
-      try {
-        ir = await callback();
-      } catch (reason) {
-        throw maskError(operationError(reason));
-      }
-      if (ir.done || ir.value == null) return ir;
-      const value = maskPayload(ir.value);
-      return value === ir.value ? ir : { done: ir.done, value };
-    }
-    return {
-      [Symbol.asyncIterator]() {
-        return this;
-      },
-      async [Symbol.asyncDispose]() {
-        await this.return(undefined);
-      },
-      return(value) {
-        return mask(() => result.return(value));
-      },
-      throw(e) {
-        return mask(() => result.throw(e));
-      },
-      next(...args) {
-        return mask(() => result.next(...args));
-      },
-    };
-  };
+  ): AsyncGenerator<AsyncExecutionResult> =>
+    new MaskedIterator(result, maskError);
   const maskExecutionResult = (
     result: ExecutionResult | AsyncGenerator<AsyncExecutionResult>,
   ) => {
