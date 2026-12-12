@@ -1,5 +1,12 @@
 import chalk from "chalk";
-import ts, { type JSDocTagInfo, type QuickInfo } from "typescript";
+import type {
+  JSDocTagInfo,
+  QuickInfo,
+  TypeChecker,
+  Type,
+  Symbol as TSSymbol,
+} from "typescript";
+import { SymbolFlags, TypeFlags, isPropertySignature } from "typescript";
 
 import {
   accessKey,
@@ -69,7 +76,7 @@ modules).\
   const preset = checker.resolveName(
     "preset",
     program.getSourceFile(FAKE_FILENAME),
-    ts.SymbolFlags.Variable,
+    SymbolFlags.Variable,
     false,
   )!;
   const presetType = checker.getTypeOfSymbol(preset);
@@ -376,9 +383,9 @@ modules).\
 
 // Reuse the same type on sibling paths, but stop if it recurs in this branch.
 function* nestedOptions(
-  checker: ts.TypeChecker,
-  type: ts.Type,
-  ancestors = new Set<ts.Type | ts.Symbol>(),
+  checker: TypeChecker,
+  type: Type,
+  ancestors = new Set<Type | TSSymbol>(),
 ): Generator<string[]> {
   const object = type.getNonNullableType();
   // Recursive generic types can produce a new instantiation at every level.
@@ -389,7 +396,7 @@ function* nestedOptions(
 
   ancestors.add(identity);
   for (const property of object.getProperties()) {
-    if (!property.declarations?.some(ts.isPropertySignature)) {
+    if (!property.declarations?.some(isPropertySignature)) {
       continue;
     }
     const name = property.name;
@@ -411,12 +418,12 @@ function* nestedOptions(
   ancestors.delete(identity);
 }
 
-function isConfigObject(checker: ts.TypeChecker, type: ts.Type): boolean {
+function isConfigObject(checker: TypeChecker, type: Type): boolean {
   if (type.isIntersection()) {
     return type.types.every((part) => isConfigObject(checker, part));
   }
   return (
-    (type.flags & ts.TypeFlags.Object) !== 0 &&
+    (type.flags & TypeFlags.Object) !== 0 &&
     !type.isClass() &&
     !checker.isArrayType(type) &&
     !checker.isTupleType(type) &&
