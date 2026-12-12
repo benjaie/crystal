@@ -150,6 +150,28 @@ limit should be set quite high - e.g. 6x the selection set depth.
 
 Type: `GrafastTimeouts | undefined`
 
+#### grafast.timeouts.planning
+
+Type: `number | undefined`
+
+How many milliseconds should we allow for planning. Remember: planning is
+synchronous, so whilst it is happening the event loop is blocked.
+
+#### grafast.timeouts.execution
+
+Type: `number | undefined`
+
+How many milliseconds should we allow for execution. We will only check
+this immediately before triggering the execution of an asynchronous step,
+and if it is exceeded it will only prevent the execution of asynchronous
+steps, not synchronous ones.
+
+IMPORTANT: since we only check this _before_ an asynchronous step
+executes, there's nothing to stop an asynchronous step from continuing to
+execute long after the timeout has expired - therefore it's the
+responsibility of each step to abort itself if it goes over the allocated
+time budget (which is detailed in `ExecutionExtra.stopTime`).
+
 ### Advanced
 
 Only use these settings if you know what you are doing!
