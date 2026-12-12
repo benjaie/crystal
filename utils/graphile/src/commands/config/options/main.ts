@@ -228,7 +228,7 @@ modules).\
             );
             renderOption(
               [subkey, ...path].join("."),
-              Math.min(level + path.length, 6),
+              level + path.length,
               nestedInfo,
               getTags(nestedInfo),
               outLaterStill,
@@ -381,6 +381,9 @@ modules).\
   return outputText.trim() + "\n";
 }
 
+// Include children and grandchildren of each direct option.
+const MAX_NESTED_DEPTH = 2;
+
 // Reuse the same type on sibling paths, but stop if it recurs in this branch.
 function* nestedOptions(
   checker: TypeChecker,
@@ -405,6 +408,9 @@ function* nestedOptions(
       property.getJsDocTags(checker).some(isOptionTag)
     ) {
       yield [name];
+    }
+    if (ancestors.size >= MAX_NESTED_DEPTH) {
+      continue;
     }
     // An undocumented container can still have documented children.
     for (const path of nestedOptions(

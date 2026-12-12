@@ -14,6 +14,10 @@ interface RetryOptions {
   /** @defaultValue `3` */
   "max-attempts"?: number;
   fallback?: RetryOptions;
+  backoff?: {
+    /** Multiply the delay after each retry. */
+    factor?: number;
+  };
 }
 
 declare class Logger {
@@ -74,4 +78,5 @@ test("config options documents nested settings under their full paths", () => {
     markdown,
     /^#+ .+\.(fallback|history|callback|logger)\b/m,
   );
+  assert.doesNotMatch(markdown, /example\.queue\.retry\.backoff\.factor/);
 });

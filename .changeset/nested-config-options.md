@@ -3,5 +3,5 @@
 ---
 
 `graphile config options` now includes descriptions and `@defaultValue` defaults
-for documented properties of nested configuration objects, using their full
-property paths.
+for documented properties up to two levels below each configuration option,
+using their full property paths.
