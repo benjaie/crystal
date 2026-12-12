@@ -25,6 +25,11 @@ Outputs markdown detailing the full list of options that you may specify in your
 config file, suitable for inclusion in your repository's documentation folder.
 Output is honed specifically to your set of plugins and presets.
 
+Nested options can come from other packages. Use `--skip-module=jsonwebtoken` to
+omit nested entries declared by `jsonwebtoken` or `@types/jsonwebtoken` while
+keeping the parent option and its type. Repeat `--skip-module` to exclude more
+packages.
+
 ## `graphile inflection`
 
 Inflection debugging commands

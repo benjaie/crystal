@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { InspectOptions } from "node:util";
 import { stripVTControlCharacters } from "node:util";
 
 import { main } from "../dist/commands/config/options/main.js";
@@ -12,7 +13,12 @@ interface RetryOptions {
    */
   delayMs?: number;
   /** @defaultValue `3` */
-  "max-attempts"?: number;
+  attempts?: number;
+  /**
+   * Private retry setting.
+   * @internal
+   */
+  retryState?: number;
   fallback?: RetryOptions;
   backoff?: {
     /** Multiply the delay after each retry. */
@@ -28,13 +34,27 @@ declare class Logger {
 declare global {
   namespace GraphileConfig {
     interface Preset {
+      /** @internal */
+      privateScope?: { retries?: RetryOptions };
       example?: {
         /** Number of concurrent tasks. */
         concurrency?: number;
+        /** @internal */
+        privateOption?: RetryOptions;
+        inspect?: InspectOptions;
+        partial?: Partial<RetryOptions>;
+        variant?: RetryOptions | (RetryOptions & { local: true });
         /** Options for the queue. */
         queue?: {
           /** Retry failed tasks. */
           retry?: RetryOptions;
+          /** @internal */
+          privateContainer?: RetryOptions;
+          secondary?: RetryOptions;
+          /** Special keys are omitted. */
+          "max-attempts"?: number;
+          "3tries"?: RetryOptions;
+          404?: RetryOptions;
           history?: RetryOptions[];
           callback?: {
             (): void;
@@ -72,11 +92,42 @@ test("config options documents nested settings under their full paths", () => {
   );
   assert.match(
     markdown,
-    /^##### example\.queue\.retry\.max-attempts\n\nType: .*\nDefault value: `3`$/m,
+    /^##### example\.queue\.retry\.attempts\n\nType: .*\nDefault value: `3`$/m,
+  );
+  assert.match(markdown, /^#### example\.queue\.secondary\.delayMs$/m);
+  assert.match(markdown, /^#### example\.inspect\.depth$/m);
+  assert.doesNotMatch(markdown, /^#+ example\.(partial|variant)\./m);
+  assert.doesNotMatch(
+    markdown,
+    /^#+ example\.queue\.(max-attempts|3tries|404)/m,
   );
   assert.doesNotMatch(
     markdown,
     /^#+ .+\.(fallback|history|callback|logger)\b/m,
   );
   assert.doesNotMatch(markdown, /example\.queue\.retry\.backoff\.factor/);
+});
+
+test("skip-module excludes nested declarations from the matching @types package", () => {
+  const markdown = stripVTControlCharacters(
+    main({
+      filename: import.meta.filename,
+      scope: "example",
+      skipModules: ["node"],
+    }),
+  );
+  assert.match(markdown, /^### example\.inspect$/m);
+  assert.doesNotMatch(markdown, /^#+ example\.inspect\./m);
+  assert.match(markdown, /^##### example\.queue\.retry\.delayMs$/m);
+});
+
+test("config options omits internal properties from signatures and sections", () => {
+  const markdown = stripVTControlCharacters(
+    main({ filename: import.meta.filename }),
+  );
+  assert.match(markdown, /^##### example\.queue\.retry\.delayMs$/m);
+  assert.doesNotMatch(
+    markdown,
+    /privateScope|privateOption|privateContainer|retryState|Private retry setting/,
+  );
 });

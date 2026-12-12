@@ -1,12 +1,25 @@
+import { dirname, resolve } from "node:path";
+
 import chalk from "chalk";
 import type {
   JSDocTagInfo,
+  Node,
   QuickInfo,
+  SourceFile,
   TypeChecker,
   Type,
   Symbol as TSSymbol,
 } from "typescript";
-import { SymbolFlags, TypeFlags, isPropertySignature } from "typescript";
+import {
+  findConfigFile,
+  getJSDocTags,
+  isInterfaceDeclaration,
+  isPropertySignature,
+  readConfigFile,
+  SymbolFlags,
+  sys,
+  TypeFlags,
+} from "typescript";
 
 import {
   accessKey,
@@ -30,8 +43,35 @@ function code(string: string, lang = "") {
   }
 }
 
-export function main(options: { filename?: string; scope?: string }) {
-  const { filename, scope } = options;
+// Filter the virtual declarations before asking for completions or quick info.
+// Otherwise internal properties still appear in inline object signatures.
+function publicDeclarations(source: SourceFile): string | undefined {
+  if (!source.text.includes("@internal")) return;
+
+  let result = "";
+  let start = 0;
+  function visit(node: Node): void {
+    if (
+      isPropertySignature(node) &&
+      getJSDocTags(node).some((tag) => tag.tagName.text === "internal")
+    ) {
+      result += source.text.slice(start, node.getFullStart());
+      start = node.end;
+    } else {
+      node.forEachChild(visit);
+    }
+  }
+  source.forEachChild(visit);
+  if (start > 0) return result + source.text.slice(start);
+}
+
+export function main(options: {
+  filename?: string;
+  scope?: string;
+  skipModules?: readonly string[];
+}) {
+  const { filename, scope, skipModules } = options;
+  const skipModule = makeModuleFilter(skipModules);
   const { env, FAKE_FILENAME, getCompletions, getQuickInfo } = configVfs({
     filename,
     initialCode: `const preset: GraphileConfig.Preset`,
@@ -67,6 +107,13 @@ from time to time (for example, when you upgrade a module, or add/remove
 modules).\
 `);
     out();
+  }
+
+  for (const source of env.languageService.getProgram()!.getSourceFiles()) {
+    const contents = publicDeclarations(source);
+    if (contents !== undefined) {
+      env.updateFile(source.fileName, contents);
+    }
   }
 
   // Keep one type checker for the traversal. Quick info queries update the
@@ -216,19 +263,19 @@ modules).\
           const level = isAdvanced ? 4 : 3;
           renderOption(subkey, level, info, tags, outLaterStill);
           const property = scopeType?.getProperty(subkey);
-          if (property === undefined) continue;
+          if (property === undefined || !OPTION_NAME.test(subkey)) continue;
 
-          const type = checker.getTypeOfSymbol(property);
-          for (const path of nestedOptions(checker, type)) {
-            const access = path.map((name) => "!" + accessKey(name)).join("");
-            // For quoted keys, query the name before the closing bracket.
+          for (const { path, depth } of nestedOptions(
+            checker,
+            property,
+            skipModule,
+          )) {
             const nestedInfo = getQuickInfo(
-              withSubpropertyAccess + access,
-              access.endsWith("]") ? 1 : 0,
+              withSubpropertyAccess + "!." + path.join("!."),
             );
             renderOption(
               [subkey, ...path].join("."),
-              level + path.length,
+              level + depth,
               nestedInfo,
               getTags(nestedInfo),
               outLaterStill,
@@ -384,47 +431,102 @@ modules).\
 // Include children and grandchildren of each direct option.
 const MAX_NESTED_DEPTH = 2;
 
-// Reuse the same type on sibling paths, but stop if it recurs in this branch.
+const OPTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function makeModuleFilter(names: readonly string[] | undefined) {
+  if (names === undefined || names.length === 0) return;
+
+  const excluded = new Set(names);
+  for (const name of names) {
+    // DefinitelyTyped publishes @scope/pkg as @types/scope__pkg.
+    const typesName = name.startsWith("@")
+      ? name.slice(1).replace("/", "__")
+      : name;
+    excluded.add(`@types/${typesName}`);
+  }
+
+  const cache = new WeakMap<SourceFile, boolean>();
+  return (source: SourceFile): boolean => {
+    const cached = cache.get(source);
+    if (cached !== undefined) return cached;
+
+    const manifest = findConfigFile(
+      dirname(resolve(source.fileName)),
+      sys.fileExists,
+      "package.json",
+    );
+    const skip =
+      manifest !== undefined &&
+      excluded.has(readConfigFile(manifest, sys.readFile).config?.name);
+    cache.set(source, skip);
+    return skip;
+  };
+}
+
 function* nestedOptions(
   checker: TypeChecker,
-  type: Type,
-  ancestors = new Set<Type | TSSymbol>(),
-): Generator<string[]> {
-  const object = type.getNonNullableType();
-  // Recursive generic types can produce a new instantiation at every level.
-  const identity = object.getSymbol() ?? object.aliasSymbol ?? object;
-  if (ancestors.has(identity) || !isConfigObject(checker, object)) {
+  parent: TSSymbol,
+  skipModule: ((source: SourceFile) => boolean) | undefined,
+  ancestors = new Set<Type>(),
+): Generator<{ path: string[]; depth: number }> {
+  const object = checker.getTypeOfSymbol(parent).getNonNullableType();
+  if (ancestors.has(object) || !isConfigObject(checker, object)) {
     return;
   }
 
-  ancestors.add(identity);
+  ancestors.add(object);
   for (const property of object.getProperties()) {
-    if (!property.declarations?.some(isPropertySignature)) {
-      continue;
-    }
     const name = property.name;
     if (
-      property.getDocumentationComment(checker).length > 0 ||
-      property.getJsDocTags(checker).some(isOptionTag)
+      !OPTION_NAME.test(name) ||
+      !property.declarations?.every(
+        (declaration) =>
+          isPropertySignature(declaration) &&
+          skipModule?.(declaration.getSourceFile()) !== true,
+      )
     ) {
-      yield [name];
+      continue;
+    }
+    const documented =
+      property.getDocumentationComment(checker).length > 0 ||
+      property.getJsDocTags(checker).some(isOptionTag);
+    if (documented) {
+      yield { path: [name], depth: 1 };
     }
     if (ancestors.size >= MAX_NESTED_DEPTH) {
       continue;
     }
-    // An undocumented container can still have documented children.
-    for (const path of nestedOptions(
+    // Only rendered ancestors contribute to the Markdown heading level.
+    for (const child of nestedOptions(
       checker,
-      checker.getTypeOfSymbol(property),
+      property,
+      skipModule,
       ancestors,
     )) {
-      yield [name, ...path];
+      yield {
+        path: [name, ...child.path],
+        depth: child.depth + (documented ? 1 : 0),
+      };
     }
   }
-  ancestors.delete(identity);
+  ancestors.delete(object);
 }
 
 function isConfigObject(checker: TypeChecker, type: Type): boolean {
+  // Generic wrappers such as Partial<T> can change the meaning of the
+  // original properties and their defaults.
+  if (
+    (type.aliasTypeArguments?.length ?? 0) > 0 ||
+    type
+      .getSymbol()
+      ?.declarations?.some(
+        (declaration) =>
+          isInterfaceDeclaration(declaration) &&
+          declaration.typeParameters !== undefined,
+      )
+  ) {
+    return false;
+  }
   if (type.isIntersection()) {
     return type.types.every((part) => isConfigObject(checker, part));
   }

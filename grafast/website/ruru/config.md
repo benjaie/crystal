@@ -42,98 +42,7 @@ export default preset;
 
 Type: `RuruClientConfig | undefined`
 
-Will be serialized and sent to the client
-
-#### ruru.clientConfig.debugTools
-
-Type: `("explain" | "plan")[] | undefined`
-
-The list of debug tools available to the user.
-
-explain - output the SQL executed
-plan - output the plan executed
-
-#### ruru.clientConfig.editorTheme
-
-Type:
-
-```ts
-{
-  dark: MonacoTheme;
-  light: MonacoTheme;
-} | undefined
-```
-
-Sets the color theme for the monaco editors.
-
-#### ruru.clientConfig.forcedTheme
-
-Type: `"light" | "dark" | "system" | undefined`
-
-`forcedTheme` allows enforcement of a specific theme for GraphiQL.
-This is useful when you want to make sure that GraphiQL is always
-rendered with a specific theme.
-
-#### ruru.clientConfig.defaultHeaders
-
-Type: `string | undefined`
-
-Headers to be set when opening a new tab.
-
-#### ruru.clientConfig.defaultQuery
-
-Type: `string | undefined`
-
-The initial content of the operation editor when loading GraphiQL and there is
-no saved query in storage and no `initialQuery` prop.
-
-This value is used only for the first tab. Additional tabs will open with
-an empty operation editor.
-
-#### ruru.clientConfig.responseTooltip
-
-Type: `ResponseTooltipType | undefined`
-
-Customize the tooltip when hovering over properties in the response editor.
-
-#### ruru.clientConfig.maxHistoryLength
-
-Type: `number | undefined`
-
-The maximum number of executed operations to store.
-
-#### ruru.clientConfig.schemaDescription
-
-Type: `boolean | undefined`
-
-Can be used to set the equally named option for introspecting a GraphQL
-server.
-
-#### ruru.clientConfig.inputValueDeprecation
-
-Type: `boolean | undefined`
-
-Can be used to set the equally named option for introspecting a GraphQL
-server.
-
-#### ruru.clientConfig.showPersistHeadersSettings
-
-Type: `boolean | undefined`
-
-Indicates if settings for persisting headers should appear in the
-settings modal.
-
-#### ruru.clientConfig.isHeadersEditorEnabled
-
-Type: `boolean | undefined`
-
-Toggle if the headers' editor should be shown inside the editor tools.
-
-#### ruru.clientConfig.className
-
-Type: `string | undefined`
-
-Additional class names which will be appended to the container element.
+Options serialized as JSON and sent to the browser.
 
 #### ruru.clientConfig.eventSourceInit
 
@@ -170,14 +79,14 @@ Type:
 } | undefined
 ```
 
-Override the HTML parts that are used to build the Ruru
+Override the HTML parts used to build the Ruru page.
 
 #### ruru.htmlParts.metaTags
 
 Type: `string | ((original: string, clientConfig: BakedRuruClientConfig, serverConfig: RuruConfig, htmlParts: RuruHTMLParts, key: keyof RuruHTMLParts) => string) | undefined`
 
-`<meta />` tags to add to the `<head>` of the HTML page; by default this
-is `<meta charset="utf-8" />`
+Tags in the HTML `<head>` that set the character encoding and preload
+the Ruru module by default.
 
 #### ruru.htmlParts.titleTag
 
@@ -202,7 +111,8 @@ Type: `string | ((original: string, clientConfig: BakedRuruClientConfig, serverC
 
 Type: `string | ((original: string, clientConfig: BakedRuruClientConfig, serverConfig: RuruConfig, htmlParts: RuruHTMLParts, key: keyof RuruHTMLParts) => string) | undefined`
 
-`<script>` tags to put in the header; by default this installs `prettier`.
+Scripts in the HTML `<head>`. The default script configures Monaco's
+web workers for the editor, JSON and GraphQL.
 
 #### ruru.htmlParts.bodyContent
 
@@ -215,17 +125,16 @@ that this contains `<div id="ruru-root"></div>` for Ruru to be mounted into.
 
 Type: `string | ((original: string, clientConfig: BakedRuruClientConfig, serverConfig: RuruConfig, htmlParts: RuruHTMLParts, key: keyof RuruHTMLParts) => string) | undefined`
 
-`<script>` tags to add below the `bodyContent` in the HTML `<body>`. By
-default this is the Ruru bundle, but you might consider replacing it with a
-`<script src="..."></script>` to enable better browser caching, or even
-replace with your own custom Ruru bundle.
+Scripts after `bodyContent`. The default script applies the saved layout
+and theme to the loading screen.
 
 #### ruru.htmlParts.bodyInitScript
 
 Type: `string | ((original: string, clientConfig: BakedRuruClientConfig, serverConfig: RuruConfig, htmlParts: RuruHTMLParts, key: keyof RuruHTMLParts) => string) | undefined`
 
-The very last `<script>` tag in the HTML `<body>`; this is what triggers
-Ruru to start running.
+The final script in the HTML `<body>`. By default it imports `ruru.js`
+and mounts Ruru in `#ruru-root`. Replace this script to load a custom
+bundle.
 
 ### ruru.port
 
