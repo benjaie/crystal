@@ -124,10 +124,7 @@ export interface RuruServerConfig extends RuruConfig {
   // ----- Legacy -----
   /** @deprecated Use clientConfig.editorTheme instead */
   editorTheme?: RuruProps["editorTheme"];
-  /**
-   * @deprecated Use clientConfig.debugTools instead
-   * @internal
-   */
+  /** @deprecated Use clientConfig.debugTools instead */
   debugTools?: RuruProps["debugTools"];
   /** @deprecated Use clientConfig.eventSourceInit instead */
   eventSourceInit?: RuruProps["eventSourceInit"];
