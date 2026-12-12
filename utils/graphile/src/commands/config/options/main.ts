@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import type { JSDocTagInfo, QuickInfo } from "typescript";
+import ts, { type JSDocTagInfo, type QuickInfo } from "typescript";
 
 import {
   accessKey,
@@ -25,7 +25,7 @@ function code(string: string, lang = "") {
 
 export function main(options: { filename?: string; scope?: string }) {
   const { filename, scope } = options;
-  const { getCompletions, getQuickInfo } = configVfs({
+  const { env, FAKE_FILENAME, getCompletions, getQuickInfo } = configVfs({
     filename,
     initialCode: `const preset: GraphileConfig.Preset`,
   });
@@ -62,31 +62,17 @@ modules).\
     out();
   }
 
-  /*
-  {
-    const content = BASE_CONTENT;
-    env.updateFile(FAKE_FILENAME, content);
-    const info = env.languageService.getQuickInfoAtPosition(
-      FAKE_FILENAME,
-      content.length,
-    );
-    //out(prettyDocumentation(info?.documentation));
-    //out();
-  const content2 =
-    BASE_CONTENT + `;\ntype Config = Digest<GraphileConfig.Preset>;`;
-  env.updateFile(FAKE_FILENAME, content2);
-  const info2 = env.languageService.getQuickInfoAtPosition(
-    FAKE_FILENAME,
-    content.length + 8,
-  );
-
-  out("```ts");
-  //console.dir(info2);
-  out(prettyDisplayParts(info2?.displayParts, "="));
-  out("```");
-  out();
-  }
-  */
+  // Keep one type checker for the traversal. Quick info queries update the
+  // virtual file, so types from successive queries need not share identity.
+  const program = env.languageService.getProgram()!;
+  const checker = program.getTypeChecker();
+  const preset = checker.resolveName(
+    "preset",
+    program.getSourceFile(FAKE_FILENAME),
+    ts.SymbolFlags.Variable,
+    false,
+  )!;
+  const presetType = checker.getTypeOfSymbol(preset);
 
   const keys: string[] = [];
   if (scope) {
@@ -174,19 +160,18 @@ modules).\
         let normal: Array<string | undefined> = [];
         let advanced: Array<string | undefined> = [];
         let deprecated: Array<string | undefined> = [];
+        const scopeSymbol = presetType.getProperty(key);
+        const scopeType =
+          scopeSymbol &&
+          checker.getTypeOfSymbol(scopeSymbol).getNonNullableType();
         for (const subkey of relevant) {
           const withSubpropertyAccess =
             withProperty + `preset${accessKey(key)}!${accessKey(subkey)}`;
           const info = getQuickInfo(withSubpropertyAccess);
 
           const tags = getTags(info);
-          const advancedTag = tags.get("advanced");
-          const deprecatedTag = tags.get("deprecated");
-          const experimentalTag = tags.get("experimental");
-          const defaultValueTag = tags.get("defaultValue");
-
-          const isDeprecated = !!deprecatedTag;
-          const isAdvanced = !!advancedTag;
+          const isDeprecated = tags.has("deprecated");
+          const isAdvanced = tags.has("advanced");
           const outLaterStill = (line?: string): void => {
             let target = normal;
             if (isDeprecated) {
@@ -221,30 +206,43 @@ modules).\
               .replace(/\| undefined$/, "")
               .trim()};`,
           );
-          /*
-          const def = env.languageService.getDefinitionAtPosition(
-            FAKE_FILENAME,
-            contentWithSubpropertyAccess.length,
-          );
-          const hints = env.languageService.provideInlayHints(
-            FAKE_FILENAME,
-            ts.createTextSpan(
-              contentWithProperty.length,
-              contentWithSubpropertyAccess.length - contentWithProperty.length,
-            ),
-            undefined,
-          );
-          const com = env.languageService.getDocCommentTemplateAtPosition(
-            FAKE_FILENAME,
-            contentWithProperty.length,
-          );
-          console.log(key, subkey, info, def, hints, com);
-          */
+          const level = isAdvanced ? 4 : 3;
+          renderOption(subkey, level, info, tags, outLaterStill);
+          const property = scopeType?.getProperty(subkey);
+          if (property === undefined) continue;
+
+          const type = checker.getTypeOfSymbol(property);
+          for (const path of nestedOptions(checker, type)) {
+            const access = path.map((name) => "!" + accessKey(name)).join("");
+            // For quoted keys, query the name before the closing bracket.
+            const nestedInfo = getQuickInfo(
+              withSubpropertyAccess + access,
+              access.endsWith("]") ? 1 : 0,
+            );
+            renderOption(
+              [subkey, ...path].join("."),
+              Math.min(level + path.length, 6),
+              nestedInfo,
+              getTags(nestedInfo),
+              outLaterStill,
+            );
+          }
+        }
+
+        function renderOption(
+          path: string,
+          level: number,
+          info: QuickInfo | undefined,
+          tags: Map<string, JSDocTagInfo>,
+          outLaterStill: (line?: string) => void,
+        ) {
+          const advancedTag = tags.get("advanced");
+          const deprecatedTag = tags.get("deprecated");
+          const experimentalTag = tags.get("experimental");
+          const defaultValueTag = tags.get("defaultValue");
           outLaterStill(
             chalk.whiteBright(
-              `${isAdvanced ? "####" : "###"} ${chalk.cyanBright.bold(key)}.${chalk.greenBright.bold(
-                subkey,
-              )}`,
+              `${"#".repeat(level)} ${chalk.cyanBright.bold(key)}.${chalk.greenBright.bold(path)}`,
             ),
           );
           outLaterStill();
@@ -374,6 +372,67 @@ modules).\
   }
   later = [];
   return outputText.trim() + "\n";
+}
+
+// Reuse the same type on sibling paths, but stop if it recurs in this branch.
+function* nestedOptions(
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  ancestors = new Set<ts.Type | ts.Symbol>(),
+): Generator<string[]> {
+  const object = type.getNonNullableType();
+  // Recursive generic types can produce a new instantiation at every level.
+  const identity = object.getSymbol() ?? object.aliasSymbol ?? object;
+  if (ancestors.has(identity) || !isConfigObject(checker, object)) {
+    return;
+  }
+
+  ancestors.add(identity);
+  for (const property of object.getProperties()) {
+    if (!property.declarations?.some(ts.isPropertySignature)) {
+      continue;
+    }
+    const name = property.name;
+    if (
+      property.getDocumentationComment(checker).length > 0 ||
+      property.getJsDocTags(checker).some(isOptionTag)
+    ) {
+      yield [name];
+    }
+    // An undocumented container can still have documented children.
+    for (const path of nestedOptions(
+      checker,
+      checker.getTypeOfSymbol(property),
+      ancestors,
+    )) {
+      yield [name, ...path];
+    }
+  }
+  ancestors.delete(identity);
+}
+
+function isConfigObject(checker: ts.TypeChecker, type: ts.Type): boolean {
+  if (type.isIntersection()) {
+    return type.types.every((part) => isConfigObject(checker, part));
+  }
+  return (
+    (type.flags & ts.TypeFlags.Object) !== 0 &&
+    !type.isClass() &&
+    !checker.isArrayType(type) &&
+    !checker.isTupleType(type) &&
+    type.getCallSignatures().length === 0 &&
+    type.getConstructSignatures().length === 0 &&
+    !type.getBaseTypes()?.some((base) => base.isClass())
+  );
+}
+
+function isOptionTag(tag: JSDocTagInfo) {
+  return (
+    tag.name === "defaultValue" ||
+    tag.name === "deprecated" ||
+    tag.name === "experimental" ||
+    tag.name === "advanced"
+  );
 }
 
 function getTags(info: QuickInfo | undefined) {
