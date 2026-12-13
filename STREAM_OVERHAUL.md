@@ -1186,23 +1186,16 @@ that call `setOrderIsUnique()`, use these rules:
    uniqueness across its final result.
 
 Distinguish the internal SQL resume tuple from the public GraphQL cursor.
-Preserve existing encodings and digests wherever they identify the same
-boundary. If a tie-breaker is necessary to identify the boundary for a
-subsequent GraphQL request, both delivery modes must emit and accept the same
-cursor. An old cursor that identifies several tied rows cannot establish which
-row the client saw. For example, a table with primary key `id` and nullable
-unique `rank` can contain 3 rows with a null rank. A legacy `RANK_ASC` cursor
-that encoded only the null rank matches all 3, even though the table has a
-primary key. Reject ambiguous cursors and tell the client to restart pagination.
+Streamed and ordinary requests with the same ordering must emit and accept the
+same cursors, including any tie-breaker needed to identify the boundary. The
+[versioning policy](./postgraphile/website/postgraphile/versioning-policy.md#exception-pagination-cursors)
+allows even patch releases to invalidate previously issued cursors. Validate
+against the current ordering and digest.
 
 When a declared unique cannot identify rows and the result must materialize,
-positional cursors refer to the ordinal in the ordered result. Accepting an
-unambiguous legacy value cursor requires numbering the rows before applying its
-boundary. Filtering by the boundary first would restart the ordinals at 1 and
-could repeat a row on the next request. A subquery is necessary in this case
-because PostgreSQL evaluates window functions after the WHERE clause. Ordering
-among tied rows across requests remains best effort. Resources with no declared
-unique retain their existing public cursor rules.
+positional cursors refer to the ordinal in the ordered result. Ordering among
+tied rows across requests remains best effort. Resources with no declared unique
+retain their existing public cursor rules.
 
 ### Fetching a page
 
@@ -1607,9 +1600,7 @@ ordinary-path regressions before release. See the
   index, PostgreSQL 15+ nulls not distinct, and materialization when no suitable
   key exists. Include a transformed order attribute and an incomplete composite
   key. Use an edge cursor from streamed results as `after` in an ordinary
-  request and vice versa. Check actual identities and order. Include a cursor
-  issued by the previous version where its boundary is unambiguous, and check
-  the restart error for an ambiguous legacy cursor.
+  request and vice versa. Check actual identities and order.
 - Exercise the PostgreSQL producer directly with a prepared prefix ceiling
   greater than the actual first-page demand. Start keyed data first, then pages
   first, including an in-flight prefix. Check the first item, surplus delivery,
