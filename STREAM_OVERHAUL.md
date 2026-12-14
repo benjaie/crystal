@@ -64,10 +64,11 @@ its own scheduling rules.
 - **`noPages`** applies when no reachable consumer needs items. Gra*fast* can
   read metadata and request keyed data, and guarantees zero calls to
   `getFirstPage()`.
-- **`materializeOnly`** applies when the active phase needs a whole list. Drain
-  the source as part of completing collection execution for that phase. Each
-  ordinary dependent receives the complete array for its parent, or its null or
-  error. Only then can dependent steps and list-item layers run.
+- **`materializeOnly`** applies when the active phase needs a whole list or an
+  ordinary step depends directly on the producer. Drain the source before
+  running those dependents. List selections receive the complete array for each
+  parent, or its null or error. A streamed field can still project and deliver
+  the items in batches.
 - **`streamOnly`** applies when all item consumers stream and can receive items
   together from the start. Fetch the initial prefix, then advance under
   request-wide backpressure. Once a batch finishes, its items can be released.
@@ -298,11 +299,21 @@ steps represent the values the executor supplies:
 - `__ItemStep` represents one individual item at each position in a list-item
   bucket. A bucket can contain items from many parents.
 
-The producer is opaque. An ordinary step that depends directly on it, as in
-`lambda($posts, summarizePosts)`, is a planning error. In
-`lambda($posts.items(), summarizePosts)`, the plan resolver calls
-`$posts.items()` to obtain the list selection step. The lambda depends on that
-step, so its callback receives one author's complete list. Selecting only
+The producer is opaque. A step can depend on it directly but must not rely on
+the shape or contents of its execution value. For example,
+`object({ result: $posts })` lets a payload plan retrieve the original producer
+with `$payload.get("result")`. If a direct dependency survives optimisation,
+Gra*fast* materializes the collection in full, even when another field streams
+its items. A plan-time reference alone does not require materialization.
+
+After optimisation, route surviving direct dependencies through the producer's
+list selection before finalising the plan. This lets the executor share the
+completed lists with other selections. A page error fails the list and reaches
+its dependents. Putting that error on the producer would also fail independent
+keyed data that the producer can still supply.
+
+To read the list, use `lambda($posts.items(), summarizePosts)`. Its callback
+receives the complete list for the corresponding author. Selecting only
 `$posts.get("lastItem")` creates a keyed-data dependency and can use `noPages`
 mode. Each producer step memoizes one `__MetaStep` and one `__DataStep` per
 selected key. On a cache miss, the producer creates the selection inside
@@ -1730,9 +1741,11 @@ offending member. Cover these cases with focused tests:
   all spec methods run synchronously and yield their values directly. Reject a
   first page with any continuation, even if it runs synchronously. Verify that a
   whole-list selection receives the original array by reference.
-- Verify that an ordinary step depending directly on the producer gets a
-  planning error pointing to `items()`, `get(key)` or `getMeta()`. These
-  accessors give the dependent the corresponding execution value.
+- Verify that a direct dependency on an opaque producer forces full
+  materialization even without a list selection. Check that a payload plan
+  retrieves the original producer, that streams share the same traversal and
+  that page errors reach the dependent. Use `items()`, `get(key)` or `getMeta()`
+  to request a specific value.
 
 ## Out of scope tasks
 
