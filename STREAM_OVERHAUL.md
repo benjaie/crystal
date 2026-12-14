@@ -311,6 +311,12 @@ producer's layer plan even when a deferred field is the first caller. Repeated
 calls to the same accessor on that producer return the same step immediately,
 including across aliases and delivery groups.
 
+A connection's execution value is opaque too. Select nodes with
+`$connection.items()` or `$connection.nodes()`, edges with `$connection.edges()`
+and pagination information with `$connection.pageInfo()`. A native connection
+can deliver each selection independently. Reading `items` or pagination flags
+directly from the connection value is unsupported.
+
 Choose hoisting and pushdown rules for `__DataStep`, `__MetaStep` and
 `__RowsStep` during implementation. A selector's placement and the phase in
 which Gra*fast* populates it are separate decisions. Keeping a selection
@@ -400,6 +406,22 @@ return $posts.items();
 If several parents supply the same single-use iterator in a batch, read it once
 and give those parents the same items. Compare the iterators returned by the
 sources. A reusable iterable can return a distinct iterator for each parent.
+
+For the first streamed page, pull only the required prefix from each iterator.
+Use the greatest `initialCount` across shared streams. At 0, establish presence
+without calling `next()`. Never pull an extra item to check for exhaustion. A
+request for the complete list still drains the source.
+
+For each subsequent streamed page, aim for the item target across the batch.
+Allow 100 ms from the start of the read. Once that time elapses, return as soon
+as any iterator has supplied an item, finished or failed. Other iterators can
+contribute `[]`. Carry pending reads and promised items into the next page in
+order. On destruction, clear the timer, release buffered values, discard late
+results and observe late rejections.
+
+If `next()` fails after supplying items on a subsequent page, deliver those
+items first and report the source failure on the following page. Failure during
+a required prefix or an ordinary full read fails that list.
 
 At the adapter boundary, complete promise-valued items from arrays and both
 iterator protocols. Observe each promise as soon as its item is obtained,
@@ -1295,6 +1317,10 @@ experimental incremental protocol are permitted. PostGraphile's versioning
 policy also permits TypeScript changes in patch releases. Preserve existing
 signatures wherever possible.
 
+The collection producer API, including its types, `IterableStep` and
+`iterable()`, is experimental and can change as we refine it. The selection
+steps and `SinglePageCollection` are internal.
+
 Use these migration paths for the experimental APIs:
 
 - Custom incremental list producers extend `MaterializableCollectionStep` and
@@ -1346,6 +1372,12 @@ ordinary-path regressions before release. See the
 
 ## Acceptance criteria
 
+- Honour the configured validation rules. When planning without validation,
+  reject `@stream` on a selected root mutation or subscription field before
+  execution, including `@stream(if: false)`. Ignore skipped fields. Collect root
+  mutation fields eagerly even when a fragment around either or both fields has
+  `@defer`. Test nested incremental delivery within subscription events
+  independently of validation.
 - Execute a mutation with two top-level fields. In the first field's payload,
   stream a list and gate a nested defer on its last item. Record entry into the
   second field's first execution step. Keep pulling results and verify that the
@@ -1359,8 +1391,8 @@ ordinary-path regressions before release. See the
   work, and its output plan captures the field value and its errors before the
   next mutation can change the data. Once the field has been projected, its
   execution bucket can be released while the next field runs. A GMC supplying an
-  earlier list receives `materializeOnly` during preparation. The final mutation
-  field retains its requested delivery behaviour. This keeps the initial result
+  earlier list receives `materializeOnly` during preparation. Selections inside
+  the final field retain their delivery behaviour. This keeps the initial result
   in response-key order and avoids queueing patches before they can be
   published.
 - For the subscription executor, queue 2 events on the same subscription. Stream
