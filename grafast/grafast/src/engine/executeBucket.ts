@@ -1,6 +1,11 @@
 import * as assert from "../assert.ts";
 import { makeBatch } from "../batch/batchInMeta.ts";
-import type { Bucket, RequestTools, SharedBucketState } from "../bucket.ts";
+import type {
+  Bucket,
+  BucketInputs,
+  RequestTools,
+  SharedBucketState,
+} from "../bucket.ts";
 import {
   $$timeout,
   FLAG_ERROR,
@@ -1449,6 +1454,37 @@ export function bucketToString(this: Bucket) {
   return `Bucket<${this.layerPlan}>`;
 }
 
+/** Copy only the inputs needed by the new bucket and return their flags.
+ * A single index means all output positions share that parent. */
+export function copyBucketInputs(
+  store: Bucket["store"],
+  source: BucketInputs,
+  stepIds: readonly number[],
+  indexes: readonly number[] | number | undefined,
+): ExecutionEntryFlags {
+  let flagUnion = NO_FLAGS;
+  for (const id of stepIds) {
+    const value = source.store.get(id)!;
+    if (value.isBatch === false || indexes === undefined) {
+      store.set(id, value);
+      if (source.flagUnion !== NO_FLAGS) {
+        flagUnion |= value._getStateUnion();
+      }
+    } else if (typeof indexes === "number") {
+      const flags = value._flagsAt(indexes);
+      flagUnion |= flags;
+      store.set(id, unaryExecutionValue(value.at(indexes), flags));
+    } else {
+      const copy = batchExecutionValue([]);
+      for (let i = 0; i < indexes.length; i++) {
+        flagUnion |= copy._copyResult(i, value, indexes[i]);
+      }
+      store.set(id, copy);
+    }
+  }
+  return flagUnion;
+}
+
 // NOTE: I evaluated using `__proto__: batchExecutionValueProto` to extract the
 // shared properties of these objects to see if performance was improved, but
 // this was actually a net loss in performance.
@@ -1456,28 +1492,6 @@ export function bucketToString(this: Bucket) {
 // This is also evidence that you shouldn't trust ChatGPT for performance
 // advice, and should always run your own benchmarks instead:
 // https://chatgpt.com/share/67d1746f-4da8-8012-bdf8-707e54a4238e
-
-/** Copy complete execution values by reference, or gather selected positions and flags. */
-export function copyBucketInputs(
-  source: Bucket["store"],
-  stepIds: readonly number[],
-  indexes: readonly number[] | undefined,
-): Bucket["store"] {
-  const store: Bucket["store"] = new Map();
-  for (const id of stepIds) {
-    const value = source.get(id)!;
-    if (indexes !== undefined && value.isBatch) {
-      const copy = batchExecutionValue([], []);
-      for (let i = 0; i < indexes.length; i++) {
-        copy._copyResult(i, value, indexes[i]);
-      }
-      store.set(id, copy);
-    } else {
-      store.set(id, value);
-    }
-  }
-  return store;
-}
 
 // TODO: memoize?
 export function batchExecutionValue<TData>(
