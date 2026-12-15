@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { IncrementalResult } = require("../dist/index.js");
+const { composeIncremental, IncrementalResult } = require("../dist/index.js");
 
 test("requires data in the initial payload", () => {
   const result = new IncrementalResult();
@@ -59,4 +59,25 @@ test("an invalid payload permanently invalidates the result", () => {
   );
   assert.throws(() => result.apply({ hasNext: false }), /invalid result/);
   assert.throws(() => result.assertComplete(), /invalid result/);
+});
+
+test("composes path-based fixtures and ID-based payloads to the same result", () => {
+  const data = { items: [1] };
+  const expected = { data: { items: [1, 2] } };
+  assert.deepEqual(
+    composeIncremental([{ data }, { path: ["items", 1], data: 2 }]),
+    expected,
+  );
+  assert.deepEqual(
+    composeIncremental([
+      { data, pending: [{ id: "0", path: ["items"] }], hasNext: true },
+      {
+        incremental: [{ id: "0", items: [2] }],
+        completed: [{ id: "0" }],
+        hasNext: false,
+      },
+    ]),
+    expected,
+  );
+  assert.deepEqual(data.items, [1]);
 });

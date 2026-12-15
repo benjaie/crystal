@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 
+type OnPatch = (
+  path: readonly (string | number)[],
+  data: unknown,
+  id: string,
+) => void;
+
 /** Compose a response in delivery order. Legacy path-based fixture sequences
  * and ID-based incremental responses have the same composed result. */
 export class IncrementalResult {
@@ -8,6 +14,12 @@ export class IncrementalResult {
   private readonly pending = new Map<string, readonly (string | number)[]>();
   private readonly seen = new Set<string>();
   private state: "initial" | "active" | "finished" | "invalid" = "initial";
+
+  private readonly onPatch: OnPatch | undefined;
+
+  constructor(onPatch?: OnPatch) {
+    this.onPatch = onPatch;
+  }
 
   apply(payload: {
     data?: any;
@@ -84,9 +96,11 @@ export class IncrementalResult {
       if (patch.items !== undefined) {
         if (!Array.isArray(target)) throw new Error(`Expected list at ${path}`);
         for (const item of patch.items) {
+          this.onPatch?.([...fullPath, target.length], item, patch.id);
           target.push(structuredClone(item));
         }
       } else {
+        this.onPatch?.(fullPath, patch.data, patch.id);
         for (const key of Object.keys(patch.data)) {
           if (Object.hasOwn(target, key)) {
             throw new Error(
@@ -152,4 +166,42 @@ export class IncrementalResult {
       }
     }
   }
+}
+
+export function composeIncremental(
+  payloads: readonly Parameters<IncrementalResult["apply"]>[0][],
+) {
+  const result = new IncrementalResult();
+  // Legacy path-based fixtures omitted the transport's hasNext flag.
+  const legacy =
+    payloads[0]?.hasNext === undefined &&
+    payloads[0]?.pending === undefined &&
+    payloads.some((p) => p.path !== undefined);
+  for (let i = 0; i < payloads.length; i++) {
+    const payload = payloads[i];
+    result.apply(
+      legacy ? { ...payload, hasNext: i + 1 < payloads.length } : payload,
+    );
+  }
+  result.assertComplete();
+  return result.errors.length === 0
+    ? { data: result.data }
+    : { data: result.data, errors: result.errors };
+}
+
+/** Ordinary operation snapshots contain bare data. Subscription event arrays
+ * are separate responses and must remain separate fixtures. */
+export function isIncrementalSnapshot(snapshot: unknown): boolean {
+  return (
+    Array.isArray(snapshot) &&
+    snapshot.some(
+      (payload) =>
+        payload != null &&
+        typeof payload === "object" &&
+        ("pending" in payload ||
+          "incremental" in payload ||
+          "completed" in payload ||
+          "path" in payload),
+    )
+  );
 }
