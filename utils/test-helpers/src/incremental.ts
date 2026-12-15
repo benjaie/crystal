@@ -1,3 +1,11 @@
+import assert from "node:assert/strict";
+
+type OnPatch = (
+  path: readonly (string | number)[],
+  data: unknown,
+  id: string,
+) => void;
+
 /** Compose a response in delivery order. Legacy path-based fixture sequences
  * and ID-based incremental responses have the same composed result. */
 export class IncrementalResult {
@@ -5,42 +13,58 @@ export class IncrementalResult {
   readonly errors: any[] = [];
   private readonly pending = new Map<string, readonly (string | number)[]>();
   private readonly seen = new Set<string>();
-  private initial = true;
-  private finished = false;
-  private incremental = false;
+  private state: "initial" | "active" | "finished" | "invalid" = "initial";
 
-  apply(
-    payload: {
+  private readonly onPatch: OnPatch | undefined;
+
+  constructor(onPatch?: OnPatch) {
+    this.onPatch = onPatch;
+  }
+
+  apply(payload: {
+    data?: any;
+    errors?: readonly any[];
+    path?: readonly (string | number)[];
+    hasNext?: boolean;
+    pending?: readonly {
+      id: string;
+      path: readonly (string | number)[];
+      label?: string;
+    }[];
+    incremental?: readonly {
+      id: string;
+      subPath?: readonly (string | number)[];
       data?: any;
+      items?: readonly any[];
       errors?: readonly any[];
-      path?: readonly (string | number)[];
-      hasNext?: boolean;
-      pending?: readonly {
-        id: string;
-        path: readonly (string | number)[];
-        label?: string;
-      }[];
-      incremental?: readonly {
-        id: string;
-        subPath?: readonly (string | number)[];
-        data?: any;
-        items?: readonly any[];
-        errors?: readonly any[];
-      }[];
-      completed?: readonly { id: string; errors?: readonly any[] }[];
-    },
-    onPatch?: (
-      path: readonly (string | number)[],
-      data: unknown,
-      id: string,
-    ) => void,
-  ) {
-    if (this.finished) throw new Error("Unexpected payload after completion");
-    if (this.initial) {
-      this.initial = false;
-      this.incremental = payload.pending !== undefined;
+    }[];
+    completed?: readonly { id: string; errors?: readonly any[] }[];
+  }) {
+    const state = this.state;
+    // A rejected payload can have partially modified the result.
+    this.state = "invalid";
+    if (state === "invalid") {
+      throw new Error("Cannot apply to an invalid result");
+    }
+    if (state === "finished") {
+      throw new Error("Unexpected payload after completion");
+    }
+    assert.equal(
+      typeof payload.hasNext,
+      "boolean",
+      "Expected a boolean hasNext",
+    );
+    if (state === "initial") {
+      assert.notEqual(
+        payload.data,
+        undefined,
+        "Expected data in the initial payload",
+      );
+      if (payload.data === null) {
+        assert.equal(payload.hasNext, false, "A null root must be final");
+      }
       this.data = structuredClone(payload.data);
-    } else if (payload.path !== undefined) {
+    } else if (payload.path !== undefined && payload.data !== undefined) {
       const path = payload.path;
       const key = path.at(-1);
       if (key === undefined) this.merge(this.data, payload.data);
@@ -72,11 +96,11 @@ export class IncrementalResult {
       if (patch.items !== undefined) {
         if (!Array.isArray(target)) throw new Error(`Expected list at ${path}`);
         for (const item of patch.items) {
-          onPatch?.([...fullPath, target.length], item, patch.id);
+          this.onPatch?.([...fullPath, target.length], item, patch.id);
           target.push(structuredClone(item));
         }
       } else {
-        onPatch?.(fullPath, patch.data, patch.id);
+        this.onPatch?.(fullPath, patch.data, patch.id);
         for (const key of Object.keys(patch.data)) {
           if (Object.hasOwn(target, key)) {
             throw new Error(
@@ -96,16 +120,22 @@ export class IncrementalResult {
       if (errors !== undefined) this.errors.push(...errors);
     }
     if (payload.hasNext === false) {
-      this.finished = true;
-      this.assertComplete();
+      if (this.pending.size !== 0) {
+        throw new Error("Delivery ended with outstanding pending IDs");
+      }
+      this.state = "finished";
+    } else {
+      this.state = "active";
     }
   }
 
   assertComplete() {
-    if (this.incremental && !this.finished)
+    if (this.state === "invalid") {
+      throw new Error("Cannot complete an invalid result");
+    }
+    if (this.state !== "finished") {
       throw new Error("Incremental delivery ended without hasNext: false");
-    if (this.pending.size !== 0)
-      throw new Error("Delivery ended with outstanding pending IDs");
+    }
   }
 
   private at(path: readonly (string | number)[]) {
@@ -142,7 +172,17 @@ export function composeIncremental(
   payloads: readonly Parameters<IncrementalResult["apply"]>[0][],
 ) {
   const result = new IncrementalResult();
-  for (const payload of payloads) result.apply(payload);
+  // Legacy path-based fixtures omitted the transport's hasNext flag.
+  const legacy =
+    payloads[0]?.hasNext === undefined &&
+    payloads[0]?.pending === undefined &&
+    payloads.some((p) => p.path !== undefined);
+  for (let i = 0; i < payloads.length; i++) {
+    const payload = payloads[i];
+    result.apply(
+      legacy ? { ...payload, hasNext: i + 1 < payloads.length } : payload,
+    );
+  }
   result.assertComplete();
   return result.errors.length === 0
     ? { data: result.data }
