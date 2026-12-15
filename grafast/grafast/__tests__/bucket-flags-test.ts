@@ -1,9 +1,10 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
 import { expect } from "chai";
-import type { AsyncExecutionResult, ExecutionResult } from "graphql";
+import type { ExecutionResult } from "graphql";
 import { it } from "mocha";
 
 import {
+  type AsyncExecutionResult,
   constant,
   each,
   flagError,
@@ -129,8 +130,10 @@ it("preserves errors from unary dependencies of deferred fields", async () => {
       }
     `,
   });
-  const [, deferred] = (await streamToArray(result)) as AsyncExecutionResult[];
-  expect(deferred.data).to.deep.equal({ value: null });
+  const payloads = (await streamToArray(result)) as AsyncExecutionResult[];
+  expect(payloads[0].data).to.deep.equal({ __typename: "Query" });
+  const deferred = resolveStreamDefer(payloads);
+  expect(deferred.data).to.deep.equal({ __typename: "Query", value: null });
   expect(deferred.errors).to.have.length(1);
   expect(deferred.errors![0]).to.deep.include({
     message: "Lookup failed",

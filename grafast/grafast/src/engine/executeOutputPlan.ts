@@ -96,10 +96,14 @@ export interface SubsequentStreamSpec {
   replayAncestors: ReplayAncestors | undefined;
   path: ReadonlyArray<string | number>;
   inputs: BucketInputs;
-  itemLayer: LayerPlan;
   bucketIndex: number;
   outputPlan: OutputPlan;
   label: string | undefined;
+  plan: {
+    itemLayer: LayerPlan;
+    itemPaths: readonly LayerPlan[][] | null;
+    labelStepId: number | undefined;
+  };
   continuation: ListContinuation;
   nonNullItem: boolean;
   startIndex: number;

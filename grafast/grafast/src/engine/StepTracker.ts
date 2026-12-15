@@ -8,7 +8,6 @@ import type {
 } from "../interfaces.ts";
 import { Step } from "../step.ts";
 import { __FlagStep } from "../steps/__flag.ts";
-import { MaterializableCollectionStep } from "../steps/collection.ts";
 import {
   stepADependsOnStepB,
   stepAMayDependOnStepB,
@@ -585,12 +584,6 @@ export class StepTracker {
       // Already handled
       return;
     }
-
-    if (
-      $original instanceof MaterializableCollectionStep &&
-      $replacement instanceof MaterializableCollectionStep
-    )
-      $replacement._adoptSelections($original);
 
     if ($original._stepOptions.subscriptionSource) {
       $replacement._stepOptions.subscriptionSource = true;

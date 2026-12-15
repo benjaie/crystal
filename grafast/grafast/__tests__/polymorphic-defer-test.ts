@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { it } from "mocha";
 
 import { constant, grafast, makeGrafastSchema } from "../dist/index.js";
-import { streamToArray } from "./incrementalUtils.ts";
+import { resolveStreamDefer, streamToArray } from "./incrementalUtils.ts";
 
 it("resolves the same abstract fields in sibling defers", async () => {
   const cat = { __typename: "Cat", id: "11" };
@@ -56,19 +56,15 @@ it("resolves the same abstract fields in sibling defers", async () => {
   if (!Array.isArray(payloads)) {
     throw payloads.errors?.[0] ?? new Error("Expected deferred payloads");
   }
-  expect(payloads[0]).to.deep.equal({ data: {}, hasNext: true });
-  expect(payloads.slice(1, -1)).to.have.deep.members([
-    {
-      label: "types",
-      path: [],
-      data: { pets: [{ __typename: "Cat" }], pet: { __typename: "Cat" } },
-      hasNext: true,
-    },
-    {
-      label: "ids",
-      path: [],
-      data: { pets: [{ id: "11" }], pet: { id: "11" } },
-      hasNext: true,
-    },
-  ]);
+  expect(payloads[0]).to.deep.equal({
+    data: {},
+    pending: [
+      { id: "0", label: "types", path: [] },
+      { id: "1", label: "ids", path: [] },
+    ],
+    hasNext: true,
+  });
+  const { data, errors } = resolveStreamDefer(payloads);
+  expect(errors).to.be.undefined;
+  expect(data).to.deep.equal({ pets: [cat], pet: cat });
 });

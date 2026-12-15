@@ -29,6 +29,7 @@ import type {
   ValidatedGraphQLBody,
 } from "../interfaces.ts";
 import { $$normalizedHeaders } from "../interfaces.ts";
+import { operationError } from "../payloadErrors.ts";
 import {
   httpError,
   noop,
@@ -531,9 +532,7 @@ const _makeGraphQLHandlerInternal = (instance: GrafservBase) => {
         statusCode: e.statusCode ?? (isLegacy ? 200 : 500),
         contentType: chosenContentType,
         payload: {
-          errors: [
-            maskError(new GraphQLError(e.message, { originalError: e })),
-          ],
+          errors: [maskError(operationError(e))],
           extensions: (args.rootValue as any)?.[$$extensions],
         },
       };

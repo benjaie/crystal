@@ -24,9 +24,8 @@ import type {
 import type { Step } from "../step.ts";
 import { stringifyJSON, stringifyString } from "../tamedevilUtils.ts";
 import { pathsFromAncestorToTargetLayerPlan } from "../utils.ts";
-import type { PayloadRoot } from "./executeOutputPlan.ts";
+import type { PayloadRoot, SubsequentStreamSpec } from "./executeOutputPlan.ts";
 import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
-import { hasParentLayerPlan } from "./LayerPlan.ts";
 import { $$listContinuation, type InitialList } from "./ListDelivery.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
@@ -45,10 +44,6 @@ const {
   OperationTypeNode,
 } = graphql;
 
-interface FieldTypeDigest {
-  fieldType: "__typename" | "outputPlan!" | "outputPlan?";
-  sameBucket: boolean;
-}
 export type OutputPlanTypeIntrospection = {
   mode: "introspection";
   /**
@@ -104,6 +99,14 @@ export type OutputPlanTypeArray = {
    * Return a list of the same length if an array
    */
   mode: "array";
+  /** The layer that expands this list into items. */
+  listItemLayerPlan: LayerPlan | null;
+  childIsNonNull: boolean;
+  stream: LayerPlanReasonListItemStream | undefined;
+  streamTail: OutputPlan<OutputPlanTypeArray> | null;
+  /** Paths from the item layer to its output, or null for direct output. */
+  itemPaths: readonly LayerPlan[][] | null;
+  streamPlan: SubsequentStreamSpec["plan"] | null;
 };
 export type OutputPlanTypeLeaf = {
   /**
@@ -210,10 +213,6 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
    * For list output plans, the output plan that describes the list children.
    */
   public child: OutputPlan | null = null;
-  public streamTail: OutputPlan<OutputPlanTypeArray> | null = null;
-  public deliveryItemLayer: LayerPlan | undefined;
-  public childIsNonNull = false;
-  public stream: LayerPlanReasonListItemStream | undefined;
 
   /**
    * For polymorphic output plans, the Object output plan for each specific type.
@@ -293,7 +292,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
       }
       case "array": {
         return `${this.toString()}\n  ${
-          this.childIsNonNull ? "!" : "?"
+          type.childIsNonNull ? "!" : "?"
         }${this.child!.print().replace(/\n/g, "\n  ")}`;
       }
       default: {
@@ -389,7 +388,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
       }
       if (child.type === "outputPlan") {
         this.child = child.outputPlan;
-        this.childIsNonNull = child.isNonNull;
+        this.type.childIsNonNull = child.isNonNull;
       } else {
         throw new Error(
           `GrafastInternalError<7525c854-9145-4c6d-8d60-79c14f040519>: Array child must be an outputPlan`,
@@ -429,7 +428,9 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
   getLayerPlans(layerPlans = new Set<LayerPlan>()): Set<LayerPlan> {
     // Find all the layerPlans referenced
     layerPlans.add(this.layerPlan);
-    this.streamTail?.getLayerPlans(layerPlans);
+    if (this.type.mode === "array") {
+      this.type.streamTail?.getLayerPlans(layerPlans);
+    }
     if (this.child !== null) {
       if (this.child.layerPlan != this.layerPlan) {
         this.child.getLayerPlans(layerPlans);
@@ -552,15 +553,42 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
         break;
       }
       case "array": {
-        if (!this.child) {
+        const itemLayer = this.type.listItemLayerPlan;
+        if (this.child === null || itemLayer === null) {
           throw new Error(
             "GrafastInternalError<48fabdc8-ce84-45ec-ac20-35a2af9098e0>: No child output plan for list bucket?",
           );
         }
-        const childIsNonNull = this.childIsNonNull;
-        const canStream = this.stream !== undefined;
-        if (childIsNonNull) {
-          if (canStream) {
+        // Sibling lists can feed the same combined layer. Start at this
+        // list's item layer so we only follow paths belonging to this list.
+        if (itemLayer !== this.child.layerPlan) {
+          this.type.itemPaths = pathsFromAncestorToTargetLayerPlan(
+            itemLayer,
+            this.child.layerPlan,
+          );
+          if (this.type.itemPaths.length === 0) {
+            throw new Error(
+              `GrafastInternalError<695db6a0-5d27-40ea-bdaa-3e2bb32e6401>: Cannot reach item output layer ${this.child.layerPlan} from ${itemLayer}`,
+            );
+          }
+        }
+        const { stream, streamTail } = this.type;
+        if (stream !== undefined) {
+          this.type.streamPlan = {
+            itemLayer: streamTail?.type.listItemLayerPlan ?? itemLayer,
+            itemPaths:
+              streamTail === null
+                ? this.type.itemPaths
+                : pathsFromAncestorToTargetLayerPlan(
+                    streamTail.type.listItemLayerPlan!,
+                    streamTail.child!.layerPlan,
+                  ),
+            labelStepId: stream.labelStepId,
+          };
+        }
+
+        if (this.type.childIsNonNull) {
+          if (stream !== undefined) {
             this.execute = arrayExecutor_nonNullable_streaming;
             this.executeString = arrayExecutorString_nonNullable_streaming;
           } else {
@@ -568,7 +596,7 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
             this.executeString = arrayExecutorString_nonNullable;
           }
         } else {
-          if (canStream) {
+          if (stream !== undefined) {
             this.execute = arrayExecutor_nullable_streaming;
             this.executeString = arrayExecutorString_nullable_streaming;
           } else {
@@ -581,25 +609,10 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
       case "root":
       case "object": {
         const type = this.type as OutputPlanTypeRoot | OutputPlanTypeObject;
-        const digestFieldTypes: {
-          [responseKey: string]: FieldTypeDigest;
-        } = Object.create(null);
-        for (const [responseKey, spec] of Object.entries(this.keys)) {
-          digestFieldTypes[responseKey] = {
-            fieldType:
-              spec.type === "__typename"
-                ? "__typename"
-                : spec.isNonNull
-                  ? "outputPlan!"
-                  : "outputPlan?",
-            sameBucket:
-              spec.type === "__typename" ||
-              spec.outputPlan.layerPlan.id === this.layerPlan.id,
-          };
-        }
         this.execute = makeObjectExecutor(
           type.typeName,
-          digestFieldTypes,
+          this.keys,
+          this.layerPlan.id,
           this.deferredOutputPlans.length > 0,
           type.mode === "root" || type.hasRootBehavior,
           type.mode === "root" &&
@@ -608,7 +621,8 @@ export class OutputPlan<TType extends OutputPlanType = OutputPlanType> {
         );
         this.executeString = makeObjectExecutor(
           type.typeName,
-          digestFieldTypes,
+          this.keys,
+          this.layerPlan.id,
           this.deferredOutputPlans.length > 0,
           type.mode === "root" || type.hasRootBehavior,
           type.mode === "root" &&
@@ -673,40 +687,23 @@ export function nonNullError(
 }
 
 /**
- * We're currently running OutputPlan `outputPlan` in bucket `bucket` at index
- * `bucketIndex`. If this is an array OutputPlan then we're looping over the
- * entries in our list and we're currently at index `inArrayIndex` (otherwise
- * this is null).
- *
- * Now we want to run `childOutputPlan`, but to do so we need to find the
- * related `childBucket` and `childBucketIndex`.
+ * Find the corresponding position in a descendant bucket. Array output
+ * handles the list expansion itself, so every mapping here is scalar.
  *
  * @internal
  */
 export function getChildBucketAndIndex(
   layerPlan: LayerPlan,
-  outputPlan: OutputPlan | null,
   bucket: Bucket,
   bucketIndex: number,
-  arrayIndex: number | null = null,
+  plannedPaths: readonly LayerPlan[][] | null = null,
 ): [Bucket, number] | null {
   if (bucket.layerPlan === layerPlan) {
     return [bucket, bucketIndex];
   }
-  if (
-    (arrayIndex == null) ===
-    (outputPlan != null && outputPlan.type.mode === "array")
-  ) {
-    throw new Error(
-      "GrafastInternalError<83d0e3cc-7eec-4185-85b4-846540288162>: arrayIndex must be supplied iff outputPlan is an array",
-    );
-  }
-
-  const paths = pathsFromAncestorToTargetLayerPlan(bucket.layerPlan, layerPlan);
-  if (paths.length === 0) {
-    return null;
-  }
-
+  const paths =
+    plannedPaths ??
+    pathsFromAncestorToTargetLayerPlan(bucket.layerPlan, layerPlan);
   toNextPath: for (const path of paths) {
     let currentBucket = bucket;
     let currentIndex = bucketIndex;
@@ -718,52 +715,27 @@ export function getChildBucketAndIndex(
         continue toNextPath;
       }
 
-      const out = child.map.get(currentIndex);
+      const out = getChildIndex(child, currentIndex);
       if (out == null) {
         continue toNextPath;
       }
 
-      /*
-       * TEST: I think this  '|| i !== l - 1' check is saying that an array can
-       * only occur at the furthest ancestor and everything since then must be
-       * non-array. Presumably in the case of nested arrays there would be an
-       * intermediary bucket, hence why this check is allowed, but that should be
-       * tested. Also, are there any confounding factors when it comes to steps
-       * themselves using arrays for object values - for example pgSelectSingle is
-       * represented by an array (tuple), but that doesn't make it a list so it should
-       * be fine. Use tests to validate this is all fine.
-       */
-      if (arrayIndex == null || i !== 0) {
-        if (Array.isArray(out)) {
-          throw new Error(
-            "GrafastInternalError<db189d32-bf8f-4e58-b55f-5c5ac3bb2381>: Was expecting an arrayIndex, but none was provided",
-          );
-        }
-        currentBucket = child.bucket;
-        currentIndex = out;
-      } else {
-        if (!Array.isArray(out)) {
-          throw new Error(
-            `GrafastInternalError<8190d09f-dc75-46ec-8162-b20ad516de41>: Cannot access array index in non-array ${inspect(
-              out,
-            )}`,
-          );
-        }
-        if (!(out.length > arrayIndex)) {
-          throw new Error(
-            `GrafastInternalError<1f596c22-368b-4d0d-94df-fb3df632b064>: Attempted to retrieve array index '${arrayIndex}' which is out of bounds of array with length '${out.length}'`,
-          );
-        }
-        currentBucket = child.bucket;
-        currentIndex = out[arrayIndex];
-      }
-    }
-    if (currentIndex == null) {
-      continue toNextPath;
+      currentBucket = child.bucket;
+      currentIndex = out;
     }
     return [currentBucket, currentIndex];
   }
   return null;
+}
+
+function getChildIndex(child: Bucket["children"][number], parentIndex: number) {
+  const index = child.map.get(parentIndex);
+  if (Array.isArray(index)) {
+    throw new Error(
+      "GrafastInternalError<db189d32-bf8f-4e58-b55f-5c5ac3bb2381>: Unexpected list expansion in bucket path",
+    );
+  }
+  return index;
 }
 
 interface Execute {
@@ -843,13 +815,28 @@ function makeExecutor<
     mutablePath: Array<string | number>,
     bucket: Bucket,
     bucketIndex: number,
-    rawBucketRootValue = bucket.store.get(this.rootStep.id)!.at(bucketIndex),
-    bucketRootFlags = bucket.store.get(this.rootStep.id)!._flagsAt(bucketIndex),
+    suppliedRootValue?: any,
+    suppliedRootFlags?: ExecutionEntryFlags,
   ) {
+    let rawBucketRootValue: any;
+    let bucketRootFlags: ExecutionEntryFlags;
+    // The arguments come as a pair. A supplied root value can be undefined.
+    if (suppliedRootFlags === undefined) {
+      const rootExecutionValue = bucket.store.get(this.rootStep.id)!;
+      if (rootExecutionValue.isBatch) {
+        rawBucketRootValue = rootExecutionValue.entries[bucketIndex];
+        bucketRootFlags = rootExecutionValue._flags[bucketIndex];
+      } else {
+        rawBucketRootValue = rootExecutionValue.value;
+        bucketRootFlags = rootExecutionValue._entryFlags;
+      }
+    } else {
+      rawBucketRootValue = suppliedRootValue;
+      bucketRootFlags = suppliedRootFlags;
+    }
     if (this.sideEffectStep !== null) {
       const sideEffectBucketDetails = getChildBucketAndIndex(
         this.sideEffectStep.layerPlan,
-        null,
         bucket,
         bucketIndex,
       );
@@ -934,7 +921,6 @@ function executeChildPlan(
       // Check if there's an error
       const sideEffectBucketDetails = getChildBucketAndIndex(
         $sideEffect.layerPlan,
-        null,
         bucket,
         bucketIndex,
       );
@@ -965,6 +951,8 @@ function executeChildPlan(
       }
       return asString ? "null" : null;
     } else {
+      // NOTE: the previous code may have had a bug here, it referenced childBucket.rootStep
+      const sharesRoot = childOutputPlan.rootStep === that.rootStep;
       const fieldResult = childOutputPlan[
         asString ? "executeString" : "execute"
       ](
@@ -972,13 +960,8 @@ function executeChildPlan(
         mutablePath,
         childBucket,
         childBucketIndex!,
-        // NOTE: the previous code may have had a bug here, it referenced childBucket.rootStep
-        childOutputPlan.rootStep === that.rootStep
-          ? rawBucketRootValue
-          : undefined,
-        childOutputPlan.rootStep === that.rootStep
-          ? bucketRootFlags
-          : undefined,
+        sharesRoot ? rawBucketRootValue : undefined,
+        sharesRoot ? bucketRootFlags : undefined,
       );
       if (isNonNull && fieldResult == (asString ? "null" : null)) {
         throw nonNullError(locationDetails, mutablePath.slice(1));
@@ -1133,7 +1116,6 @@ function makePolymorphicExecutor<TAsString extends boolean>(
       } else {
         const c = getChildBucketAndIndex(
           childOutputPlan.layerPlan,
-          this,
           bucket,
           bucketIndex,
         );
@@ -1175,7 +1157,7 @@ function makeArrayExecutor<TAsString extends boolean>(
   canStream: boolean,
   asString: TAsString,
 ) {
-  return makeExecutor({
+  return makeExecutor<TAsString, OutputPlanTypeArray>({
     inner(
       bucketRootValue,
       root,
@@ -1196,12 +1178,10 @@ function makeArrayExecutor<TAsString extends boolean>(
         throw new GraphQLError("Expected an array for list completion.");
       }
 
-      if (this.child === null) {
-        throw new Error(
-          `GrafastInternalError<365fd45e-2939-411b-92a6-4f6875d8fbd3>: ${this} has no child output plan?!`,
-        );
-      }
-      const stream = canStream ? this.stream : undefined;
+      const childOutputPlan = this.child!;
+      const itemLayer = this.type.listItemLayerPlan!;
+      const { itemPaths } = this.type;
+      const stream = canStream ? this.type.stream : undefined;
       if (
         stream?.initialCountStepId != null &&
         (stream.ifStepId == null ||
@@ -1215,7 +1195,6 @@ function makeArrayExecutor<TAsString extends boolean>(
         : undefined;
       const firstStream = continuation === undefined ? 0 : root.streams.length;
       const firstDefer = continuation === undefined ? 0 : root.queue.length;
-      const childOutputPlan = this.child;
       const l = bucketRootValue.length;
       let string: string | undefined;
       let data: any[] | undefined;
@@ -1241,25 +1220,41 @@ function makeArrayExecutor<TAsString extends boolean>(
                 ...root,
                 replayAncestors: { target, parent: root.replayAncestors },
               };
-        // Now to populate the children...
-        const directChild = bucket.children[childOutputPlan.layerPlan.id];
-        let childBucket: Bucket | null,
-          childBucketIndex: number | null,
-          lookup: number[] | undefined;
-        if (directChild !== undefined) {
-          childBucket = directChild.bucket;
-          lookup = directChild.map.get(bucketIndex) as number[];
+        // Each list contributes its own item indexes, including null items.
+        // A nested list expands its indexes in its own array executor.
+        const items = bucket.children[itemLayer.id];
+        const indexes = items?.map.get(bucketIndex);
+        if (
+          indexes !== undefined &&
+          (!Array.isArray(indexes) || indexes.length !== l)
+        ) {
+          throw new Error(
+            `GrafastInternalError<1f596c22-368b-4d0d-94df-fb3df632b064>: Expected ${l} item indexes for ${itemLayer}`,
+          );
         }
+        const direct = itemPaths === null && indexes !== undefined;
+        // A single extra layer (e.g. a nullable boundary) only needs a map
+        // lookup. This saves allocating a [bucket, index] pair per item.
+        const mapped =
+          itemPaths?.length === 1 && itemPaths[0].length === 1
+            ? items?.bucket.children[childOutputPlan.layerPlan.id]
+            : undefined;
+        let childBucket: Bucket | null = items?.bucket ?? null;
+        let childBucketIndex: number | null;
         for (let i = 0; i < l; i++) {
-          if (directChild !== undefined) {
-            childBucketIndex = lookup![i];
+          if (direct) {
+            childBucketIndex = indexes[i];
+          } else if (indexes === undefined) {
+            childBucket = childBucketIndex = null;
+          } else if (mapped !== undefined) {
+            childBucketIndex = getChildIndex(mapped, indexes[i]) ?? null;
+            childBucket = childBucketIndex === null ? null : mapped.bucket;
           } else {
             const c = getChildBucketAndIndex(
               childOutputPlan.layerPlan,
-              this,
-              bucket,
-              bucketIndex,
-              i,
+              items.bucket,
+              indexes[i],
+              itemPaths,
             );
             if (c !== null) {
               [childBucket, childBucketIndex] = c;
@@ -1280,8 +1275,8 @@ function makeArrayExecutor<TAsString extends boolean>(
             childOutputPlan,
             childIsNonNull,
             asString,
-            childBucket!,
-            childBucketIndex!,
+            childBucket,
+            childBucketIndex,
             bucket,
             bucketIndex,
             mutablePath,
@@ -1310,22 +1305,20 @@ function makeArrayExecutor<TAsString extends boolean>(
         for (let i = firstDefer; i < root.queue.length; i++) {
           root.queue[i].prefixOwner ??= continuation.delivery;
         }
-        const labelStepId = stream?.labelStepId;
-        const outputPlan = this.streamTail?.child ?? childOutputPlan;
+        const plan = this.type.streamPlan!;
+        const outputPlan = this.type.streamTail?.child ?? childOutputPlan;
         root.streams.push({
           prefixOwner: undefined,
           replayAncestors: root.replayAncestors,
           path: mutablePath.slice(1),
           inputs: bucket,
-          itemLayer:
-            (this.streamTail ?? this).deliveryItemLayer ??
-            getDirectLayerPlanChild(bucket.layerPlan, outputPlan.layerPlan),
           bucketIndex,
           outputPlan,
           label:
-            labelStepId != null
-              ? bucket.store.get(labelStepId)?.unaryValue()
+            plan.labelStepId != null
+              ? bucket.store.get(plan.labelStepId)?.unaryValue()
               : undefined,
+          plan,
           continuation,
           nonNullItem: childIsNonNull,
           startIndex: bucketRootValue.length,
@@ -1471,55 +1464,6 @@ const introspectionExecutorString = makeExecutor<
 
 const SAFE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-function objectFieldValue(
-  parentPlan: OutputPlan,
-  spec: OutputPlanKeyValueOutputPlan,
-  sameBucket: boolean,
-  asString: boolean,
-  bucket: Bucket,
-  index: number,
-  path: Array<string | number>,
-  pathIndex: number,
-  root: PayloadRoot,
-  rawValue: unknown,
-  flags: ExecutionEntryFlags,
-) {
-  let childBucket: Bucket | null = bucket;
-  let childIndex: number | null = index;
-  if (!sameBucket) {
-    const direct = bucket.children[spec.outputPlan.layerPlan.id];
-    if (direct !== undefined) {
-      childBucket = direct.bucket;
-      childIndex = direct.map.get(index) as number;
-    } else {
-      const child = getChildBucketAndIndex(
-        spec.outputPlan.layerPlan,
-        parentPlan,
-        bucket,
-        index,
-      );
-      childBucket = child?.[0] ?? null;
-      childIndex = child?.[1] ?? null;
-    }
-  }
-  return executeChildPlan(
-    parentPlan,
-    spec.locationDetails,
-    spec.outputPlan,
-    spec.isNonNull,
-    asString,
-    childBucket,
-    childIndex,
-    bucket,
-    index,
-    path,
-    pathIndex,
-    root,
-    rawValue,
-    flags,
-  );
-}
-
 interface CompletedMutationField {
   value: JSONValue;
   errors: graphql.GraphQLError[];
@@ -1555,11 +1499,15 @@ export function completeMutationField(
   };
   try {
     const input = bucket.store.get(plan.rootStep.id)!;
-    result.value = objectFieldValue(
+    const child = getChildBucketAndIndex(spec.outputPlan.layerPlan, bucket, 0);
+    result.value = executeChildPlan(
       plan,
-      spec,
-      spec.outputPlan.layerPlan === plan.layerPlan,
+      spec.locationDetails,
+      spec.outputPlan,
+      spec.isNonNull,
       request.args.outputDataAsString === true,
+      child?.[0] ?? null,
+      child?.[1] ?? null,
       bucket,
       0,
       ["", key],
@@ -1584,9 +1532,8 @@ export function completeMutationField(
 
 function makeObjectExecutor<TAsString extends boolean>(
   typeName: string,
-  fieldTypes: {
-    [key: string]: FieldTypeDigest;
-  },
+  keys: OutputPlan["keys"],
+  parentLayerPlanId: number,
   hasDeferredOutputPlans: boolean,
   isRoot: boolean,
   isMutationRoot: boolean,
@@ -1598,53 +1545,52 @@ function makeObjectExecutor<TAsString extends boolean>(
     );
   }
   if (isDev) {
-    if (Object.getPrototypeOf(fieldTypes) !== null) {
+    if (Object.getPrototypeOf(keys) !== null) {
       throw new Error(
-        `GrafastInternalError<3d8e3547-d818-44e1-a076-16b828e3a34d>: fieldTypes must have a null prototype`,
+        `GrafastInternalError<3d8e3547-d818-44e1-a076-16b828e3a34d>: keys must have a null prototype`,
       );
     }
   }
-  const fieldDigests = Object.entries(fieldTypes).map(
-    ([responseKey, fieldSpec], i) => {
-      // NOTE: this code relies on the fact that fieldName and typeName do
-      // not require any quoting in JSON/JS - they must conform to GraphQL
-      // `Name`.
-      if (!SAFE_NAME.test(responseKey)) {
-        // This should not be able to happen if the GraphQL operation is valid
+  const fields = Object.entries(keys).map(([responseKey, fieldSpec], i) => {
+    // NOTE: this code relies on the fact that fieldName and typeName do
+    // not require any quoting in JSON/JS - they must conform to GraphQL
+    // `Name`.
+    if (!SAFE_NAME.test(responseKey)) {
+      // This should not be able to happen if the GraphQL operation is valid
+      throw new Error(
+        `Unsafe key: ${responseKey}; doesn't conform to 'Name' in the GraphQL spec`,
+      );
+    }
+    const addComma = asString && i > 0;
+    switch (fieldSpec.type) {
+      case "__typename": {
+        return {
+          isTypeName: true as const,
+          addComma,
+          responseKey,
+          stringValue: asString ? `"${responseKey}":"${typeName}"` : null,
+        } as const;
+      }
+      case "outputPlan": {
+        const layerPlanId = fieldSpec.outputPlan.layerPlan.id;
+        return {
+          isTypeName: false as const,
+          addComma,
+          responseKey,
+          stringPrefix: asString ? `"${responseKey}":` : null,
+          sameBucket: layerPlanId === parentLayerPlanId,
+          layerPlanId,
+          spec: fieldSpec,
+        } as const;
+      }
+      default: {
+        const never: never = fieldSpec;
         throw new Error(
-          `Unsafe key: ${responseKey}; doesn't conform to 'Name' in the GraphQL spec`,
+          `GrafastInternalError<879082f4-fe6f-4112-814f-852b9932ca83>: unsupported key type ${never}`,
         );
       }
-      const { fieldType, sameBucket } = fieldSpec;
-      const addComma = asString && i > 0;
-      switch (fieldType) {
-        case "__typename": {
-          return {
-            isTypeName: true as const,
-            addComma,
-            responseKey,
-            stringValue: asString ? `"${responseKey}":"${typeName}"` : null,
-          } as const;
-        }
-        case "outputPlan!":
-        case "outputPlan?": {
-          return {
-            isTypeName: false as const,
-            addComma,
-            responseKey,
-            stringPrefix: asString ? `"${responseKey}":` : null,
-            sameBucket,
-          } as const;
-        }
-        default: {
-          const never: never = fieldType;
-          throw new Error(
-            `GrafastInternalError<879082f4-fe6f-4112-814f-852b9932ca83>: unsupported key type ${never}`,
-          );
-        }
-      }
-    },
-  );
+    }
+  });
   return makeExecutor<TAsString, OutputPlanTypeObject>({
     inner(
       bucketRootValue,
@@ -1659,13 +1605,17 @@ function makeObjectExecutor<TAsString extends boolean>(
       const obj: Record<string, JSONValue> | undefined = asString
         ? undefined
         : Object.create(null);
-      const keys = this.keys;
       const mutablePathIndex = mutablePath.push("!") - 1;
 
       const completed = isMutationRoot
         ? completedMutationFields.get(bucket)
         : undefined;
-      for (const digest of fieldDigests) {
+      for (
+        let fieldIndex = 0, fieldCount = fields.length;
+        fieldIndex < fieldCount;
+        fieldIndex++
+      ) {
+        const digest = fields[fieldIndex];
         if (digest.addComma) {
           string! += ",";
         }
@@ -1678,19 +1628,26 @@ function makeObjectExecutor<TAsString extends boolean>(
           }
         } else {
           mutablePath[mutablePathIndex] = responseKey;
-          const spec = keys[responseKey] as OutputPlanKeyValueOutputPlan;
+          const { spec } = digest;
           const field = completed?.get(responseKey);
-          let val;
           if (field !== undefined) {
             for (const error of field.errors) root.errors.push(error);
             if (field.failure !== undefined) throw field.failure;
-            val = field.value;
-          } else {
-            val = objectFieldValue(
+            if (asString) {
+              string! += digest.stringPrefix;
+              string! += field.value;
+            } else {
+              obj![responseKey] = field.value;
+            }
+          } else if (digest.sameBucket) {
+            const val = executeChildPlan(
               this,
-              spec,
-              digest.sameBucket,
+              spec.locationDetails,
+              spec.outputPlan,
+              spec.isNonNull,
               asString,
+              bucket,
+              bucketIndex,
               bucket,
               bucketIndex,
               mutablePath,
@@ -1699,12 +1656,52 @@ function makeObjectExecutor<TAsString extends boolean>(
               rawBucketRootValue,
               bucketRootFlags,
             );
-          }
-          if (asString) {
-            string! += digest.stringPrefix;
-            string! += val;
+            if (asString) {
+              string! += digest.stringPrefix;
+              string! += val;
+            } else {
+              obj![responseKey] = val;
+            }
           } else {
-            obj![responseKey] = val;
+            const directChild = bucket.children[digest.layerPlanId];
+            let childBucket, childBucketIndex;
+            if (directChild !== undefined) {
+              childBucket = directChild.bucket;
+              childBucketIndex = directChild.map.get(bucketIndex);
+            } else {
+              const c = getChildBucketAndIndex(
+                spec.outputPlan.layerPlan,
+                bucket,
+                bucketIndex,
+              );
+              if (c !== null) {
+                [childBucket, childBucketIndex] = c;
+              } else {
+                childBucket = childBucketIndex = null;
+              }
+            }
+            const val = executeChildPlan(
+              this,
+              spec.locationDetails,
+              spec.outputPlan,
+              spec.isNonNull,
+              asString,
+              childBucket,
+              childBucketIndex as number,
+              bucket,
+              bucketIndex,
+              mutablePath,
+              mutablePathIndex,
+              root,
+              rawBucketRootValue,
+              bucketRootFlags,
+            );
+            if (asString) {
+              string! += digest.stringPrefix;
+              string! += val;
+            } else {
+              obj![responseKey] = val;
+            }
           }
         }
       }
@@ -1735,46 +1732,4 @@ function makeObjectExecutor<TAsString extends boolean>(
     asString,
     skipNullHandling: isRoot,
   });
-}
-
-/**
- * Finds the child of `targetParent` that has a path towards `descendent` (by
- * walking backwards from descendent to targetParent).
- */
-export function getDirectLayerPlanChild(
-  targetParent: LayerPlan,
-  descendent: LayerPlan,
-): LayerPlan {
-  const child = _getDirectLayerPlanChild(targetParent, descendent);
-  if (child == null) {
-    throw new Error(
-      `GrafastInternalError<d43e06d8-c533-4e7b-b3e7-af399f19c83f>: Invalid hierarchy - could not find direct layerPlan child of ${targetParent} that leads to ${descendent}`,
-    );
-  }
-  return child;
-}
-
-function _getDirectLayerPlanChild(
-  targetParent: LayerPlan,
-  descendent: LayerPlan,
-): LayerPlan | null {
-  let directLayerPlanChild = descendent;
-  let parent: LayerPlan;
-  while (
-    hasParentLayerPlan(directLayerPlanChild.reason) &&
-    (parent = directLayerPlanChild.reason.parentLayerPlan) !== targetParent
-  ) {
-    directLayerPlanChild = parent;
-  }
-  if (directLayerPlanChild.reason.type === "combined") {
-    for (const plp of directLayerPlanChild.reason.parentLayerPlans) {
-      const dlpc = _getDirectLayerPlanChild(targetParent, plp);
-      if (dlpc) return dlpc;
-    }
-    return null;
-  } else if (directLayerPlanChild.reason.type === "root") {
-    return null;
-  } else {
-    return directLayerPlanChild;
-  }
 }

@@ -439,7 +439,7 @@ const int8ArrayDomainCodec = domainOfCodec(LIST_TYPES.bigint, "int8ArrayDomain",
     }
   }
 });
-const spec_types_attributes_ltree_codec_ltree = {
+const typesAttributes_ltree_codec_ltree = {
   name: "ltree",
   sqlType: sql.identifier("a", "ltree"),
   toPg(str) {
@@ -451,7 +451,7 @@ const spec_types_attributes_ltree_codec_ltree = {
   executor: null,
   attributes: undefined
 };
-const spec_types_attributes_ltree_array_codec_ltree_ = listOfCodec(spec_types_attributes_ltree_codec_ltree);
+const typesAttributes_ltree_array_codec_ltree_ = listOfCodec(typesAttributes_ltree_codec_ltree);
 const typesCodec = recordCodec({
   name: "types",
   identifier: typesIdentifier,
@@ -826,14 +826,14 @@ const typesCodec = recordCodec({
       }
     },
     ltree: {
-      codec: spec_types_attributes_ltree_codec_ltree,
+      codec: typesAttributes_ltree_codec_ltree,
       extensions: {
         __proto__: null,
         isIndexed: false
       }
     },
     ltree_array: {
-      codec: spec_types_attributes_ltree_array_codec_ltree_,
+      codec: typesAttributes_ltree_array_codec_ltree_,
       extensions: {
         __proto__: null,
         isIndexed: false
@@ -2485,10 +2485,7 @@ const registryConfig_pgCodecs_SearchTestSummariesRecord_SearchTestSummariesRecor
   executor,
   isAnonymous: true
 });
-const default_valueUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
+const default_valueUniques_0_attributes = ["id"];
 const foreign_key_resourceOptionsConfig = {
   executor: executor,
   name: "foreign_key",
@@ -2503,21 +2500,10 @@ const foreign_key_resourceOptionsConfig = {
     }
   }
 };
-const inputsUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const no_primary_keyUniques = [{
-  attributes: ["id"]
-}];
-const patchsUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const postUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
+const inputsUniques_0_attributes = ["id"];
+const no_primary_keyUniques_0_attributes = ["id"];
+const patchsUniques_0_attributes = ["id"];
+const postUniques_0_attributes = ["id"];
 const post_resourceOptionsConfig = {
   executor: executor,
   name: "post",
@@ -2531,31 +2517,17 @@ const post_resourceOptionsConfig = {
       name: "post"
     }
   },
-  uniques: postUniques
+  uniques: [{
+    attributes: postUniques_0_attributes,
+    isPrimary: true
+  }]
 };
-const reservedUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const reservedPatchsUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const reserved_inputUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const similar_table_1Uniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const similar_table_2Uniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const unique_foreign_keyUniques = [{
-  attributes: ["compound_key_1", "compound_key_2"]
-}];
+const reservedUniques_0_attributes = ["id"];
+const reservedPatchsUniques_0_attributes = ["id"];
+const reserved_inputUniques_0_attributes = ["id"];
+const similar_table_1Uniques_0_attributes = ["id"];
+const similar_table_2Uniques_0_attributes = ["id"];
+const unique_foreign_keyUniques_0_attributes = ["compound_key_1", "compound_key_2"];
 const unique_foreign_key_resourceOptionsConfig = {
   executor: executor,
   name: "unique_foreign_key",
@@ -2573,20 +2545,13 @@ const unique_foreign_key_resourceOptionsConfig = {
       behavior: ["-insert -update -delete -query:resource:list -query:resource:connection -order -orderBy -filter -filterBy"]
     }
   },
-  uniques: unique_foreign_keyUniques
+  uniques: [{
+    attributes: unique_foreign_keyUniques_0_attributes
+  }]
 };
-const view_tableUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const listsUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const typesUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
+const view_tableUniques_0_attributes = ["id"];
+const listsUniques_0_attributes = ["id"];
+const typesUniques_0_attributes = ["id"];
 const types_resourceOptionsConfig = {
   executor: executor,
   name: "types",
@@ -2603,22 +2568,13 @@ const types_resourceOptionsConfig = {
       foreignKey: ["(smallint) references a.post", "(id) references a.post"]
     }
   },
-  uniques: typesUniques
+  uniques: [{
+    attributes: typesUniques_0_attributes,
+    isPrimary: true
+  }]
 };
-const updatable_viewUniques = [{
-  attributes: ["x"],
-  isIdentifier: true,
-  extensions: {
-    tags: {
-      __proto__: null,
-      behavior: "-single -update -delete"
-    }
-  }
-}];
-const compound_keyUniques = [{
-  attributes: ["person_id_1", "person_id_2"],
-  isPrimary: true
-}];
+const updatable_viewUniques_0_attributes = ["x"];
+const compound_keyUniques_0_attributes = ["person_id_1", "person_id_2"];
 const compound_key_resourceOptionsConfig = {
   executor: executor,
   name: "compound_key",
@@ -2632,12 +2588,12 @@ const compound_key_resourceOptionsConfig = {
       name: "compound_key"
     }
   },
-  uniques: compound_keyUniques
+  uniques: [{
+    attributes: compound_keyUniques_0_attributes,
+    isPrimary: true
+  }]
 };
-const issue756Uniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
+const issue756Uniques_0_attributes = ["id"];
 const issue756_resourceOptionsConfig = {
   executor: executor,
   name: "issue756",
@@ -2651,14 +2607,12 @@ const issue756_resourceOptionsConfig = {
       name: "issue756"
     }
   },
-  uniques: issue756Uniques
+  uniques: [{
+    attributes: issue756Uniques_0_attributes,
+    isPrimary: true
+  }]
 };
-const left_armUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}, {
-  attributes: ["person_id"]
-}];
+const left_armUniques_0_attributes = ["id"];
 const left_arm_resourceOptionsConfig = {
   executor: executor,
   name: "left_arm",
@@ -2672,24 +2626,17 @@ const left_arm_resourceOptionsConfig = {
       name: "left_arm"
     }
   },
-  uniques: left_armUniques,
+  uniques: [{
+    attributes: left_armUniques_0_attributes,
+    isPrimary: true
+  }, {
+    attributes: ["person_id"]
+  }],
   description: "Tracks metadata about the left arms of various people"
 };
-const my_tableUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const null_test_recordUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}];
-const personUniques = [{
-  attributes: ["id"],
-  isPrimary: true
-}, {
-  attributes: ["email"],
-  isIdentifier: true
-}];
+const my_tableUniques_0_attributes = ["id"];
+const null_test_recordUniques_0_attributes = ["id"];
+const personUniques_0_attributes = ["id"];
 const person_resourceOptionsConfig = {
   executor: executor,
   name: "person",
@@ -2703,13 +2650,16 @@ const person_resourceOptionsConfig = {
       name: "person"
     }
   },
-  uniques: personUniques,
+  uniques: [{
+    attributes: personUniques_0_attributes,
+    isPrimary: true
+  }, {
+    attributes: ["email"],
+    isIdentifier: true
+  }],
   description: "Person test comment"
 };
-const person_secretUniques = [{
-  attributes: ["person_id"],
-  isPrimary: true
-}];
+const person_secretUniques_0_attributes = ["person_id"];
 const person_secret_resourceOptionsConfig = {
   executor: executor,
   name: "person_secret",
@@ -2726,7 +2676,10 @@ const person_secret_resourceOptionsConfig = {
       deprecated: "This is deprecated (comment on table c.person_secret)."
     }
   },
-  uniques: person_secretUniques,
+  uniques: [{
+    attributes: person_secretUniques_0_attributes,
+    isPrimary: true
+  }],
   description: "Tracks the person's secret"
 };
 const add_1_mutationFunctionIdentifer = sql.identifier("a", "add_1_mutation");
@@ -2984,8 +2937,8 @@ const registry = makeRegistry({
     int8ArrayDomain: int8ArrayDomainCodec,
     bytea: TYPES.bytea,
     byteaArray: LIST_TYPES.bytea,
-    ltree: spec_types_attributes_ltree_codec_ltree,
-    "ltree[]": spec_types_attributes_ltree_array_codec_ltree_,
+    ltree: typesAttributes_ltree_codec_ltree,
+    "ltree[]": typesAttributes_ltree_array_codec_ltree_,
     tsvector: TYPES.tsvector,
     tsvectorArray: LIST_TYPES.tsvector,
     tsquery: TYPES.tsquery,
@@ -3159,7 +3112,10 @@ const registry = makeRegistry({
           name: "default_value"
         }
       },
-      uniques: default_valueUniques
+      uniques: [{
+        attributes: default_valueUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     foreign_key: foreign_key_resourceOptionsConfig,
     inputs: {
@@ -3175,7 +3131,10 @@ const registry = makeRegistry({
           name: "inputs"
         }
       },
-      uniques: inputsUniques,
+      uniques: [{
+        attributes: inputsUniques_0_attributes,
+        isPrimary: true
+      }],
       description: "Should output as Input"
     },
     no_primary_key: {
@@ -3191,7 +3150,9 @@ const registry = makeRegistry({
           name: "no_primary_key"
         }
       },
-      uniques: no_primary_keyUniques
+      uniques: [{
+        attributes: no_primary_keyUniques_0_attributes
+      }]
     },
     non_updatable_view: {
       executor: executor,
@@ -3224,7 +3185,10 @@ const registry = makeRegistry({
           name: "patchs"
         }
       },
-      uniques: patchsUniques,
+      uniques: [{
+        attributes: patchsUniques_0_attributes,
+        isPrimary: true
+      }],
       description: "Should output as Patch"
     },
     post: post_resourceOptionsConfig,
@@ -3241,7 +3205,10 @@ const registry = makeRegistry({
           name: "reserved"
         }
       },
-      uniques: reservedUniques
+      uniques: [{
+        attributes: reservedUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     reservedPatchs: {
       executor: executor,
@@ -3256,7 +3223,10 @@ const registry = makeRegistry({
           name: "reservedPatchs"
         }
       },
-      uniques: reservedPatchsUniques,
+      uniques: [{
+        attributes: reservedPatchsUniques_0_attributes,
+        isPrimary: true
+      }],
       description: "`reservedPatchs` table should get renamed to ReservedPatchRecord to prevent clashes with ReservedPatch from `reserved` table"
     },
     reserved_input: {
@@ -3272,7 +3242,10 @@ const registry = makeRegistry({
           name: "reserved_input"
         }
       },
-      uniques: reserved_inputUniques,
+      uniques: [{
+        attributes: reserved_inputUniques_0_attributes,
+        isPrimary: true
+      }],
       description: "`reserved_input` table should get renamed to ReservedInputRecord to prevent clashes with ReservedInput from `reserved` table"
     },
     similar_table_1: {
@@ -3288,7 +3261,10 @@ const registry = makeRegistry({
           name: "similar_table_1"
         }
       },
-      uniques: similar_table_1Uniques
+      uniques: [{
+        attributes: similar_table_1Uniques_0_attributes,
+        isPrimary: true
+      }]
     },
     similar_table_2: {
       executor: executor,
@@ -3303,7 +3279,10 @@ const registry = makeRegistry({
           name: "similar_table_2"
         }
       },
-      uniques: similar_table_2Uniques
+      uniques: [{
+        attributes: similar_table_2Uniques_0_attributes,
+        isPrimary: true
+      }]
     },
     testview: {
       executor: executor,
@@ -3334,7 +3313,10 @@ const registry = makeRegistry({
           name: "view_table"
         }
       },
-      uniques: view_tableUniques
+      uniques: [{
+        attributes: view_tableUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     lists: {
       executor: executor,
@@ -3349,7 +3331,10 @@ const registry = makeRegistry({
           name: "lists"
         }
       },
-      uniques: listsUniques
+      uniques: [{
+        attributes: listsUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     types: types_resourceOptionsConfig,
     updatable_view: {
@@ -3370,7 +3355,15 @@ const registry = makeRegistry({
           unique: "x|@behavior -single -update -delete"
         }
       },
-      uniques: updatable_viewUniques,
+      uniques: [{
+        attributes: updatable_viewUniques_0_attributes,
+        extensions: {
+          tags: {
+            __proto__: null,
+            behavior: "-single -update -delete"
+          }
+        }
+      }],
       description: "YOYOYO!!"
     },
     compound_key: compound_key_resourceOptionsConfig,
@@ -3403,7 +3396,10 @@ const registry = makeRegistry({
           name: "my_table"
         }
       },
-      uniques: my_tableUniques
+      uniques: [{
+        attributes: my_tableUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     null_test_record: {
       executor: executor,
@@ -3418,7 +3414,10 @@ const registry = makeRegistry({
           name: "null_test_record"
         }
       },
-      uniques: null_test_recordUniques
+      uniques: [{
+        attributes: null_test_recordUniques_0_attributes,
+        isPrimary: true
+      }]
     },
     person: person_resourceOptionsConfig,
     person_secret: person_secret_resourceOptionsConfig,
@@ -7494,7 +7493,7 @@ const nodeIdHandler_DefaultValue = makeTableNodeIdHandler({
   identifier: "default_values",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_default_valuePgResource,
-  pk: default_valueUniques[0].attributes
+  pk: default_valueUniques_0_attributes
 });
 const specForHandlerCache = new Map();
 function specForHandler(handler) {
@@ -7528,7 +7527,7 @@ const nodeIdHandler_Input = makeTableNodeIdHandler({
   identifier: "inputs",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_inputsPgResource,
-  pk: inputsUniques[0].attributes
+  pk: inputsUniques_0_attributes
 });
 const nodeFetcher_Input = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Input));
@@ -7539,7 +7538,7 @@ const nodeIdHandler_Patch = makeTableNodeIdHandler({
   identifier: "patchs",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_patchsPgResource,
-  pk: patchsUniques[0].attributes
+  pk: patchsUniques_0_attributes
 });
 const nodeFetcher_Patch = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Patch));
@@ -7550,7 +7549,7 @@ const nodeIdHandler_Post = makeTableNodeIdHandler({
   identifier: "posts",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_postPgResource,
-  pk: postUniques[0].attributes
+  pk: postUniques_0_attributes
 });
 const nodeFetcher_Post = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Post));
@@ -7561,7 +7560,7 @@ const nodeIdHandler_Reserved = makeTableNodeIdHandler({
   identifier: "reserveds",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_reservedPgResource,
-  pk: reservedUniques[0].attributes
+  pk: reservedUniques_0_attributes
 });
 const nodeFetcher_Reserved = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Reserved));
@@ -7572,7 +7571,7 @@ const nodeIdHandler_ReservedPatchRecord = makeTableNodeIdHandler({
   identifier: "reservedPatchs",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_reservedPatchsPgResource,
-  pk: reservedPatchsUniques[0].attributes
+  pk: reservedPatchsUniques_0_attributes
 });
 const nodeFetcher_ReservedPatchRecord = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_ReservedPatchRecord));
@@ -7583,7 +7582,7 @@ const nodeIdHandler_ReservedInputRecord = makeTableNodeIdHandler({
   identifier: "reserved_inputs",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_reserved_inputPgResource,
-  pk: reserved_inputUniques[0].attributes
+  pk: reserved_inputUniques_0_attributes
 });
 const nodeFetcher_ReservedInputRecord = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_ReservedInputRecord));
@@ -7594,7 +7593,7 @@ const nodeIdHandler_SimilarTable1 = makeTableNodeIdHandler({
   identifier: "similar_table_1S",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_similar_table_1PgResource,
-  pk: similar_table_1Uniques[0].attributes
+  pk: similar_table_1Uniques_0_attributes
 });
 const nodeFetcher_SimilarTable1 = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_SimilarTable1));
@@ -7605,7 +7604,7 @@ const nodeIdHandler_SimilarTable2 = makeTableNodeIdHandler({
   identifier: "similar_table_2S",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_similar_table_2PgResource,
-  pk: similar_table_2Uniques[0].attributes
+  pk: similar_table_2Uniques_0_attributes
 });
 const nodeFetcher_SimilarTable2 = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_SimilarTable2));
@@ -7616,7 +7615,7 @@ const nodeIdHandler_ViewTable = makeTableNodeIdHandler({
   identifier: "view_tables",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_view_tablePgResource,
-  pk: view_tableUniques[0].attributes
+  pk: view_tableUniques_0_attributes
 });
 const nodeFetcher_ViewTable = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_ViewTable));
@@ -7627,7 +7626,7 @@ const nodeIdHandler_List = makeTableNodeIdHandler({
   identifier: "lists",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_listsPgResource,
-  pk: listsUniques[0].attributes
+  pk: listsUniques_0_attributes
 });
 const nodeFetcher_List = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_List));
@@ -7638,7 +7637,7 @@ const nodeIdHandler_Type = makeTableNodeIdHandler({
   identifier: "types",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_typesPgResource,
-  pk: typesUniques[0].attributes
+  pk: typesUniques_0_attributes
 });
 const nodeFetcher_Type = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Type));
@@ -7649,7 +7648,7 @@ const nodeIdHandler_CompoundKey = makeTableNodeIdHandler({
   identifier: "compound_keys",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_compound_keyPgResource,
-  pk: compound_keyUniques[0].attributes
+  pk: compound_keyUniques_0_attributes
 });
 const nodeFetcher_CompoundKey = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_CompoundKey));
@@ -7660,7 +7659,7 @@ const nodeIdHandler_Issue756 = makeTableNodeIdHandler({
   identifier: "issue756S",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_issue756PgResource,
-  pk: issue756Uniques[0].attributes
+  pk: issue756Uniques_0_attributes
 });
 const nodeFetcher_Issue756 = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Issue756));
@@ -7671,7 +7670,7 @@ const nodeIdHandler_LeftArm = makeTableNodeIdHandler({
   identifier: "left_arms",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_left_armPgResource,
-  pk: left_armUniques[0].attributes
+  pk: left_armUniques_0_attributes
 });
 const nodeFetcher_LeftArm = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_LeftArm));
@@ -7682,7 +7681,7 @@ const nodeIdHandler_MyTable = makeTableNodeIdHandler({
   identifier: "my_tables",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_my_tablePgResource,
-  pk: my_tableUniques[0].attributes
+  pk: my_tableUniques_0_attributes
 });
 const nodeFetcher_MyTable = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_MyTable));
@@ -7693,7 +7692,7 @@ const nodeIdHandler_NullTestRecord = makeTableNodeIdHandler({
   identifier: "null_test_records",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_null_test_recordPgResource,
-  pk: null_test_recordUniques[0].attributes
+  pk: null_test_recordUniques_0_attributes
 });
 const nodeFetcher_NullTestRecord = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_NullTestRecord));
@@ -7704,7 +7703,7 @@ const nodeIdHandler_Person = makeTableNodeIdHandler({
   identifier: "people",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_personPgResource,
-  pk: personUniques[0].attributes
+  pk: personUniques_0_attributes
 });
 const nodeFetcher_Person = $nodeId => {
   const $decoded = lambda($nodeId, specForHandler(nodeIdHandler_Person));
@@ -7715,7 +7714,7 @@ const nodeIdHandler_PersonSecret = makeTableNodeIdHandler({
   identifier: "person_secrets",
   nodeIdCodec: base64JSONNodeIdCodec,
   resource: resource_person_secretPgResource,
-  pk: person_secretUniques[0].attributes,
+  pk: person_secretUniques_0_attributes,
   deprecationReason: "This is deprecated (comment on table c.person_secret)."
 });
 const nodeFetcher_PersonSecret = (handler => {
@@ -8211,13 +8210,8 @@ const argDetailsSimple_add_1_mutation = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
-const makeCustomMutationPlan = (makeArgs, resource) => ($root, args, _info) => {
-  const selectArgs = makeArgs(args, ["input"]);
-  const $result = resource.execute(selectArgs, "mutation");
-  return object({
-    result: $result instanceof PgSelectStep ? $result.items() : $result
-  });
-};
+const makeArgs_add_1_mutation = (args, path = []) => argDetailsSimple_add_1_mutation.map(details => makeArg(path, args, details));
+const resource_add_1_mutationPgResource = registry.pgResources["add_1_mutation"];
 function pgSelectFromPayload($payload) {
   const $result = $payload.getStepForKey("result");
   const $parent = "getParentStep" in $result ? $result.getParentStep() : $result;
@@ -8242,6 +8236,8 @@ const argDetailsSimple_add_2_mutation = [{
   postgresArgName: "b",
   optional: true
 }];
+const makeArgs_add_2_mutation = (args, path = []) => argDetailsSimple_add_2_mutation.map(details => makeArg(path, args, details));
+const resource_add_2_mutationPgResource = registry.pgResources["add_2_mutation"];
 const argDetailsSimple_add_3_mutation = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8250,6 +8246,8 @@ const argDetailsSimple_add_3_mutation = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
+const makeArgs_add_3_mutation = (args, path = []) => argDetailsSimple_add_3_mutation.map(details => makeArg(path, args, details));
+const resource_add_3_mutationPgResource = registry.pgResources["add_3_mutation"];
 const argDetailsSimple_add_4_mutation = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8259,6 +8257,8 @@ const argDetailsSimple_add_4_mutation = [{
   postgresArgName: "b",
   optional: true
 }];
+const makeArgs_add_4_mutation = (args, path = []) => argDetailsSimple_add_4_mutation.map(details => makeArg(path, args, details));
+const resource_add_4_mutationPgResource = registry.pgResources["add_4_mutation"];
 const argDetailsSimple_add_4_mutation_error = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8268,16 +8268,25 @@ const argDetailsSimple_add_4_mutation_error = [{
   postgresArgName: "b",
   optional: true
 }];
+const makeArgs_add_4_mutation_error = (args, path = []) => argDetailsSimple_add_4_mutation_error.map(details => makeArg(path, args, details));
+const resource_add_4_mutation_errorPgResource = registry.pgResources["add_4_mutation_error"];
 const argDetailsSimple_mutation_compound_type_array = [{
   graphqlArgName: "object",
   pgCodec: compoundTypeCodec,
   postgresArgName: "object"
 }];
+const makeArgs_mutation_compound_type_array = (args, path = []) => argDetailsSimple_mutation_compound_type_array.map(details => makeArg(path, args, details));
+const resource_mutation_compound_type_arrayPgResource = registry.pgResources["mutation_compound_type_array"];
+const resource_mutation_interval_arrayPgResource = registry.pgResources["mutation_interval_array"];
+const resource_mutation_interval_setPgResource = registry.pgResources["mutation_interval_set"];
+const resource_mutation_text_arrayPgResource = registry.pgResources["mutation_text_array"];
 const argDetailsSimple_post_many = [{
   graphqlArgName: "posts",
   pgCodec: postArrayCodec,
   postgresArgName: "posts"
 }];
+const makeArgs_post_many = (args, path = []) => argDetailsSimple_post_many.map(details => makeArg(path, args, details));
+const resource_post_manyPgResource = registry.pgResources["post_many"];
 const argDetailsSimple_post_with_suffix = [{
   graphqlArgName: "post",
   pgCodec: postCodec,
@@ -8287,6 +8296,9 @@ const argDetailsSimple_post_with_suffix = [{
   pgCodec: TYPES.text,
   postgresArgName: "suffix"
 }];
+const makeArgs_post_with_suffix = (args, path = []) => argDetailsSimple_post_with_suffix.map(details => makeArg(path, args, details));
+const resource_post_with_suffixPgResource = registry.pgResources["post_with_suffix"];
+const resource_return_void_mutationPgResource = registry.pgResources["return_void_mutation"];
 const argDetailsSimple_authenticate = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8300,6 +8312,9 @@ const argDetailsSimple_authenticate = [{
   pgCodec: TYPES.bigint,
   postgresArgName: "c"
 }];
+const makeArgs_authenticate = (args, path = []) => argDetailsSimple_authenticate.map(details => makeArg(path, args, details));
+const resource_authenticatePgResource = registry.pgResources["authenticate"];
+const resource_authenticate_failPgResource = registry.pgResources["authenticate_fail"];
 const argDetailsSimple_authenticate_many = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8313,6 +8328,8 @@ const argDetailsSimple_authenticate_many = [{
   pgCodec: TYPES.bigint,
   postgresArgName: "c"
 }];
+const makeArgs_authenticate_many = (args, path = []) => argDetailsSimple_authenticate_many.map(details => makeArg(path, args, details));
+const resource_authenticate_manyPgResource = registry.pgResources["authenticate_many"];
 const argDetailsSimple_authenticate_payload = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8326,26 +8343,36 @@ const argDetailsSimple_authenticate_payload = [{
   pgCodec: TYPES.bigint,
   postgresArgName: "c"
 }];
+const makeArgs_authenticate_payload = (args, path = []) => argDetailsSimple_authenticate_payload.map(details => makeArg(path, args, details));
+const resource_authenticate_payloadPgResource = registry.pgResources["authenticate_payload"];
 const argDetailsSimple_compound_type_array_mutation = [{
   graphqlArgName: "object",
   pgCodec: compoundTypeCodec,
   postgresArgName: "object"
 }];
+const makeArgs_compound_type_array_mutation = (args, path = []) => argDetailsSimple_compound_type_array_mutation.map(details => makeArg(path, args, details));
+const resource_compound_type_array_mutationPgResource = registry.pgResources["compound_type_array_mutation"];
 const argDetailsSimple_compound_type_mutation = [{
   graphqlArgName: "object",
   pgCodec: compoundTypeCodec,
   postgresArgName: "object"
 }];
+const makeArgs_compound_type_mutation = (args, path = []) => argDetailsSimple_compound_type_mutation.map(details => makeArg(path, args, details));
+const resource_compound_type_mutationPgResource = registry.pgResources["compound_type_mutation"];
 const argDetailsSimple_compound_type_set_mutation = [{
   graphqlArgName: "object",
   pgCodec: compoundTypeCodec,
   postgresArgName: "object"
 }];
+const makeArgs_compound_type_set_mutation = (args, path = []) => argDetailsSimple_compound_type_set_mutation.map(details => makeArg(path, args, details));
+const resource_compound_type_set_mutationPgResource = registry.pgResources["compound_type_set_mutation"];
 const argDetailsSimple_guid_fn = [{
   graphqlArgName: "g",
   pgCodec: guidCodec,
   postgresArgName: "g"
 }];
+const makeArgs_guid_fn = (args, path = []) => argDetailsSimple_guid_fn.map(details => makeArg(path, args, details));
+const resource_guid_fnPgResource = registry.pgResources["guid_fn"];
 const argDetailsSimple_list_bde_mutation = [{
   graphqlArgName: "b",
   pgCodec: LIST_TYPES.text,
@@ -8359,6 +8386,8 @@ const argDetailsSimple_list_bde_mutation = [{
   pgCodec: TYPES.text,
   postgresArgName: "e"
 }];
+const makeArgs_list_bde_mutation = (args, path = []) => argDetailsSimple_list_bde_mutation.map(details => makeArg(path, args, details));
+const resource_list_bde_mutationPgResource = registry.pgResources["list_bde_mutation"];
 const argDetailsSimple_mult_1 = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8366,6 +8395,8 @@ const argDetailsSimple_mult_1 = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
+const makeArgs_mult_1 = (args, path = []) => argDetailsSimple_mult_1.map(details => makeArg(path, args, details));
+const resource_mult_1PgResource = registry.pgResources["mult_1"];
 const argDetailsSimple_mult_2 = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8373,6 +8404,8 @@ const argDetailsSimple_mult_2 = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
+const makeArgs_mult_2 = (args, path = []) => argDetailsSimple_mult_2.map(details => makeArg(path, args, details));
+const resource_mult_2PgResource = registry.pgResources["mult_2"];
 const argDetailsSimple_mult_3 = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8380,6 +8413,8 @@ const argDetailsSimple_mult_3 = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
+const makeArgs_mult_3 = (args, path = []) => argDetailsSimple_mult_3.map(details => makeArg(path, args, details));
+const resource_mult_3PgResource = registry.pgResources["mult_3"];
 const argDetailsSimple_mult_4 = [{
   graphqlArgName: "arg0",
   pgCodec: TYPES.int
@@ -8387,11 +8422,17 @@ const argDetailsSimple_mult_4 = [{
   graphqlArgName: "arg1",
   pgCodec: TYPES.int
 }];
+const makeArgs_mult_4 = (args, path = []) => argDetailsSimple_mult_4.map(details => makeArg(path, args, details));
+const resource_mult_4PgResource = registry.pgResources["mult_4"];
+const resource_type_function_connection_mutationPgResource = registry.pgResources["type_function_connection_mutation"];
+const resource_type_function_list_mutationPgResource = registry.pgResources["type_function_list_mutation"];
 const argDetailsSimple_type_function_mutation = [{
   graphqlArgName: "id",
   pgCodec: TYPES.int,
   postgresArgName: "id"
 }];
+const makeArgs_type_function_mutation = (args, path = []) => argDetailsSimple_type_function_mutation.map(details => makeArg(path, args, details));
+const resource_type_function_mutationPgResource = registry.pgResources["type_function_mutation"];
 const argDetailsSimple_int_set_mutation = [{
   graphqlArgName: "x",
   pgCodec: TYPES.int,
@@ -8405,37 +8446,53 @@ const argDetailsSimple_int_set_mutation = [{
   pgCodec: TYPES.int,
   postgresArgName: "z"
 }];
+const makeArgs_int_set_mutation = (args, path = []) => argDetailsSimple_int_set_mutation.map(details => makeArg(path, args, details));
+const resource_int_set_mutationPgResource = registry.pgResources["int_set_mutation"];
+const resource_issue756_mutationPgResource = registry.pgResources["issue756_mutation"];
+const resource_issue756_set_mutationPgResource = registry.pgResources["issue756_set_mutation"];
 const argDetailsSimple_json_identity_mutation = [{
   graphqlArgName: "json",
   pgCodec: TYPES.json,
   postgresArgName: "json"
 }];
+const makeArgs_json_identity_mutation = (args, path = []) => argDetailsSimple_json_identity_mutation.map(details => makeArg(path, args, details));
+const resource_json_identity_mutationPgResource = registry.pgResources["json_identity_mutation"];
 const argDetailsSimple_jsonb_identity_mutation = [{
   graphqlArgName: "json",
   pgCodec: TYPES.jsonb,
   postgresArgName: "json"
 }];
+const makeArgs_jsonb_identity_mutation = (args, path = []) => argDetailsSimple_jsonb_identity_mutation.map(details => makeArg(path, args, details));
+const resource_jsonb_identity_mutationPgResource = registry.pgResources["jsonb_identity_mutation"];
 const argDetailsSimple_jsonb_identity_mutation_plpgsql = [{
   graphqlArgName: "_theJson",
   pgCodec: TYPES.jsonb,
   postgresArgName: "_the_json"
 }];
+const makeArgs_jsonb_identity_mutation_plpgsql = (args, path = []) => argDetailsSimple_jsonb_identity_mutation_plpgsql.map(details => makeArg(path, args, details));
+const resource_jsonb_identity_mutation_plpgsqlPgResource = registry.pgResources["jsonb_identity_mutation_plpgsql"];
 const argDetailsSimple_jsonb_identity_mutation_plpgsql_with_default = [{
   graphqlArgName: "_theJson",
   pgCodec: TYPES.jsonb,
   postgresArgName: "_the_json",
   optional: true
 }];
+const makeArgs_jsonb_identity_mutation_plpgsql_with_default = (args, path = []) => argDetailsSimple_jsonb_identity_mutation_plpgsql_with_default.map(details => makeArg(path, args, details));
+const resource_jsonb_identity_mutation_plpgsql_with_defaultPgResource = registry.pgResources["jsonb_identity_mutation_plpgsql_with_default"];
 const argDetailsSimple_left_arm_identity = [{
   graphqlArgName: "leftArm",
   pgCodec: leftArmCodec,
   postgresArgName: "left_arm"
 }];
+const makeArgs_left_arm_identity = (args, path = []) => argDetailsSimple_left_arm_identity.map(details => makeArg(path, args, details));
+const resource_left_arm_identityPgResource = registry.pgResources["left_arm_identity"];
 const argDetailsSimple_list_of_compound_types_mutation = [{
   graphqlArgName: "records",
   pgCodec: compoundTypeArrayCodec,
   postgresArgName: "records"
 }];
+const makeArgs_list_of_compound_types_mutation = (args, path = []) => argDetailsSimple_list_of_compound_types_mutation.map(details => makeArg(path, args, details));
+const resource_list_of_compound_types_mutationPgResource = registry.pgResources["list_of_compound_types_mutation"];
 const argDetailsSimple_mutation_in_inout = [{
   graphqlArgName: "i",
   pgCodec: TYPES.int,
@@ -8445,11 +8502,16 @@ const argDetailsSimple_mutation_in_inout = [{
   pgCodec: TYPES.int,
   postgresArgName: "ino"
 }];
+const makeArgs_mutation_in_inout = (args, path = []) => argDetailsSimple_mutation_in_inout.map(details => makeArg(path, args, details));
+const resource_mutation_in_inoutPgResource = registry.pgResources["mutation_in_inout"];
 const argDetailsSimple_mutation_in_out = [{
   graphqlArgName: "i",
   pgCodec: TYPES.int,
   postgresArgName: "i"
 }];
+const makeArgs_mutation_in_out = (args, path = []) => argDetailsSimple_mutation_in_out.map(details => makeArg(path, args, details));
+const resource_mutation_in_outPgResource = registry.pgResources["mutation_in_out"];
+const resource_mutation_outPgResource = registry.pgResources["mutation_out"];
 const argDetailsSimple_mutation_out_complex = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8459,6 +8521,8 @@ const argDetailsSimple_mutation_out_complex = [{
   pgCodec: TYPES.text,
   postgresArgName: "b"
 }];
+const makeArgs_mutation_out_complex = (args, path = []) => argDetailsSimple_mutation_out_complex.map(details => makeArg(path, args, details));
+const resource_mutation_out_complexPgResource = registry.pgResources["mutation_out_complex"];
 const argDetailsSimple_mutation_out_complex_setof = [{
   graphqlArgName: "a",
   pgCodec: TYPES.int,
@@ -8468,26 +8532,46 @@ const argDetailsSimple_mutation_out_complex_setof = [{
   pgCodec: TYPES.text,
   postgresArgName: "b"
 }];
+const makeArgs_mutation_out_complex_setof = (args, path = []) => argDetailsSimple_mutation_out_complex_setof.map(details => makeArg(path, args, details));
+const resource_mutation_out_complex_setofPgResource = registry.pgResources["mutation_out_complex_setof"];
+const resource_mutation_out_outPgResource = registry.pgResources["mutation_out_out"];
 const argDetailsSimple_mutation_out_out_compound_type = [{
   graphqlArgName: "i1",
   pgCodec: TYPES.int,
   postgresArgName: "i1"
 }];
+const makeArgs_mutation_out_out_compound_type = (args, path = []) => argDetailsSimple_mutation_out_out_compound_type.map(details => makeArg(path, args, details));
+const resource_mutation_out_out_compound_typePgResource = registry.pgResources["mutation_out_out_compound_type"];
+const resource_mutation_out_out_setofPgResource = registry.pgResources["mutation_out_out_setof"];
+const resource_mutation_out_out_unnamedPgResource = registry.pgResources["mutation_out_out_unnamed"];
+const resource_mutation_out_setofPgResource = registry.pgResources["mutation_out_setof"];
+const resource_mutation_out_tablePgResource = registry.pgResources["mutation_out_table"];
+const resource_mutation_out_table_setofPgResource = registry.pgResources["mutation_out_table_setof"];
+const resource_mutation_out_unnamedPgResource = registry.pgResources["mutation_out_unnamed"];
+const resource_mutation_out_unnamed_out_out_unnamedPgResource = registry.pgResources["mutation_out_unnamed_out_out_unnamed"];
 const argDetailsSimple_mutation_returns_table_multi_col = [{
   graphqlArgName: "i",
   pgCodec: TYPES.int,
   postgresArgName: "i"
 }];
+const makeArgs_mutation_returns_table_multi_col = (args, path = []) => argDetailsSimple_mutation_returns_table_multi_col.map(details => makeArg(path, args, details));
+const resource_mutation_returns_table_multi_colPgResource = registry.pgResources["mutation_returns_table_multi_col"];
 const argDetailsSimple_mutation_returns_table_one_col = [{
   graphqlArgName: "i",
   pgCodec: TYPES.int,
   postgresArgName: "i"
 }];
+const makeArgs_mutation_returns_table_one_col = (args, path = []) => argDetailsSimple_mutation_returns_table_one_col.map(details => makeArg(path, args, details));
+const resource_mutation_returns_table_one_colPgResource = registry.pgResources["mutation_returns_table_one_col"];
+const resource_no_args_mutationPgResource = registry.pgResources["no_args_mutation"];
 const argDetailsSimple_table_mutation = [{
   graphqlArgName: "id",
   pgCodec: TYPES.int,
   postgresArgName: "id"
 }];
+const makeArgs_table_mutation = (args, path = []) => argDetailsSimple_table_mutation.map(details => makeArg(path, args, details));
+const resource_table_mutationPgResource = registry.pgResources["table_mutation"];
+const resource_table_set_mutationPgResource = registry.pgResources["table_set_mutation"];
 const argDetailsSimple_types_mutation = [{
   graphqlArgName: "a",
   pgCodec: TYPES.bigint,
@@ -8513,6 +8597,8 @@ const argDetailsSimple_types_mutation = [{
   pgCodec: floatrangeCodec,
   postgresArgName: "f"
 }];
+const makeArgs_types_mutation = (args, path = []) => argDetailsSimple_types_mutation.map(details => makeArg(path, args, details));
+const resource_types_mutationPgResource = registry.pgResources["types_mutation"];
 function applyInputToInsert(_, $object) {
   return $object;
 }
@@ -8647,20 +8733,20 @@ const pgMutationPayloadEdge = (resource, pkAttributes, $mutation, fieldArgs) => 
   const $connection = connection($select);
   return new EdgeStep($connection, first($connection));
 };
-const PostWithSuffixPayload_postEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_postPgResource, postUniques[0].attributes, $mutation, fieldArgs);
+const PostWithSuffixPayload_postEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_postPgResource, postUniques_0_attributes, $mutation, fieldArgs);
 const PostWithSuffixPayload_personByAuthorIdPlan = $record => resource_personPgResource.get({
   id: $record.get("result").get("author_id")
 });
 const resource_frmcdc_jwtTokenPgResource = registry.pgResources["frmcdc_jwtToken"];
-const TypeFunctionMutationPayload_typeEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_typesPgResource, typesUniques[0].attributes, $mutation, fieldArgs);
+const TypeFunctionMutationPayload_typeEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_typesPgResource, typesUniques_0_attributes, $mutation, fieldArgs);
 const TypeFunctionMutationPayload_postBySmallintPlan = $record => resource_postPgResource.get({
   id: $record.get("result").get("smallint")
 });
 const TypeFunctionMutationPayload_postByIdPlan = $record => resource_postPgResource.get({
   id: $record.get("result").get("id")
 });
-const Issue756MutationPayload_issue756EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_issue756PgResource, issue756Uniques[0].attributes, $mutation, fieldArgs);
-const LeftArmIdentityPayload_leftArmEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_left_armPgResource, left_armUniques[0].attributes, $mutation, fieldArgs);
+const Issue756MutationPayload_issue756EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_issue756PgResource, issue756Uniques_0_attributes, $mutation, fieldArgs);
+const LeftArmIdentityPayload_leftArmEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_left_armPgResource, left_armUniques_0_attributes, $mutation, fieldArgs);
 const LeftArmIdentityPayload_personByPersonIdPlan = $record => resource_personPgResource.get({
   id: $record.get("result").get("person_id")
 });
@@ -8673,7 +8759,7 @@ function LeftArmBaseInput_lengthInMetresApply(obj, val, info) {
 function LeftArmBaseInput_moodApply(obj, val, info) {
   obj.set("mood", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const MutationOutTablePayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_personPgResource, personUniques[0].attributes, $mutation, fieldArgs);
+const MutationOutTablePayload_personEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_personPgResource, personUniques_0_attributes, $mutation, fieldArgs);
 function getClientMutationIdForCreatePlan($mutation) {
   const $insert = $mutation.getStepForKey("result");
   return $insert.getMeta("clientMutationId");
@@ -8681,7 +8767,7 @@ function getClientMutationIdForCreatePlan($mutation) {
 function planCreatePayloadResult($object) {
   return $object.get("result");
 }
-const CreateDefaultValuePayload_defaultValueEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_default_valuePgResource, default_valueUniques[0].attributes, $mutation, fieldArgs);
+const CreateDefaultValuePayload_defaultValueEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_default_valuePgResource, default_valueUniques_0_attributes, $mutation, fieldArgs);
 function applyCreateFields(qb, arg) {
   if (arg != null) {
     return qb.setBuilder();
@@ -8690,15 +8776,15 @@ function applyCreateFields(qb, arg) {
 function DefaultValueInput_nullValueApply(obj, val, info) {
   obj.set("null_value", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateInputPayload_inputEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_inputsPgResource, inputsUniques[0].attributes, $mutation, fieldArgs);
+const CreateInputPayload_inputEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_inputsPgResource, inputsUniques_0_attributes, $mutation, fieldArgs);
 function NoPrimaryKeyInput_strApply(obj, val, info) {
   obj.set("str", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreatePatchPayload_patchEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_patchsPgResource, patchsUniques[0].attributes, $mutation, fieldArgs);
-const CreateReservedPayload_reservedEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reservedPgResource, reservedUniques[0].attributes, $mutation, fieldArgs);
-const CreateReservedPatchRecordPayload_reservedPatchRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reservedPatchsPgResource, reservedPatchsUniques[0].attributes, $mutation, fieldArgs);
-const CreateReservedInputRecordPayload_reservedInputRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reserved_inputPgResource, reserved_inputUniques[0].attributes, $mutation, fieldArgs);
-const CreateSimilarTable1Payload_similarTable1EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_similar_table_1PgResource, similar_table_1Uniques[0].attributes, $mutation, fieldArgs);
+const CreatePatchPayload_patchEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_patchsPgResource, patchsUniques_0_attributes, $mutation, fieldArgs);
+const CreateReservedPayload_reservedEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reservedPgResource, reservedUniques_0_attributes, $mutation, fieldArgs);
+const CreateReservedPatchRecordPayload_reservedPatchRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reservedPatchsPgResource, reservedPatchsUniques_0_attributes, $mutation, fieldArgs);
+const CreateReservedInputRecordPayload_reservedInputRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_reserved_inputPgResource, reserved_inputUniques_0_attributes, $mutation, fieldArgs);
+const CreateSimilarTable1Payload_similarTable1EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_similar_table_1PgResource, similar_table_1Uniques_0_attributes, $mutation, fieldArgs);
 function SimilarTable1Input_col1Apply(obj, val, info) {
   obj.set("col1", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -8708,15 +8794,15 @@ function SimilarTable1Input_col2Apply(obj, val, info) {
 function SimilarTable1Input_col3Apply(obj, val, info) {
   obj.set("col3", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateSimilarTable2Payload_similarTable2EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_similar_table_2PgResource, similar_table_2Uniques[0].attributes, $mutation, fieldArgs);
+const CreateSimilarTable2Payload_similarTable2EdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_similar_table_2PgResource, similar_table_2Uniques_0_attributes, $mutation, fieldArgs);
 function SimilarTable2Input_col4Apply(obj, val, info) {
   obj.set("col4", bakedInputRuntime(info.schema, info.field.type, val));
 }
 function SimilarTable2Input_col5Apply(obj, val, info) {
   obj.set("col5", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateViewTablePayload_viewTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_view_tablePgResource, view_tableUniques[0].attributes, $mutation, fieldArgs);
-const CreateListPayload_listEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_listsPgResource, listsUniques[0].attributes, $mutation, fieldArgs);
+const CreateViewTablePayload_viewTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_view_tablePgResource, view_tableUniques_0_attributes, $mutation, fieldArgs);
+const CreateListPayload_listEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_listsPgResource, listsUniques_0_attributes, $mutation, fieldArgs);
 function ListInput_intArrayApply(obj, val, info) {
   obj.set("int_array", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -8897,7 +8983,7 @@ function TypeInput_ltreeApply(obj, val, info) {
 function TypeInput_ltreeArrayApply(obj, val, info) {
   obj.set("ltree_array", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateCompoundKeyPayload_compoundKeyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_compound_keyPgResource, compound_keyUniques[0].attributes, $mutation, fieldArgs);
+const CreateCompoundKeyPayload_compoundKeyEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_compound_keyPgResource, compound_keyUniques_0_attributes, $mutation, fieldArgs);
 const CreateCompoundKeyPayload_personByPersonId1Plan = $record => resource_personPgResource.get({
   id: $record.get("result").get("person_id_1")
 });
@@ -8916,11 +9002,11 @@ function CompoundKeyInput_extraApply(obj, val, info) {
 function Issue756Input_tsApply(obj, val, info) {
   obj.set("ts", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateMyTablePayload_myTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_my_tablePgResource, my_tableUniques[0].attributes, $mutation, fieldArgs);
+const CreateMyTablePayload_myTableEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_my_tablePgResource, my_tableUniques_0_attributes, $mutation, fieldArgs);
 function MyTableInput_jsonDataApply(obj, val, info) {
   obj.set("json_data", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreateNullTestRecordPayload_nullTestRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_null_test_recordPgResource, null_test_recordUniques[0].attributes, $mutation, fieldArgs);
+const CreateNullTestRecordPayload_nullTestRecordEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_null_test_recordPgResource, null_test_recordUniques_0_attributes, $mutation, fieldArgs);
 function NullTestRecordInput_nullableTextApply(obj, val, info) {
   obj.set("nullable_text", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -8960,7 +9046,7 @@ function PersonInput_userMacApply(obj, val, info) {
 function PersonInput_createdAtApply(obj, val, info) {
   obj.set("created_at", bakedInputRuntime(info.schema, info.field.type, val));
 }
-const CreatePersonSecretPayload_personSecretEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_person_secretPgResource, person_secretUniques[0].attributes, $mutation, fieldArgs);
+const CreatePersonSecretPayload_personSecretEdgePlan = ($mutation, fieldArgs) => pgMutationPayloadEdge(resource_person_secretPgResource, person_secretUniques_0_attributes, $mutation, fieldArgs);
 function PersonSecretInput_secretApply(obj, val, info) {
   obj.set("sekrit", bakedInputRuntime(info.schema, info.field.type, val));
 }
@@ -20011,73 +20097,145 @@ export const objects = {
     assertStep: __ValueStep,
     plans: {
       add1Mutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_add_1_mutation.map(details => makeArg(path, args, details)), registry.pgResources["add_1_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_add_1_mutation(args, ["input"]);
+          const $result = resource_add_1_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       add2Mutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_add_2_mutation.map(details => makeArg(path, args, details)), registry.pgResources["add_2_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_add_2_mutation(args, ["input"]);
+          const $result = resource_add_2_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       add3Mutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_add_3_mutation.map(details => makeArg(path, args, details)), registry.pgResources["add_3_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_add_3_mutation(args, ["input"]);
+          const $result = resource_add_3_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       add4Mutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_add_4_mutation.map(details => makeArg(path, args, details)), registry.pgResources["add_4_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_add_4_mutation(args, ["input"]);
+          const $result = resource_add_4_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       add4MutationError: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_add_4_mutation_error.map(details => makeArg(path, args, details)), registry.pgResources["add_4_mutation_error"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_add_4_mutation_error(args, ["input"]);
+          const $result = resource_add_4_mutation_errorPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       authenticate: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_authenticate.map(details => makeArg(path, args, details)), registry.pgResources["authenticate"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_authenticate(args, ["input"]);
+          const $result = resource_authenticatePgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       authenticateFail: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["authenticate_fail"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_authenticate_failPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       authenticateMany: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_authenticate_many.map(details => makeArg(path, args, details)), registry.pgResources["authenticate_many"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_authenticate_many(args, ["input"]);
+          const $result = resource_authenticate_manyPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       authenticatePayload: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_authenticate_payload.map(details => makeArg(path, args, details)), registry.pgResources["authenticate_payload"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_authenticate_payload(args, ["input"]);
+          const $result = resource_authenticate_payloadPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       compoundTypeArrayMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_compound_type_array_mutation.map(details => makeArg(path, args, details)), registry.pgResources["compound_type_array_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_array_mutation(args, ["input"]);
+          const $result = resource_compound_type_array_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       compoundTypeMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_compound_type_mutation.map(details => makeArg(path, args, details)), registry.pgResources["compound_type_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_mutation(args, ["input"]);
+          const $result = resource_compound_type_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       compoundTypeSetMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_compound_type_set_mutation.map(details => makeArg(path, args, details)), registry.pgResources["compound_type_set_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_set_mutation(args, ["input"]);
+          const $result = resource_compound_type_set_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
@@ -20908,271 +21066,541 @@ export const objects = {
         }
       },
       guidFn: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_guid_fn.map(details => makeArg(path, args, details)), registry.pgResources["guid_fn"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_guid_fn(args, ["input"]);
+          const $result = resource_guid_fnPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       intSetMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_int_set_mutation.map(details => makeArg(path, args, details)), registry.pgResources["int_set_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_int_set_mutation(args, ["input"]);
+          const $result = resource_int_set_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       issue756Mutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["issue756_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_issue756_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       issue756SetMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["issue756_set_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_issue756_set_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       jsonbIdentityMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_jsonb_identity_mutation.map(details => makeArg(path, args, details)), registry.pgResources["jsonb_identity_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_jsonb_identity_mutation(args, ["input"]);
+          const $result = resource_jsonb_identity_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       jsonbIdentityMutationPlpgsql: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_jsonb_identity_mutation_plpgsql.map(details => makeArg(path, args, details)), registry.pgResources["jsonb_identity_mutation_plpgsql"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_jsonb_identity_mutation_plpgsql(args, ["input"]);
+          const $result = resource_jsonb_identity_mutation_plpgsqlPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       jsonbIdentityMutationPlpgsqlWithDefault: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_jsonb_identity_mutation_plpgsql_with_default.map(details => makeArg(path, args, details)), registry.pgResources["jsonb_identity_mutation_plpgsql_with_default"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_jsonb_identity_mutation_plpgsql_with_default(args, ["input"]);
+          const $result = resource_jsonb_identity_mutation_plpgsql_with_defaultPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       jsonIdentityMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_json_identity_mutation.map(details => makeArg(path, args, details)), registry.pgResources["json_identity_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_json_identity_mutation(args, ["input"]);
+          const $result = resource_json_identity_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       leftArmIdentity: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_left_arm_identity.map(details => makeArg(path, args, details)), registry.pgResources["left_arm_identity"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_left_arm_identity(args, ["input"]);
+          const $result = resource_left_arm_identityPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       listBdeMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_list_bde_mutation.map(details => makeArg(path, args, details)), registry.pgResources["list_bde_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_list_bde_mutation(args, ["input"]);
+          const $result = resource_list_bde_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       listOfCompoundTypesMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_list_of_compound_types_mutation.map(details => makeArg(path, args, details)), registry.pgResources["list_of_compound_types_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_list_of_compound_types_mutation(args, ["input"]);
+          const $result = resource_list_of_compound_types_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mult1: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mult_1.map(details => makeArg(path, args, details)), registry.pgResources["mult_1"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mult_1(args, ["input"]);
+          const $result = resource_mult_1PgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mult2: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mult_2.map(details => makeArg(path, args, details)), registry.pgResources["mult_2"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mult_2(args, ["input"]);
+          const $result = resource_mult_2PgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mult3: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mult_3.map(details => makeArg(path, args, details)), registry.pgResources["mult_3"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mult_3(args, ["input"]);
+          const $result = resource_mult_3PgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mult4: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mult_4.map(details => makeArg(path, args, details)), registry.pgResources["mult_4"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mult_4(args, ["input"]);
+          const $result = resource_mult_4PgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationCompoundTypeArray: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_compound_type_array.map(details => makeArg(path, args, details)), registry.pgResources["mutation_compound_type_array"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_compound_type_array(args, ["input"]);
+          const $result = resource_mutation_compound_type_arrayPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationInInout: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_in_inout.map(details => makeArg(path, args, details)), registry.pgResources["mutation_in_inout"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_in_inout(args, ["input"]);
+          const $result = resource_mutation_in_inoutPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationInOut: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_in_out.map(details => makeArg(path, args, details)), registry.pgResources["mutation_in_out"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_in_out(args, ["input"]);
+          const $result = resource_mutation_in_outPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationIntervalArray: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_interval_array"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_interval_arrayPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationIntervalSet: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_interval_set"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_interval_setPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOut: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_outPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutComplex: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_out_complex.map(details => makeArg(path, args, details)), registry.pgResources["mutation_out_complex"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_out_complex(args, ["input"]);
+          const $result = resource_mutation_out_complexPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutComplexSetof: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_out_complex_setof.map(details => makeArg(path, args, details)), registry.pgResources["mutation_out_complex_setof"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_out_complex_setof(args, ["input"]);
+          const $result = resource_mutation_out_complex_setofPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutOut: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_out"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_outPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutOutCompoundType: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_out_out_compound_type.map(details => makeArg(path, args, details)), registry.pgResources["mutation_out_out_compound_type"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_out_out_compound_type(args, ["input"]);
+          const $result = resource_mutation_out_out_compound_typePgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutOutSetof: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_out_setof"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_out_setofPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutOutUnnamed: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_out_unnamed"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_out_unnamedPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutSetof: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_setof"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_setofPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutTable: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_table"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_tablePgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutTableSetof: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_table_setof"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_table_setofPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutUnnamed: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_unnamed"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_unnamedPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationOutUnnamedOutOutUnnamed: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_out_unnamed_out_out_unnamed"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_out_unnamed_out_out_unnamedPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationReturnsTableMultiCol: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_returns_table_multi_col.map(details => makeArg(path, args, details)), registry.pgResources["mutation_returns_table_multi_col"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_returns_table_multi_col(args, ["input"]);
+          const $result = resource_mutation_returns_table_multi_colPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationReturnsTableOneCol: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_mutation_returns_table_one_col.map(details => makeArg(path, args, details)), registry.pgResources["mutation_returns_table_one_col"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_mutation_returns_table_one_col(args, ["input"]);
+          const $result = resource_mutation_returns_table_one_colPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       mutationTextArray: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["mutation_text_array"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_mutation_text_arrayPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       noArgsMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["no_args_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_no_args_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       postMany: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_post_many.map(details => makeArg(path, args, details)), registry.pgResources["post_many"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_post_many(args, ["input"]);
+          const $result = resource_post_manyPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       postWithSuffix: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_post_with_suffix.map(details => makeArg(path, args, details)), registry.pgResources["post_with_suffix"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_post_with_suffix(args, ["input"]);
+          const $result = resource_post_with_suffixPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       returnVoidMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["return_void_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_return_void_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       tableMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_table_mutation.map(details => makeArg(path, args, details)), registry.pgResources["table_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_table_mutation(args, ["input"]);
+          const $result = resource_table_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       tableSetMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["table_set_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_table_set_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       typeFunctionConnectionMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["type_function_connection_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_type_function_connection_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       typeFunctionListMutation: {
-        plan: makeCustomMutationPlan(makeArgs_compound_type_computed_field, registry.pgResources["type_function_list_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_compound_type_computed_field(args, ["input"]);
+          const $result = resource_type_function_list_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       typeFunctionMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_type_function_mutation.map(details => makeArg(path, args, details)), registry.pgResources["type_function_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_type_function_mutation(args, ["input"]);
+          const $result = resource_type_function_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
       },
       typesMutation: {
-        plan: makeCustomMutationPlan((args, path = []) => argDetailsSimple_types_mutation.map(details => makeArg(path, args, details)), registry.pgResources["types_mutation"]),
+        plan($root, args, _info) {
+          const selectArgs = makeArgs_types_mutation(args, ["input"]);
+          const $result = resource_types_mutationPgResource.execute(selectArgs, "mutation");
+          return object({
+            result: $result
+          });
+        },
         args: {
           input: applyInputArgViaPgSelect
         }
@@ -21841,7 +22269,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of compound_keyUniques[0].attributes) {
+      for (const pkCol of compound_keyUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_compound_keyPgResource.get(spec);
@@ -22140,7 +22568,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of default_valueUniques[0].attributes) {
+      for (const pkCol of default_valueUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_default_valuePgResource.get(spec);
@@ -22567,7 +22995,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of inputsUniques[0].attributes) {
+      for (const pkCol of inputsUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_inputsPgResource.get(spec);
@@ -22606,7 +23034,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of issue756Uniques[0].attributes) {
+      for (const pkCol of issue756Uniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_issue756PgResource.get(spec);
@@ -22685,7 +23113,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of left_armUniques[0].attributes) {
+      for (const pkCol of left_armUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_left_armPgResource.get(spec);
@@ -22755,7 +23183,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of listsUniques[0].attributes) {
+      for (const pkCol of listsUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_listsPgResource.get(spec);
@@ -23036,7 +23464,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of my_tableUniques[0].attributes) {
+      for (const pkCol of my_tableUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_my_tablePgResource.get(spec);
@@ -23094,7 +23522,7 @@ export const objects = {
     assertStep: assertPgClassSingleStep,
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of no_primary_keyUniques[0].attributes) {
+      for (const pkCol of no_primary_keyUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_no_primary_keyPgResource.get(spec);
@@ -23125,7 +23553,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of null_test_recordUniques[0].attributes) {
+      for (const pkCol of null_test_recordUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_null_test_recordPgResource.get(spec);
@@ -23147,7 +23575,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of patchsUniques[0].attributes) {
+      for (const pkCol of patchsUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_patchsPgResource.get(spec);
@@ -23343,7 +23771,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of personUniques[0].attributes) {
+      for (const pkCol of personUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_personPgResource.get(spec);
@@ -23388,7 +23816,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of person_secretUniques[0].attributes) {
+      for (const pkCol of person_secretUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_person_secretPgResource.get(spec);
@@ -23484,7 +23912,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of postUniques[0].attributes) {
+      for (const pkCol of postUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_postPgResource.get(spec);
@@ -23553,7 +23981,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of reservedUniques[0].attributes) {
+      for (const pkCol of reservedUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_reservedPgResource.get(spec);
@@ -23569,7 +23997,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of reserved_inputUniques[0].attributes) {
+      for (const pkCol of reserved_inputUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_reserved_inputPgResource.get(spec);
@@ -23591,7 +24019,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of reservedPatchsUniques[0].attributes) {
+      for (const pkCol of reservedPatchsUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_reservedPatchsPgResource.get(spec);
@@ -23634,7 +24062,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of similar_table_1Uniques[0].attributes) {
+      for (const pkCol of similar_table_1Uniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_similar_table_1PgResource.get(spec);
@@ -23656,7 +24084,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of similar_table_2Uniques[0].attributes) {
+      for (const pkCol of similar_table_2Uniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_similar_table_2PgResource.get(spec);
@@ -23770,7 +24198,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of typesUniques[0].attributes) {
+      for (const pkCol of typesUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_typesPgResource.get(spec);
@@ -23826,7 +24254,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of unique_foreign_keyUniques[0].attributes) {
+      for (const pkCol of unique_foreign_keyUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_unique_foreign_keyPgResource.get(spec);
@@ -23836,7 +24264,7 @@ export const objects = {
     assertStep: assertPgClassSingleStep,
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of updatable_viewUniques[0].attributes) {
+      for (const pkCol of updatable_viewUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_updatable_viewPgResource.get(spec);
@@ -24044,7 +24472,7 @@ export const objects = {
     },
     planType($specifier) {
       const spec = Object.create(null);
-      for (const pkCol of view_tableUniques[0].attributes) {
+      for (const pkCol of view_tableUniques_0_attributes) {
         spec[pkCol] = get2($specifier, pkCol);
       }
       return resource_view_tablePgResource.get(spec);
@@ -26075,7 +26503,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        compound_keyUniques[0].attributes.forEach(attributeName => {
+        compound_keyUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26084,7 +26512,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        compound_keyUniques[0].attributes.forEach(attributeName => {
+        compound_keyUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26099,7 +26527,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        default_valueUniques[0].attributes.forEach(attributeName => {
+        default_valueUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26108,7 +26536,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        default_valueUniques[0].attributes.forEach(attributeName => {
+        default_valueUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26153,7 +26581,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        inputsUniques[0].attributes.forEach(attributeName => {
+        inputsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26162,7 +26590,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        inputsUniques[0].attributes.forEach(attributeName => {
+        inputsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26177,7 +26605,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        issue756Uniques[0].attributes.forEach(attributeName => {
+        issue756Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26186,7 +26614,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        issue756Uniques[0].attributes.forEach(attributeName => {
+        issue756Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26213,7 +26641,7 @@ export const enums = {
         });
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        left_armUniques[0].attributes.forEach(attributeName => {
+        left_armUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26222,7 +26650,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        left_armUniques[0].attributes.forEach(attributeName => {
+        left_armUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26237,7 +26665,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        listsUniques[0].attributes.forEach(attributeName => {
+        listsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26246,7 +26674,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        listsUniques[0].attributes.forEach(attributeName => {
+        listsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26261,7 +26689,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        my_tableUniques[0].attributes.forEach(attributeName => {
+        my_tableUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26270,7 +26698,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        my_tableUniques[0].attributes.forEach(attributeName => {
+        my_tableUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26307,7 +26735,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        null_test_recordUniques[0].attributes.forEach(attributeName => {
+        null_test_recordUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26316,7 +26744,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        null_test_recordUniques[0].attributes.forEach(attributeName => {
+        null_test_recordUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26331,7 +26759,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        patchsUniques[0].attributes.forEach(attributeName => {
+        patchsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26340,7 +26768,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        patchsUniques[0].attributes.forEach(attributeName => {
+        patchsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26381,7 +26809,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        personUniques[0].attributes.forEach(attributeName => {
+        personUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26390,7 +26818,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        personUniques[0].attributes.forEach(attributeName => {
+        personUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26417,7 +26845,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_ASC(queryBuilder) {
-        person_secretUniques[0].attributes.forEach(attributeName => {
+        person_secretUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26426,7 +26854,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        person_secretUniques[0].attributes.forEach(attributeName => {
+        person_secretUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26459,7 +26887,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        postUniques[0].attributes.forEach(attributeName => {
+        postUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26468,7 +26896,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        postUniques[0].attributes.forEach(attributeName => {
+        postUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26483,7 +26911,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        reserved_inputUniques[0].attributes.forEach(attributeName => {
+        reserved_inputUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26492,7 +26920,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        reserved_inputUniques[0].attributes.forEach(attributeName => {
+        reserved_inputUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26507,7 +26935,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        reservedPatchsUniques[0].attributes.forEach(attributeName => {
+        reservedPatchsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26516,7 +26944,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        reservedPatchsUniques[0].attributes.forEach(attributeName => {
+        reservedPatchsUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26531,7 +26959,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        reservedUniques[0].attributes.forEach(attributeName => {
+        reservedUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26540,7 +26968,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        reservedUniques[0].attributes.forEach(attributeName => {
+        reservedUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26555,7 +26983,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        similar_table_1Uniques[0].attributes.forEach(attributeName => {
+        similar_table_1Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26564,7 +26992,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        similar_table_1Uniques[0].attributes.forEach(attributeName => {
+        similar_table_1Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26579,7 +27007,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        similar_table_2Uniques[0].attributes.forEach(attributeName => {
+        similar_table_2Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26588,7 +27016,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        similar_table_2Uniques[0].attributes.forEach(attributeName => {
+        similar_table_2Uniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26643,7 +27071,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        typesUniques[0].attributes.forEach(attributeName => {
+        typesUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26652,7 +27080,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        typesUniques[0].attributes.forEach(attributeName => {
+        typesUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"
@@ -26705,14 +27133,12 @@ export const enums = {
           attribute: "x",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique("resource");
       },
       X_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "x",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -26721,7 +27147,7 @@ export const enums = {
       ID_ASC: PeopleOrderBy_ID_ASCApply,
       ID_DESC: PeopleOrderBy_ID_DESCApply,
       PRIMARY_KEY_ASC(queryBuilder) {
-        view_tableUniques[0].attributes.forEach(attributeName => {
+        view_tableUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "ASC"
@@ -26730,7 +27156,7 @@ export const enums = {
         queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
-        view_tableUniques[0].attributes.forEach(attributeName => {
+        view_tableUniques_0_attributes.forEach(attributeName => {
           queryBuilder.orderBy({
             attribute: attributeName,
             direction: "DESC"

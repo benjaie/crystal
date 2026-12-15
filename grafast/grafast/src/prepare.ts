@@ -115,7 +115,7 @@ function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
   )) {
     for (const [layer, specs] of Map.groupBy(
       siblings,
-      (spec) => spec.itemLayer,
+      (spec) => spec.plan.itemLayer,
     )) {
       // Aliases can use the same parent position. Preserve the original indices
       // when every position is used so we can share the execution values.
@@ -286,6 +286,7 @@ function outputBucket(
   asString: boolean,
   nonNull = false,
   replayAncestors?: ReplayAncestors,
+  plannedPaths?: SubsequentStreamSpec["plan"]["itemPaths"],
 ): [ctx: OutputPlanContext, result: JSONValue | null] /*PromiseOrDirect<
   ExecutionResult | AsyncGenerator<AsyncExecutionResult, void, void>
 >*/ {
@@ -310,10 +311,9 @@ function outputBucket(
   } else {
     const c = getChildBucketAndIndex(
       outputPlan.layerPlan,
-      null,
       rootBucket,
       rootBucketIndex,
-      null,
+      plannedPaths,
     );
     if (!c) {
       throw new Error(
@@ -582,21 +582,22 @@ function executePreemptive(
       );
       const iteratorAbortSignal = iteratorAbortController.signal;
       let sourceDone = false;
-      const iterator = newIterator((error) => {
+      const iterator = newIterator((e) => {
         iteratorAbortController.abort();
         requestAbortSignal.removeEventListener(
           "abort",
           abortIteratorWhenRequestAborts,
         );
-        if (sourceDone) return;
-        try {
-          consume(
-            error != null && stream.throw !== undefined
-              ? stream.throw(error)
-              : stream.return?.(),
-          );
-        } catch {
-          // Preserve the delivery result if the event source fails to close.
+        if (!sourceDone) {
+          try {
+            if (e != null && stream.throw != null) {
+              consume(stream.throw(e));
+            } else {
+              consume(stream.return?.());
+            }
+          } catch {
+            /*noop*/
+          }
         }
       });
       (async () => {
@@ -607,7 +608,9 @@ function executePreemptive(
             undefined,
             stream.next(),
           );
-          if (next === undefined) break;
+          if (next === undefined) {
+            break;
+          }
           if (next.done) {
             sourceDone = true;
             break;
@@ -936,7 +939,7 @@ class IncrementalPublisher {
           this.contributions.set(spec, states);
         }
         const stream = isStreamSpec(spec);
-        const layer = stream ? spec.itemLayer : spec.outputPlan.layerPlan;
+        const layer = stream ? spec.plan.itemLayer : spec.outputPlan.layerPlan;
         const store = stream ? spec.inputs.store : spec.parentBucket!.store;
         if (stream) spec.continuation.delivery.claim?.();
         for (const stepId of layer.collectionCopyIds) {
@@ -1123,7 +1126,7 @@ class IncrementalPublisher {
     if (held === undefined) return;
     this.holdings.delete(spec);
     const layer = isStreamSpec(spec)
-      ? spec.itemLayer
+      ? spec.plan.itemLayer
       : spec.outputPlan.layerPlan;
     for (const source of held) {
       if ("execution" in source)
@@ -1384,7 +1387,7 @@ async function processStream(
         active,
         (spec) => spec.inputs,
       )) {
-        const layer = layerSpecs[0].itemLayer;
+        const layer = layerSpecs[0].plan.itemLayer;
         const parentIndexes: number[] = [];
         const values: any[] = [];
         const flags: number[] = [];
@@ -1478,6 +1481,7 @@ async function processStream(
               asString,
               spec.nonNullItem,
               spec.replayAncestors,
+              spec.plan.itemPaths,
             );
             if (
               result === null &&

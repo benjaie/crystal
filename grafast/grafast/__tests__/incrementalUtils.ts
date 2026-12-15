@@ -64,14 +64,15 @@ export function incsig(p: readonly AsyncExecutionResult[]) {
       Record<string, { indicies: string[] }>
     >,
   };
-  const composed = new IncrementalResult();
-  const onPatch = (path: readonly (string | number)[], value: unknown) => {
+  const composed = new IncrementalResult((path, value) => {
     const pathSig = sigPath(path);
     const group = (result.patches[pathSig] ??= Object.create(null));
     const patch = (group[sigObj(value)] ??= { indicies: [] });
     patch.indicies.push(path.filter((n) => typeof n === "number").join("/"));
-  };
-  for (const payload of p) composed.apply(payload, onPatch);
+  });
+  for (const payload of p) {
+    composed.apply(payload);
+  }
   composed.assertComplete();
   for (const k in result.patches) {
     result.patches[k] = canonicalSort(result.patches[k]);

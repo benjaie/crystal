@@ -100,12 +100,14 @@ describe("queries", () => {
               if (!Array.isArray(rawResult)) return this.skip();
               if (expectedPatchPaths !== undefined) {
                 const paths: string[] = [];
-                const composed = new IncrementalResult();
-                for (const packet of rawResult)
-                  composed.apply(packet, (path, fields) => {
-                    for (const key of Object.keys(fields as object))
-                      paths.push([...path, key].join("."));
-                  });
+                const composed = new IncrementalResult((path, fields) => {
+                  for (const key of Object.keys(fields as object)) {
+                    paths.push([...path, key].join("."));
+                  }
+                });
+                for (const packet of rawResult) {
+                  composed.apply(packet);
+                }
                 composed.assertComplete();
                 expect(paths.sort()).to.deep.equal(
                   expectedPatchPaths.toSorted(),

@@ -2,10 +2,14 @@ import type { FlaggedValue } from "./error.ts";
 import type { ExecutionResultValue, PromiseOrDirect } from "./interfaces.ts";
 import { isPromiseLike } from "./utils.ts";
 
+/** @experimental */
 export type CollectionDataKey<TData> = keyof TData & string;
+/** @experimental */
 export type CollectionDataHint = "immediate" | "firstItem" | "complete";
 
+/** @experimental */
 export type CollectionDataPhase = "any" | "afterFirstPage" | "afterComplete";
+/** @experimental */
 export type CollectionMode =
   | "noPages"
   | "materializeOnly"
@@ -13,6 +17,7 @@ export type CollectionMode =
   | "streamWithReplay"
   | "streamAndMaterialize";
 
+/** @experimental */
 export interface CollectionPreparation<TData> {
   readonly mode: CollectionMode;
   readonly dataKeys: ReadonlyMap<CollectionDataKey<TData>, CollectionDataPhase>;
@@ -20,12 +25,16 @@ export interface CollectionPreparation<TData> {
   readonly maxPrefixLength: number;
 }
 
-/** The page can arrive asynchronously. Its item arrays must contain resolved values. */
+/**
+ * The page can arrive asynchronously. Its item arrays must contain resolved values.
+ * @experimental
+ */
 export type CollectionPageEntry<TItem> =
   | readonly ExecutionResultValue<TItem>[]
   | null
   | FlaggedValue<Error>;
 
+/** @experimental */
 export interface CollectionPage<TItem> {
   readonly results: readonly CollectionPageEntry<TItem>[];
   /** Called detached, at most once for this page. */
@@ -37,16 +46,19 @@ export interface CollectionPage<TItem> {
       ) => PromiseOrDirect<CollectionPage<TItem>>);
 }
 
+/** @experimental */
 export interface CollectionPageDemand {
   /** Advisory total across every list. Infinity asks to finish before dependents execute. */
   readonly targetItemCount: number | null;
 }
 
+/** @experimental */
 export interface CollectionFirstPageDemand extends CollectionPageDemand {
   /** Minimum per open list. Zero requests presence. */
   readonly requiredPrefixLength: number;
 }
 
+/** @experimental */
 export interface MaterializableCollectionSpec<
   TItem,
   TData = object,

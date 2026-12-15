@@ -54,6 +54,7 @@ import type {
   PgResourceParameter,
   PgResourceUnique,
 } from "../datasource.ts";
+import { getIdentifierUnique, isIdentifierUnique } from "../datasource.ts";
 import type { PgExecutorContext } from "../executor.ts";
 import { PgExecutor } from "../executor.ts";
 import type {
@@ -1721,7 +1722,8 @@ export class PgSelectStep<
       ) {
         return arrayOfLength(
           count,
-          key === "hasPreviousPage" && (offset ?? 0) > 0,
+          key === "hasPreviousPage" &&
+            hasPreviousPageCb(first, last, offset, false),
         );
       }
       if (key === "hasNextPage" || key === "firstItem") {
@@ -2731,10 +2733,6 @@ export class PgSelectRowsStep<
     return this.getDepOptions<PgSelectStep<TResource>>(0).step;
   }
 
-  getMeta(key: string) {
-    return this.getClassStep().getMeta(key);
-  }
-
   listItem(itemPlan: Step) {
     return this.getClassStep().listItem(itemPlan);
   }
@@ -2792,36 +2790,30 @@ function makeOrderUniqueIfPossible<
   // No need to order a unique record
   if (info.isUnique) return;
   const { resource, orders } = info;
-  const identifiers = resource.identifiers;
-  const defaultKey: PgResourceUnique | undefined = resource.uniques[0];
-  if (defaultKey === undefined) return;
-  if (orders.length === 0) {
-    for (const attribute of defaultKey.attributes)
-      orders.push({ attribute, direction: "ASC" });
-    if (identifiers.includes(defaultKey)) {
-      info.isOrderUnique = "resource";
-      return;
-    }
-  }
+  const identifier = getIdentifierUnique(resource);
+  const unique = identifier ?? getIdentifierUnique(resource, false);
+  if (unique === undefined) return;
+
   const includesAttribute = (name: string) =>
     orders.some((order) => order.attribute === name && !order.callback);
-  if (
-    orders.length > 0 &&
-    identifiers.some((key) => key.attributes.every(includesAttribute))
-  ) {
-    info.isOrderUnique = "resource";
-    return;
+  if (identifier !== undefined && orders.length > 0) {
+    // An existing total order needs no additional cursor fields.
+    for (const key of resource.uniques as readonly PgResourceUnique[]) {
+      if (
+        key.attributes.length <= orders.length &&
+        key.attributes.every(includesAttribute) &&
+        isIdentifierUnique(resource.codec, key)
+      ) {
+        info.isOrderUnique = "resource";
+        return;
+      }
+    }
   }
-  const identifier = identifiers.find((key) => key.isPrimary) ?? identifiers[0];
-  // Retain the default ordering even when it cannot safely resume a page.
-  const orderKey: PgResourceUnique | undefined =
-    identifier ?? resource.uniques[0];
-  if (orderKey == null) return;
   const direction = orders[0]?.direction ?? "ASC";
-  for (const attribute of orderKey.attributes) {
+  for (const attribute of unique.attributes) {
     if (!includesAttribute(attribute)) orders.push({ attribute, direction });
   }
-  info.isOrderUnique = identifier === undefined ? false : "resource";
+  if (identifier !== undefined) info.isOrderUnique = "resource";
 }
 
 export function pgSelect<
@@ -3374,33 +3366,10 @@ interface PgSelectQueryInfo<
 type CoreInfo<TResource extends PgResource<any, any, any, any, any, any, any>> =
   Readonly<Omit<PgSelectQueryInfo<TResource>, "placeholders" | "deferreds">>;
 
-function cursorPosition<
-  TResource extends PgResource<any, any, any, any, any, any, any>,
->(info: MutablePgSelectQueryInfo<TResource>): SQL {
-  const ordering =
-    info.orders.length === 0
-      ? sql`partition by 1`
-      : calculateOrderBySQL({
-          reverse: false,
-          orders: info.orders,
-          alias: info.alias,
-          codec: info.resource.codec,
-        });
-  return sql`row_number() over (${ordering})`;
-}
-
-/** A legacy value cursor on a collection now using positional cursors.
- * Apply its boundary after numbering, so returned positions stay absolute. */
-interface LegacyCursorWindow {
-  position: SQL;
-  conditions: SQL[];
-}
-
 interface MutablePgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     MutablePgStmtCommonQueryInfo {
-  legacyCursorWindow: LegacyCursorWindow | null;
   readonly selects: Array<SQL>;
   readonly joins: Array<PgSelectPlanJoin>;
   readonly conditions: Array<SQL>;
@@ -3420,7 +3389,6 @@ interface ResolvedPgSelectQueryInfo<
   TResource extends PgResource<any, any, any, any, any, any, any> = PgResource,
 > extends CoreInfo<TResource>,
     ResolvedPgStmtCommonQueryInfo {
-  readonly legacyCursorWindow: LegacyCursorWindow | null;
   readonly groups: ReadonlyArray<PgGroupSpec>;
   readonly havingConditions: ReadonlyArray<SQL>;
 }
@@ -3446,7 +3414,6 @@ function buildTheQueryCore<
     meta: { __proto__: null, ...rawInfo.meta },
 
     // Will be populated by applyConditionFromCursor
-    legacyCursorWindow: null,
     cursorLower: null,
     cursorUpper: null,
     cursorDigest: null,
@@ -3634,17 +3601,6 @@ function buildTheQueryCore<
         : digest;
   }
 
-  if (
-    info.cursorDigest?.startsWith("position-") &&
-    ((after != null && after[0] !== info.cursorDigest) ||
-      (before != null && before[0] !== info.cursorDigest))
-  ) {
-    info.legacyCursorWindow = {
-      position: cursorPosition(info),
-      conditions: [],
-    };
-  }
-
   if (info.cursorIndicies) {
     // PERF: calculate cursorDigest here instead?
     if (info.orders.length > 0 && !info.cursorDigest?.startsWith("position-")) {
@@ -3661,15 +3617,19 @@ function buildTheQueryCore<
               : sql`${frag}::text`,
           ),
           codec,
-          nullable: info.isOrderUnique && isNullable,
+          nullable: isNullable,
         });
       }
     } else {
       // A materialized collection without a total order uses positional cursors.
-      const position =
-        info.legacyCursorWindow?.position ?? cursorPosition(info);
+      const ordering =
+        info.orders.length === 0
+          ? sql`partition by 1`
+          : buildOrderBy(info, false).sql;
       info.cursorIndicies.push({
-        index: selectAndReturnIndex(sql`(${position})::text`),
+        index: selectAndReturnIndex(
+          sql`(row_number() over (${ordering}))::text`,
+        ),
         codec: TYPES.int,
       });
     }
@@ -4136,93 +4096,38 @@ function applyConditionFromCursor<
   if (cursorDigest == null) {
     throw new Error(`Cursor passed, but could not determine order digest.`);
   }
-  const orderCount = orders.length;
-
-  const supplied = parsedCursor.length - 1;
-  const prefix =
-    supplied > 0 && supplied < orderCount ? orders.slice(0, supplied) : orders;
   const positional =
-    parsedCursor[0] === cursorDigest && cursorDigest.startsWith("position-");
-  if (supplied > orderCount && orderCount > 0 && info.isOrderUnique === true) {
-    // Earlier releases appended the default unique even when the requested
-    // order already contained another complete identifier.
-    const legacyOrders = orders.slice();
-    const key: PgResourceUnique | undefined = info.resource.uniques[0];
-    for (const attribute of key?.attributes ?? []) {
-      if (
-        !orders.some(
-          (order) => order.attribute === attribute && !order.callback,
-        )
-      ) {
-        legacyOrders.push({ attribute, direction: orders[0].direction });
-      }
-    }
-    validateParsedCursor(
-      parsedCursor,
-      getOrderByDigest(info, legacyOrders),
-      legacyOrders.length,
-      beforeOrAfter,
-    );
-  } else {
-    const digest =
-      !positional && (prefix !== orders || cursorDigest.startsWith("position-"))
-        ? getOrderByDigest(info, prefix)
-        : cursorDigest;
-    validateParsedCursor(
-      parsedCursor,
-      digest,
-      positional ? 1 : prefix.length,
-      beforeOrAfter,
-    );
-  }
+    orders.length === 0 || cursorDigest.startsWith("position-");
+  validateParsedCursor(
+    parsedCursor,
+    cursorDigest,
+    positional ? 1 : orders.length,
+    beforeOrAfter,
+  );
 
-  if (orderCount === 0 || positional) {
-    // Natural pagination `['natural', N]`
+  if (positional) {
     const n = parsedCursor[1];
-    if (!Number.isSafeInteger(n) || n < 0)
+    if (!Number.isSafeInteger(n) || n < 0) {
       throw new SafeError("Invalid positional cursor");
-    if (info.legacyCursorWindow !== null) {
-      const { position, conditions } = info.legacyCursorWindow;
-      conditions.push(
-        sql`${position} ${beforeOrAfter === "after" ? sql`>` : sql`<`} ${sql.value(n)}::bigint`,
-      );
-    } else if (beforeOrAfter === "after") {
+    }
+    if (beforeOrAfter === "after") {
       info.cursorLower = n;
     } else {
       info.cursorUpper = n;
     }
     return;
   }
-  if (prefix !== orders || info.isOrderUnique === false) {
-    // Older cursors can omit a newly appended tie-breaker. A complete
-    // unique key with non-null components still identifies its boundary.
-    const unambiguous =
-      resultPreservesResourceKeys(info) &&
-      (info.resource.uniques as readonly PgResourceUnique[]).some(
-        (key) =>
-          key.isIdentifier !== false &&
-          key.attributes.every((attribute) =>
-            prefix.some(
-              (order, i) =>
-                order.attribute === attribute &&
-                !order.callback &&
-                parsedCursor[i + 1] != null,
-            ),
-          ),
-      );
-    if (!unambiguous) {
-      throw new SafeError(
-        `Ambiguous '${beforeOrAfter}' cursor. Restart pagination with the current ordering.`,
-      );
-    }
+  if (info.isOrderUnique === false) {
+    throw new SafeError(
+      `Can only use '${beforeOrAfter}' cursor when there is a unique defined order.`,
+    );
   }
 
-  (info.legacyCursorWindow?.conditions ?? info.conditions).push(
+  info.conditions.push(
     orderBoundary(
       info,
       beforeOrAfter,
       (i, codec) => sql`${sql.value(parsedCursor[i + 1])}::${codec.sqlType}`,
-      prefix,
     ),
   );
 }
@@ -4231,9 +4136,8 @@ function orderBoundary(
   info: ResolvedPgSelectQueryInfo | MutablePgSelectQueryInfo,
   beforeOrAfter: "before" | "after",
   boundaryValue: (index: number, codec: PgCodec) => SQL,
-  orders = info.orders,
 ): SQL {
-  const { alias, resource } = info;
+  const { alias, resource, orders } = info;
   const orderCount = orders.length;
   const orderFragmentAndCodecs = orders.map((order) =>
     getFragmentAndCodecFromOrder(alias, order, resource.codec),
@@ -4353,13 +4257,14 @@ and ${sql.indent(sql.parens(condition(i + 1)))}`}
  */
 function getOrderByDigest<
   TResource extends PgResource<any, any, any, any, any, any, any>,
->(info: MutablePgSelectQueryInfo<TResource>, orders = info.orders) {
+>(info: MutablePgSelectQueryInfo<TResource>) {
   const {
     placeholderSymbols,
     deferredSymbols,
     alias,
     resource,
     fixedPlaceholderValues,
+    orders,
   } = info;
   if (orders.length === 0) {
     return "natural";
@@ -4497,8 +4402,6 @@ function buildQueryParts<
     havingConditions: info.havingConditions,
     orderBy,
     limitAndOffset,
-    legacyCursorWindow: info.legacyCursorWindow,
-    reverse: info.shouldReverseOrder,
     pageRequirements,
     first: info.first,
     _symbolSubstitutes,
@@ -4526,30 +4429,7 @@ function buildQueryFromParts(
   const where = buildWhereOrHaving(sql`where`, whereConditions);
   const having = buildWhereOrHaving(sql`having`, havingConditions);
 
-  const window = parts.legacyCursorWindow;
-  let baseQuery: SQL;
-  if (window === null) {
-    baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
-  } else {
-    const alias = sql.identifier(Symbol("numbered"));
-    const field = (i: number) => sql`${alias}.${sql.identifier(String(i))}`;
-    const numbered = buildSelect([
-      ...selects,
-      window.position,
-      ...window.conditions,
-    ]);
-    const visible = buildSelect(
-      selects.map((_, i) => field(i)),
-      asArray,
-    );
-    const filter = buildWhereOrHaving(
-      sql`where`,
-      window.conditions.map((_, i) => field(selects.length + 1 + i)),
-    );
-    baseQuery = sql`${comment}${aliases}${visible}
-      from (${numbered}${from}${join}${where}${groupBy}${having}) as ${alias}${filter}
-      order by ${field(selects.length)} ${parts.reverse ? sql`desc` : sql`asc`}${limitAndOffset}`;
-  }
+  const baseQuery = sql`${comment}${aliases}${select}${from}${join}${where}${groupBy}${having}${orderBy}${limitAndOffset}`;
   const { pageRequirements, first } = parts;
   if (pageRequirements === null) return baseQuery;
   const { start, end, next } = pageRequirements;

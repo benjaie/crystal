@@ -14,6 +14,35 @@ import {
   MaterializableCollectionStep,
 } from "../dist/index.js";
 
+it("rejects root @stream before mutations execute or subscriptions start", async () => {
+  let calls = 0;
+  function unexpected(): never {
+    calls++;
+    throw new Error("Unexpected execution");
+  }
+  const schema = makeGrafastSchema({
+    enableDeferStream: true,
+    typeDefs: `
+      type Query { dummy: Boolean }
+      type Mutation { change: [Int] }
+      type Subscription { events: [Int] }
+    `,
+    objects: {
+      Mutation: { plans: { change: { resolve: unexpected } } },
+      Subscription: { plans: { events: { subscribe: unexpected } } },
+    },
+  });
+  for (const source of [
+    "mutation { a: change ... on Mutation { b: change @stream } }",
+    "subscription { events @stream }",
+  ]) {
+    const result = await execute({ schema, document: parse(source) });
+    assert.ok(!("next" in result));
+    assert.match(result.errors![0].message, /@stream.*root/);
+    assert.equal(calls, 0);
+  }
+});
+
 it("completes each mutation field's streamed items and nested defers before executing the next field", async () => {
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -121,23 +150,27 @@ it("projects an earlier mutation payload before the next field changes its value
       },
     },
   });
-  const source =
-    "mutation { a: change { ... @defer { version } } b: change { version } }";
-  for (const asString of [false, true]) {
-    state.version = 0;
-    serialized.length = 0;
-    const result = await execute({
-      schema,
-      document: parse(source),
-      outputDataAsString: asString,
-      resolvedPreset: resolvePreset({}),
-    });
-    assert.ok(!("next" in result));
-    assert.deepEqual(serialized, [1, 2]);
-    assert.equal(
-      asString ? result.data : JSON.stringify(result.data),
-      '{"a":{"version":1},"b":{"version":2}}',
-    );
+  for (const source of [
+    "mutation { a: change { ... @defer { version } } b: change { version } }",
+    "mutation { ... @defer { a: change { version } } ... @defer { b: change { version } } }",
+    "mutation { a: change { version } ... @defer { b: change { version } } }",
+  ]) {
+    for (const asString of [false, true]) {
+      state.version = 0;
+      serialized.length = 0;
+      const result = await execute({
+        schema,
+        document: parse(source),
+        outputDataAsString: asString,
+        resolvedPreset: resolvePreset({}),
+      });
+      assert.ok(!("next" in result));
+      assert.deepEqual(serialized, [1, 2]);
+      assert.equal(
+        asString ? result.data : JSON.stringify(result.data),
+        '{"a":{"version":1},"b":{"version":2}}',
+      );
+    }
   }
 });
 

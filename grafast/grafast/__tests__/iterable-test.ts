@@ -22,8 +22,11 @@ for (const emulated of [false, true]) {
   it(`fetches a gated iterable incrementally or in full through ${emulated ? "a resolver" : "iterable()"}`, async () => {
     let gate = Promise.withResolvers<void>();
     let second = Promise.withResolvers<void>();
+    let pulls = 0;
     async function* rows() {
+      pulls++;
       yield 1;
+      pulls++;
       second.resolve();
       await gate.promise;
       yield 2;
@@ -49,6 +52,7 @@ for (const emulated of [false, true]) {
     const output = streamed[Symbol.asyncIterator]();
     const assembled = new IncrementalResult();
     try {
+      assert.equal(pulls, 1);
       const initial = await output.next();
       assert.ok(!initial.done);
       assembled.apply(initial.value);
@@ -113,6 +117,70 @@ it("adapts both levels of a nested resolver list and locates a failed inner iter
   );
 });
 
+it("delivers ready items and carries pending reads and promised items into the next batch", async () => {
+  const gate = Promise.withResolvers<number>();
+  let pulls = 0;
+  async function* slow() {
+    pulls++;
+    yield await gate.promise;
+  }
+  function* fast() {
+    pulls++;
+    yield 1;
+    yield 2;
+    yield gate.promise;
+    yield 4;
+  }
+  const shared = fast();
+  const schema = makeGrafastSchema({
+    typeDefs:
+      "type Query { parents: [Parent!]! } type Parent { values: [Int] }",
+    enableDeferStream: true,
+    objects: {
+      Query: { plans: { parents: () => constant([0, 1, 2]) } },
+      Parent: {
+        plans: {
+          values: { resolve: (i: number) => (i === 0 ? slow() : shared) },
+        },
+      },
+    },
+  });
+  const response = await grafast({
+    schema,
+    source: "{ parents { values @stream } }",
+  });
+  assert.ok(Symbol.asyncIterator in response);
+  const iterator = response[Symbol.asyncIterator]();
+  const result = new IncrementalResult();
+  try {
+    assert.equal(pulls, 0);
+    const initial = await iterator.next();
+    assert.ok(!initial.done);
+    result.apply(initial.value);
+    while (result.data.parents[2].values.length < 2) {
+      const batch = await iterator.next();
+      assert.ok(!batch.done);
+      result.apply(batch.value);
+    }
+    assert.deepEqual(result.data.parents, [
+      { values: [] },
+      { values: [1, 2] },
+      { values: [1, 2] },
+    ]);
+    gate.resolve(3);
+    for await (const packet of response) result.apply(packet);
+    result.assertComplete();
+    assert.deepEqual(result.data.parents, [
+      { values: [3] },
+      { values: [1, 2, 3, 4] },
+      { values: [1, 2, 3, 4] },
+    ]);
+  } finally {
+    gate.resolve(3);
+    await iterator.return?.();
+  }
+});
+
 for (const rejects of [false, true]) {
   it(`closes open iterators on abort before pending reads ${rejects ? "reject" : "fulfil"}`, async () => {
     const controller = new AbortController();
@@ -136,11 +204,11 @@ for (const rejects of [false, true]) {
                     return this;
                   },
                   next() {
-                    if (i === 0) return Promise.resolve({ done: true });
                     if (first) {
                       first = false;
                       return Promise.resolve({ done: false, value: i });
                     }
+                    if (i === 0) return Promise.resolve({ done: true });
                     started.resolve();
                     return pending.promise;
                   },
@@ -172,6 +240,13 @@ for (const rejects of [false, true]) {
       assert.equal((await iterator.next()).done, false);
       const read = Promise.resolve(iterator.next()).catch(() => undefined);
       await started.promise;
+      if (rejects) {
+        // A closure alone must reach the client while the other reads are
+        // pending. Cancel without requesting another result.
+        const notice = await read;
+        assert.ok(notice && !notice.done && "completed" in notice.value);
+        assert.equal(notice.value.completed?.length, 1);
+      }
       console.error = (_message, error) => {
         cleanupErrors.push(error);
       };
@@ -236,7 +311,7 @@ for (const asyncSource of [false, true]) {
         ? { [Symbol.asyncIterator]: () => ({ next: async () => next() }) }
         : { [Symbol.iterator]: () => ({ next }) };
     }
-    for (const directive of ["", "@stream(initialCount: 1)"]) {
+    for (const directive of ["", "@stream", "@stream(initialCount: 1)"]) {
       await compareListResolver(numbers, "[Int]", directive);
     }
   });
@@ -276,7 +351,9 @@ async function compareListResolver(
     expected.apply(outcome.initialResult);
     for await (const packet of outcome.subsequentResults)
       expected.apply(packet);
-  } else expected.apply(outcome);
+  } else {
+    expected.apply({ ...outcome, hasNext: false });
+  }
   expected.assertComplete();
   const response = await grafast({
     schema,
@@ -286,7 +363,9 @@ async function compareListResolver(
   const result = new IncrementalResult();
   if (Symbol.asyncIterator in response) {
     for await (const packet of response) result.apply(packet);
-  } else result.apply(response);
+  } else {
+    result.apply({ ...response, hasNext: false });
+  }
   result.assertComplete();
   assert.deepEqual(result.data, expected.data);
   assert.deepEqual(

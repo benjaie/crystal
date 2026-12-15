@@ -352,36 +352,35 @@ export function executeBucket(
           return;
         }
         const stepOptions = finishedStep._stepOptions;
-        const list = stepOptions.walkIterable;
         if (stepOptions.subscriptionSource) {
           bucket.setResult(finishedStep, resultIndex, rawValue, flags);
           return;
         }
-        const storeList = (items: readonly any[]) => {
-          bucket.setResult(finishedStep, resultIndex, items, flags);
-        };
         if (isArray) {
           const items = resolveListArray(rawValue);
-          return isPromiseLike(items)
-            ? items.then(storeList)
-            : storeList(items);
-        }
-        if (list) {
-          if (isLegacyList(rawValue)) {
-            if (!(finishedStep instanceof GraphQLResolverStep)) {
-              warnIterableList(finishedStep);
-            }
-            return readCachedList(rawValue, requestContext.abortSignal).then(
-              storeList,
-              (e) =>
-                bucket.setResult(
-                  finishedStep,
-                  resultIndex,
-                  e,
-                  flags | FLAG_ERROR,
-                ),
+          if (isPromiseLike(items)) {
+            return items.then((values) =>
+              bucket.setResult(finishedStep, resultIndex, values, flags),
             );
           }
+          bucket.setResult(finishedStep, resultIndex, items, flags);
+          return;
+        }
+        if (stepOptions.walkIterable && isLegacyList(rawValue)) {
+          if (!(finishedStep instanceof GraphQLResolverStep)) {
+            warnIterableList(finishedStep);
+          }
+          return readCachedList(rawValue, requestContext.abortSignal).then(
+            (items) =>
+              bucket.setResult(finishedStep, resultIndex, items, flags),
+            (e) =>
+              bucket.setResult(
+                finishedStep,
+                resultIndex,
+                e,
+                flags | FLAG_ERROR,
+              ),
+          );
         }
         bucket.setResult(finishedStep, resultIndex, rawValue, flags);
       };

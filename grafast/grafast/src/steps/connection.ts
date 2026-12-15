@@ -359,8 +359,9 @@ export type StepRepresentingList<
   | Step<Maybe<readonly TItem[]>>;
 
 /**
- * Handles GraphQL cursor pagination in a standard and consistent way
- * indepdenent of data source.
+ * Handles GraphQL cursor pagination independently of the data source.
+ * The value is opaque. Use items(), nodes(), edges() or pageInfo() to select
+ * data, since each selection can be delivered independently.
  */
 export class ConnectionStep<
   TItem,
@@ -378,7 +379,7 @@ export class ConnectionStep<
     TEdgeStep,
     TCursorValue
   > = StepRepresentingList<TItem, TNodeStep, TEdgeStep, TCursorValue>,
-> extends Step<ConnectionResult<TItem> | null> {
+> extends Step<object | null> {
   static $$export = {
     moduleName: "grafast",
     exportName: "ConnectionStep",
@@ -542,9 +543,10 @@ export class ConnectionStep<
     this.setNeedsHasMore();
     const native = this._nativeCollection();
     if (native !== null) return native.get(key);
+    const $connection = this as Step<ConnectionResult<TItem> | null>;
     return this.collectionPaginationSupport?.full
-      ? lambda(this, key === "hasNextPage" ? nextPage : previousPage)
-      : access(this, key);
+      ? lambda($connection, key === "hasNextPage" ? nextPage : previousPage)
+      : access($connection, key);
   }
 
   public getFirst(): Step<number | null | undefined> | null {
@@ -1434,7 +1436,7 @@ function previousPage(result: ConnectionResult<unknown> | null) {
   return result?.hasPreviousPage;
 }
 
-class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
+class PageInfoStep extends UnbatchedStep<object> {
   static $$export = {
     moduleName: "grafast",
     exportName: "PageInfoStep",
@@ -1483,10 +1485,7 @@ class PageInfoStep extends UnbatchedStep<ConnectionResult<any>> {
       }
     }
   }
-  unbatchedExecute(
-    _extra: UnbatchedExecutionExtra,
-    _connection: ConnectionResult<any>,
-  ) {
+  unbatchedExecute(_extra: UnbatchedExecutionExtra, _connection: object) {
     return _connection;
   }
 }

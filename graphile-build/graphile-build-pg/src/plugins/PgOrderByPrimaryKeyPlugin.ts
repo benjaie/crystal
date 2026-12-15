@@ -64,8 +64,6 @@ export const PgOrderByPrimaryKeyPlugin: GraphileConfig.Plugin = {
         }
         const primaryKeyAttributes = primaryKey.attributes as string[];
 
-        const isIdentifier = resource.identifiers.includes(primaryKey);
-
         return extend(
           values,
           {
@@ -73,7 +71,7 @@ export const PgOrderByPrimaryKeyPlugin: GraphileConfig.Plugin = {
               extensions: {
                 grafast: {
                   apply: EXPORTABLE(
-                    (isIdentifier, pgOrderByNullsLast, primaryKeyAttributes) =>
+                    (pgOrderByNullsLast, primaryKeyAttributes) =>
                       ((
                         queryBuilder:
                           | PgSelectQueryBuilder
@@ -90,10 +88,9 @@ export const PgOrderByPrimaryKeyPlugin: GraphileConfig.Plugin = {
                               : null),
                           });
                         });
-                        if (isIdentifier)
-                          queryBuilder.setOrderIsUnique("resource");
+                        queryBuilder.setOrderIsUnique("resource");
                       }) as PgSelectQueryBuilderCallback,
-                    [isIdentifier, pgOrderByNullsLast, primaryKeyAttributes],
+                    [pgOrderByNullsLast, primaryKeyAttributes],
                   ),
                 },
               },
@@ -102,7 +99,7 @@ export const PgOrderByPrimaryKeyPlugin: GraphileConfig.Plugin = {
               extensions: {
                 grafast: {
                   apply: EXPORTABLE(
-                    (isIdentifier, pgOrderByNullsLast, primaryKeyAttributes) =>
+                    (pgOrderByNullsLast, primaryKeyAttributes) =>
                       ((
                         queryBuilder:
                           | PgSelectQueryBuilder
@@ -119,10 +116,9 @@ export const PgOrderByPrimaryKeyPlugin: GraphileConfig.Plugin = {
                               : null),
                           });
                         });
-                        if (isIdentifier)
-                          queryBuilder.setOrderIsUnique("resource");
+                        queryBuilder.setOrderIsUnique("resource");
                       }) as PgSelectQueryBuilderCallback,
-                    [isIdentifier, pgOrderByNullsLast, primaryKeyAttributes],
+                    [pgOrderByNullsLast, primaryKeyAttributes],
                   ),
                 },
               },

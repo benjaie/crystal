@@ -4,8 +4,11 @@ import { $$listContinuation, ArrayDelivery } from "../engine/ListDelivery.ts";
 import type { ExecutionDetails } from "../interfaces.ts";
 import { Step } from "../step.ts";
 
-/** One list-item layer consumes this prefix. Each selection still has its own
- * output plan, response path and stream label. */
+/**
+ * A single list-item layer consumes this prefix. Each selection still has its
+ * own output plan, response path and stream label.
+ * @internal
+ */
 export class __ListDeliveryStep extends Step {
   static $$export = { moduleName: "grafast", exportName: "__ListDeliveryStep" };
   isSyncAndSafe = false;

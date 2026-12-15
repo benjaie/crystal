@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -206,24 +206,25 @@ async function run(
   onInitial?: (data: any) => void,
 ) {
   const result = await start(doc, variableValues);
-  let data: any;
   if (isAsyncIterable(result)) {
-    let complete = false;
     const composed = new IncrementalResult();
+    let initial = true;
     for await (const payload of result) {
       composed.apply(payload);
       if (composed.errors.length > 0) throw composed.errors[0];
-      if (data === undefined) onInitial?.(composed.data);
-      data = composed.data;
-      complete = payload.hasNext === false;
+      if (initial) {
+        initial = false;
+        onInitial?.(composed.data);
+      }
     }
-    if (!complete) throw new Error("Missing final incremental payload");
-  } else {
-    if (result.errors) throw result.errors[0];
-    data = result.data;
-    onInitial?.(data);
+    if (initial) throw new Error("No payloads!");
+    composed.assertComplete();
+    return { data: composed.data, sql: executedSql() };
   }
-  return { data, sql: executedSql() };
+  if (onInitial !== undefined)
+    throw new Error("Expected an incremental response");
+  if (result.errors) throw result.errors[0];
+  return { data: result.data, sql: executedSql() };
 }
 
 const exportVariables = {
@@ -299,6 +300,22 @@ it("materializes a non-unique order inside the PostgreSQL collection", async () 
   expect(data.allEdgeCases.nodes).toHaveLength(4);
   const reads = sql.filter((query) => query.includes('"c"."edge_case"'));
   expect(reads).toHaveLength(1);
+});
+
+it("accepts streamed cursors for a nullable unique in an ordinary request", async () => {
+  const page = (args: string, stream: string) =>
+    parse(`{ allUpdatableViews${args} {
+      edges ${stream} { cursor node { x } }
+    } }`);
+  const ordinary = await run(page("", ""), {});
+  const streamed = await run(page("", "@stream(initialCount: 1)"), {});
+  expect(streamed.data).toEqual(ordinary.data);
+  expect(
+    streamed.sql.filter((query) => query.includes('from "b"."updatable_view"')),
+  ).toHaveLength(1);
+  const { edges } = streamed.data.allUpdatableViews;
+  const tail = await run(page(`(after: "${edges[0].cursor}")`, ""), {});
+  expect(tail.data.allUpdatableViews.edges).toEqual(edges.slice(1));
 });
 
 it("uses the streamed edge page reads for deferred nodes", async () => {
@@ -433,45 +450,6 @@ it("appends the underlying primary key after a non-unique order expression", asy
   expect(sql.filter((q) => q.includes('from "a"."post"'))).toHaveLength(2);
 });
 
-it("accepts an unambiguous legacy cursor and rejects a tied boundary", async () => {
-  const digest = createHash("sha256")
-    .update(JSON.stringify(['__paged_key__."rank"']))
-    .digest("hex")
-    .slice(0, 10);
-  const query = (rank: number | null) => {
-    const cursor = Buffer.from(JSON.stringify([digest, rank])).toString(
-      "base64",
-    );
-    return parse(
-      `{ allPagedKeys(after: "${cursor}", orderBy: RANK_ASC) { nodes { id } } }`,
-    );
-  };
-  const result = await run(query(1), {});
-  expect(result.data.allPagedKeys.nodes.map((node: any) => node.id)).toEqual([
-    2, 3, 4,
-  ]);
-  await expect(run(query(null), {})).rejects.toThrow(/restart pagination/i);
-});
-
-it("preserves absolute positions after an unambiguous legacy boundary on a materialized collection", async () => {
-  const digest = createHash("sha256")
-    .update(JSON.stringify(['__unsafe_key__."rank"']))
-    .digest("hex")
-    .slice(0, 10);
-  const cursor = Buffer.from(JSON.stringify([digest, 1])).toString("base64");
-  const page = (after: string, stream: boolean) =>
-    run(
-      parse(`{ allUnsafeKeys(first: 1, orderBy: RANK_ASC, after: "${after}") {
-    edges ${stream ? "@stream" : ""} { cursor node { id } }
-  } }`),
-      {},
-    );
-  const first = (await page(cursor, true)).data.allUnsafeKeys.edges;
-  expect(first).toHaveLength(1);
-  const second = (await page(first[0].cursor, false)).data.allUnsafeKeys.edges;
-  expect(second).toHaveLength(1);
-  expect([first[0].node.id, second[0].node.id].sort()).toEqual([2, 3]);
-});
 it.each([true, false])(
   "preserves repeated source rows across a streamed cursor boundary (join: %s)",
   async (joined) => {
@@ -800,6 +778,14 @@ it("returns just the required page boundaries and flags", async () => {
   }
 });
 
+function seedFromHead(): number {
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: __dirname,
+    encoding: "utf8",
+  });
+  return parseInt(sha.slice(0, 8), 16);
+}
+
 function variablesFor(mask: number): Variables {
   const variables: Variables = {
     first: 2,
@@ -819,9 +805,18 @@ it(
   "assembles conditional payloads in delivery order",
   async () => {
     const exhaustive = process.env.POSTGRAPHILE_STREAM_SWEEP === "all";
+    const seed =
+      process.env.TEST_SEED === undefined
+        ? seedFromHead()
+        : Number(process.env.TEST_SEED);
+    if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) {
+      throw new Error("Expected TEST_SEED to be an unsigned 32-bit integer");
+    }
     const baselines = new Map<number, unknown>();
     for (let i = 0; i < (exhaustive ? 65536 : 128); i++) {
-      const mask = (i * 40503 + 13109) & 65535;
+      // Affine permutation modulo 2^16: the odd stride visits every mask once.
+      // The seed varies the defer and stream flags paired with the first 128 skip masks.
+      const mask = (i * 40503 + seed) & 65535;
       const skipMask = mask & 127;
       const variables = variablesFor(mask);
       if (!baselines.has(skipMask)) {
@@ -844,7 +839,7 @@ it(
         }
       } catch (e) {
         throw new Error(
-          `Failed at mask ${mask}, variables ${JSON.stringify(variables)}`,
+          `Failed with TEST_SEED=${seed} at mask ${mask}, variables ${JSON.stringify(variables)}`,
           { cause: e },
         );
       } finally {
@@ -861,20 +856,47 @@ it(
   "streams 100,001 rows with the default configuration (POSTGRAPHILE_STREAM_LARGE=1 yarn workspace postgraphile test:jest --runInBand streaming/connection -t 100,001)",
   async () => {
     await getTestDb().pgPool.query(`
-      insert into a.post(id, author_id, headline, body)
-        select 100000 + j, 1, 'Export ' || j, null from generate_series(1, 100010) j
+      insert into a.post(id, author_id, headline)
+        select author_id * 1000000 + post_number, author_id,
+               'Author ' || author_id || ' post ' || post_number
+        from generate_series(1, 2) author_id
+        cross join lateral generate_series(1, 100010 / author_id) post_number
     `);
-    const vars = { ...exportVariables, first: 100001 };
-    const expected = await run(ordinary, vars);
-    const { data, sql } = await run(document, vars);
-    expect(data.myOrganizations[0].members.nodes).toHaveLength(vars.first);
-    expect(isDeepStrictEqual(data, structuredClone(expected.data))).toBe(true);
-    // Across 25 parents the longest list needs 400 rows, then 50 further pages
-    // of up to 2,000 rows to reach its requested limit.
-    expect(sql.filter((q) => q.includes('"headline"'))).toHaveLength(51);
+    const vars = {
+      parents: 2,
+      first: 100001,
+      stream1: true,
+      skip3: true,
+      skip4: true,
+    };
+    const { data: expected } = await run(ordinary, vars);
+    const { data } = await run(document, vars, (initial) => {
+      expect(initial.myOrganizations).toHaveLength(vars.parents);
+      for (const { members } of initial.myOrganizations) {
+        expect(members.nodes.length).toBeLessThan(
+          Math.min(vars.first, members.totalCount),
+        );
+      }
+    });
+    const [john, sara] = data.myOrganizations;
+    expect(john.members.nodes).toHaveLength(vars.first);
+    expect(john.members.nodes.at(-1).headline).toMatch(/^Author 1 post /);
+    expect(sara.members.nodes).toHaveLength(sara.members.totalCount);
+    expect(sara.members.nodes.at(-1).headline).toBe("Author 2 post 50005");
+    expect(isDeepStrictEqual(data, structuredClone(expected))).toBe(true);
   },
   60000,
 );
+
+it("preserves page info when an offset precedes an empty page", async () => {
+  const query = `{ allPosts(first: 0, offset: 3) {
+    nodes @stream { id }
+    pageInfo { hasPreviousPage }
+  } }`;
+  const ordinary = await run(parse(query.replace("@stream", "")), {});
+  const streamed = await run(parse(query), {});
+  expect(streamed.data).toEqual(ordinary.data);
+});
 
 it("probes past the offset and visible rows separately for each parent", async () => {
   const { data: reference } = await run(

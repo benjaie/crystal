@@ -165,7 +165,12 @@ producer must resolve every item before it supplies that page. Promises inside
 a page's item arrays are unsupported.
 
 GraphQL.js-style field resolvers can return arrays, synchronous iterables or
-async iterables at list positions, with or without `@stream`.
+async iterables at list positions, with or without `@stream`. A plan resolver can
+adapt an iterable explicitly with `iterable($source).items()`.
+
+The collection producer API (`MaterializableCollectionStep`,
+`MaterializableCollectionSpec` and related types) and the `iterable()` adapter
+are **experimental**. Expect breaking changes as we refine them.
 
 #### details.batch
 

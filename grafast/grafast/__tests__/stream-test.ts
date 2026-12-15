@@ -1126,6 +1126,36 @@ it("preserves incremental selections inside an introspection fragment", async ()
   ]);
 });
 
+it("reads the stream label from the list layer for nullable items", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs: "type Query { items: [Item] } type Item { id: Int! }",
+    objects: {
+      Query: { plans: { items: () => constant([{ id: 1 }, { id: 2 }]) } },
+    },
+    enableDeferStream: true,
+  });
+  const source = /* GraphQL */ `
+    query Items {
+      items @stream(label: "items") {
+        id
+      }
+    }
+  `;
+  const payloads = await streamToArray(await grafast({ schema, source }));
+  expect(payloads).to.deep.equal([
+    {
+      data: { items: [] },
+      pending: [{ id: "0", label: "items", path: ["items"] }],
+      hasNext: true,
+    },
+    {
+      incremental: [{ id: "0", items: [{ id: 1 }, { id: 2 }] }],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    },
+  ]);
+});
+
 it("outputs a constant returned by listItem for each initial and streamed item", async () => {
   class ConstantItemsStep extends SyncListCallbackStep<number, number[]> {
     listItem() {
@@ -1151,9 +1181,16 @@ it("outputs a constant returned by listItem for each initial and streamed item",
     await grafast({ schema, source: "{ items @stream(initialCount: 1) }" }),
   );
   expect(payloads).to.deep.equal([
-    { data: { items: [42] }, hasNext: true },
-    { path: ["items", 1], data: 42, hasNext: true },
-    { hasNext: false },
+    {
+      data: { items: [42] },
+      pending: [{ id: "0", path: ["items"] }],
+      hasNext: true,
+    },
+    {
+      incremental: [{ id: "0", items: [42] }],
+      completed: [{ id: "0" }],
+      hasNext: false,
+    },
   ]);
 });
 

@@ -22,12 +22,21 @@ import {
   SinglePageCollection,
 } from "../materializableCollection.ts";
 import { Step } from "../step.ts";
-import { arrayOfLength, consume, isPromiseLike } from "../utils.ts";
+import {
+  arrayOfLength,
+  consume,
+  isPromiseLike,
+  sudo,
+  writeableArray,
+} from "../utils.ts";
 import { __ListDeliveryStep } from "./__listDelivery.ts";
 import { AccessStep } from "./access.ts";
 import { ConstantStep } from "./constant.ts";
 
-/** Plan-time opt-in for steps that yield a single batch-wide collection. */
+/**
+ * Plan-time opt-in for steps that yield a single batch-wide collection.
+ * @experimental
+ */
 export abstract class MaterializableCollectionStep<
   TItem,
   TData = object,
@@ -43,7 +52,6 @@ export abstract class MaterializableCollectionStep<
     details: ExecutionDetails,
   ): PromiseOrDirect<MaterializableCollectionSpec<TItem, TData, TMeta>>;
   private preparation!: CollectionPreparation<TData>;
-  private selectionIds: Map<string | null, number> | undefined;
   private prefixLength = 0;
   private prefixVariables: Set<string> | undefined;
   private readers = 0;
@@ -63,35 +71,52 @@ export abstract class MaterializableCollectionStep<
   }
 
   private selection(key: string | null): Step {
-    const ids = (this.selectionIds ??= new Map());
-    const id = ids.get(key);
-    const existing =
-      id === undefined
-        ? null
-        : this.operationPlan.stepTracker.getStepById(id, true);
-    if (existing !== null) return existing;
-    const step = this.withMyLayerPlan(() =>
-      key === null ? new __MetaStep<TMeta>(this) : new __DataStep(this, key),
-    );
-    ids.set(key, step.id);
-    return step;
-  }
-
-  /** @internal Preserve accessor identity when the planner rewires a producer. */
-  _adoptSelections(original: MaterializableCollectionStep<any, any, any>) {
-    if (original.selectionIds === undefined) return;
-    if (this.selectionIds === undefined) {
-      this.selectionIds = original.selectionIds;
-    } else {
-      for (const [key, id] of original.selectionIds) {
-        const current = this.selectionIds.get(key);
-        if (
-          current === undefined ||
-          this.operationPlan.stepTracker.stepById[current] == null
-        )
-          this.selectionIds.set(key, id);
+    // The tracker rewires these dependencies when producers deduplicate.
+    // Reuse the existing selection without maintaining a second index of IDs.
+    for (const { step } of this.dependents) {
+      if (
+        key === null
+          ? step instanceof __MetaStep
+          : step instanceof __DataStep && step.key === key
+      ) {
+        return step;
       }
     }
+    return this.withMyLayerPlan(() =>
+      key === null ? new __MetaStep<TMeta>(this) : new __DataStep(this, key),
+    );
+  }
+
+  /**
+   * Keep the producer available to plan-time accessors such as ObjectStep.get().
+   * Once optimization is over, ordinary dependencies need a completed value,
+   * and only selectors should receive the executor's private positions.
+   * @internal
+   */
+  _materializeDirectDependencies() {
+    const dependents = writeableArray(this.dependents);
+    let rows: __RowsStep<unknown> | undefined;
+    // Compact in place, including the rows selection appended by items().
+    let keep = 0;
+    for (let i = 0; i < dependents.length; i++) {
+      const dependent = dependents[i];
+      if (dependent.step instanceof CollectionSelectionStep) {
+        if (keep !== i) dependents[keep] = dependent;
+        keep++;
+      } else {
+        if (rows === undefined) {
+          rows = this.withMyLayerPlan(() => this.items());
+          rows.forDirectDependencies = true;
+        }
+        writeableArray(sudo(dependent.step).dependencies)[
+          dependent.dependencyIndex
+        ] = rows;
+        writeableArray(rows.dependents).push(dependent);
+      }
+    }
+    if (rows === undefined) return false;
+    dependents.length = keep;
+    return true;
   }
 
   /** @internal */
@@ -107,6 +132,7 @@ export abstract class MaterializableCollectionStep<
     const dataKeys = new Map<CollectionDataKey<TData>, CollectionDataPhase>();
     const deferredGroups = new Map<LayerPlan, CollectionDataPhase>();
     const dataUses = new Map<__DataStep<unknown>, Set<LayerPlan>>();
+    let direct = false;
     let hasStream = false;
     let hasFull = false;
     let upfrontFull = false;
@@ -116,6 +142,7 @@ export abstract class MaterializableCollectionStep<
     const fullLists: __RowsStep<unknown>[] = [];
     for (const { step } of this.dependents) {
       if (step instanceof __RowsStep) {
+        if (step.forDirectDependencies) direct = true;
         step.deliveryStep = step.findDeliveryStep();
         if (step.deliveryStep === undefined) {
           hasFull = true;
@@ -124,14 +151,23 @@ export abstract class MaterializableCollectionStep<
         } else {
           hasStream = true;
         }
-        const path = step.layerPlan.ancestry.slice(this.layerPlan.depth + 1);
-        const repeats = path.some(
-          (layer) =>
-            layer.reason.type === "subscription" ||
-            layer.reason.type === "combined" ||
-            (layer.reason.type === "listItem" &&
-              layer.reason.stream !== undefined),
-        );
+        const { ancestry } = step.layerPlan;
+        let repeats = false;
+        let crossesMutation = false;
+        for (let i = this.layerPlan.depth + 1; i < ancestry.length; i++) {
+          const { reason } = ancestry[i];
+          if (
+            reason.type === "subscription" ||
+            reason.type === "combined" ||
+            (reason.type === "listItem" && reason.stream !== undefined)
+          ) {
+            repeats = true;
+            break;
+          }
+          if (reason.type === "mutationField") {
+            crossesMutation = true;
+          }
+        }
         readers += repeats ? Infinity : 1;
         // Directive inputs are either literals or reads of coerced operation
         // variables. A deferred target can first run long after preparation.
@@ -154,10 +190,7 @@ export abstract class MaterializableCollectionStep<
             }
           }
         }
-        if (
-          !repeats &&
-          !path.some((layer) => layer.reason.type === "mutationField")
-        ) {
+        if (!repeats && !crossesMutation) {
           if (step.deliveryStep === undefined) {
             fullLists.push(step);
           } else if (
@@ -179,16 +212,19 @@ export abstract class MaterializableCollectionStep<
           else if (step.hint === "firstItem" && !deferredGroups.has(group))
             deferredGroups.set(group, "afterFirstPage");
         }
-      } else if (!(step instanceof __MetaStep)) {
-        throw new Error(
-          `${step} depends directly on ${this}; use items(), get(key) or getMeta()`,
-        );
       }
       positions.push(step.id);
     }
-    // A deferred full list can drain the initial stream's reader after the
-    // prefix is delivered. Only group rows steps that execute once here.
-    if (initialRows !== undefined) {
+    if (direct && readers > 1) {
+      // Even streams can read the completed arrays through __ListDeliveryStep.
+      for (const { step } of this.dependents) {
+        if (step instanceof __RowsStep) step.sharedRows = "full";
+      }
+      initialRows = undefined;
+      readers = 1;
+    } else if (initialRows !== undefined) {
+      // A deferred full list can drain the initial stream's reader after the
+      // prefix is delivered. Only group rows steps that execute once here.
       for (const step of fullLists) {
         if (step.layerPlan.deferBoundaryDepth > this.layerPlan.depth) {
           initialRows.sharedRows = "stream";
@@ -254,8 +290,14 @@ export abstract class MaterializableCollectionStep<
       for (const group of waiting)
         (group.waitForCollectionIds ??= []).push(this.id);
     }
-    if (Array.from(dataKeys.values()).includes("afterFirstPage"))
-      this.prefixLength = Math.max(this.prefixLength, 1);
+    if (this.prefixLength === 0) {
+      for (const phase of dataKeys.values()) {
+        if (phase === "afterFirstPage") {
+          this.prefixLength = 1;
+          break;
+        }
+      }
+    }
     this.preparation = { mode, dataKeys, maxPrefixLength: this.prefixLength };
     if (readers > 1) {
       const layers = (this.readerLayers = new Set<number>());
@@ -459,6 +501,7 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
   }
 }
 
+/** @internal */
 export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
   protected select(execution: SelectionSource) {
     return arrayOfLength(execution.count, execution.meta);
@@ -466,19 +509,22 @@ export class __MetaStep<TMeta> extends CollectionSelectionStep<TMeta> {
 }
 
 function independentDataGroup(layer: LayerPlan, producer: LayerPlan) {
-  return (
-    layer.deferBoundaryDepth > producer.depth &&
-    layer.ancestry[layer.deferBoundaryDepth].reason.type === "defer" &&
-    !layer.ancestry
-      .slice(producer.depth + 1)
-      .some(
-        (ancestor) =>
-          ancestor.reason.type === "listItem" &&
-          ancestor.reason.stream !== undefined,
-      )
-  );
+  if (
+    layer.deferBoundaryDepth <= producer.depth ||
+    layer.ancestry[layer.deferBoundaryDepth].reason.type !== "defer"
+  ) {
+    return false;
+  }
+  for (let i = producer.depth + 1; i < layer.ancestry.length; i++) {
+    const { reason } = layer.ancestry[i];
+    if (reason.type === "listItem" && reason.stream !== undefined) {
+      return false;
+    }
+  }
+  return true;
 }
 
+/** @internal */
 export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
   hint: CollectionDataHint = "complete";
   /** Populate this selector in these buckets when its uses are all delayed. */
@@ -524,11 +570,17 @@ export class __DataStep<TValue> extends CollectionSelectionStep<TValue> {
   }
 }
 
+/** @internal */
 export class __RowsStep<TItem> extends CollectionSelectionStep<
   readonly TItem[] | null
 > {
+  forDirectDependencies = false;
   sharedRows: "stream" | "full" | null = null;
   deliveryStep: __ListDeliveryStep | undefined = undefined;
+
+  deduplicatedWith(replacement: this) {
+    if (this.forDirectDependencies) replacement.forDirectDependencies = true;
+  }
 
   /** @internal Called once after step movement and output plan optimisation. */
   findDeliveryStep() {

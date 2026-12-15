@@ -487,6 +487,15 @@ export function graphqlCollectFields(
     switch (selection.kind) {
       case "Field": {
         const field = selection;
+        if (
+          selectionSetDigest.depth === 0 &&
+          operationPlan.operation.operation !== "query" &&
+          getDirective(field, "stream") !== undefined
+        ) {
+          throw new SafeError(
+            `@stream forbidden on ${operationPlan.operation.operation} root fields`,
+          );
+        }
         const responseKey = field.alias ? field.alias.value : field.name.value;
         let groupForResponseKey = selectionSetDigest.fields.get(responseKey);
         if (groupForResponseKey === undefined) {

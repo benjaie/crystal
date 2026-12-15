@@ -538,6 +538,7 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
   let prepared: CollectionPreparation<Data> | undefined;
   let firstPage: number | undefined;
   let completed = false;
+  let failTail = false;
   const calls: string[] = [];
   const selectors = new WeakMap<Rows, Map<keyof Data, Step>>();
   class Rows extends MaterializableCollectionStep<number, Data> {
@@ -563,8 +564,12 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
           firstPage = requiredPrefixLength;
           return {
             results: [[1, 2, 3].slice(0, requiredPrefixLength)],
-            next() {
+            async next() {
+              await Promise.resolve();
               completed = true;
+              if (failTail) {
+                throw new Error("last page failed");
+              }
               return {
                 results: [[1, 2, 3].slice(requiredPrefixLength)],
                 next: false,
@@ -596,12 +601,17 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs:
-      "type Query { box: Box! } type Box { rows: [Int!]!, first: Int!, last: Int!, doubledLast: Int! }",
+      "type Query { box: Box! } type Box { rows: [Int!]!, ready: Boolean, first: Int!, last: Int!, doubledLast: Int! }",
     objects: {
       Query: { plans: { box: () => new Box() } },
       Box: {
         plans: {
           rows: ($box: Box) => $box.rows.items(),
+          ready: ($box: Box) =>
+            lambda($box.rows, () => {
+              assert.ok(completed);
+              return true;
+            }),
           first: ($box: Box) => $box.rows.select("first"),
           last: ($box: Box) => $box.rows.select("last"),
           doubledLast: ($box: Box) =>
@@ -610,9 +620,13 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
       },
     },
   });
+  const directAndStreamed = "ready rows @stream(initialCount: 1)";
   for (const [selection, mode, prefix, phases] of [
     ["first last", "noPages", 0, { first: "any", last: "any" }],
     ["rows", "materializeOnly", 0, {}],
+    ["ready", "materializeOnly", 0, {}],
+    [directAndStreamed, "materializeOnly", 1, {}],
+    ["rows @stream ... @defer { ready }", "materializeOnly", 0, {}],
     ["rows @stream alias: rows @stream(initialCount: 2)", "streamOnly", 2, {}],
     [
       "rows @stream ... @defer { alias: rows @stream(initialCount: 2) }",
@@ -662,10 +676,23 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
     });
     if (Symbol.asyncIterator in response) {
       const composed = new IncrementalResult();
-      for await (const packet of response) composed.apply(packet);
+      for await (const packet of response) {
+        composed.apply(packet);
+        if (selection === directAndStreamed && "data" in packet) {
+          assert.deepEqual(composed.data, { box: { ready: true, rows: [1] } });
+        }
+      }
       composed.assertComplete();
       assert.deepEqual(composed.errors, [], selection);
-    } else assert.deepEqual(response.errors, undefined, selection);
+      if (selection === directAndStreamed) {
+        assert.deepEqual(composed.data, {
+          box: { ready: true, rows: [1, 2, 3] },
+        });
+      }
+    } else {
+      assert.notEqual(selection, directAndStreamed);
+      assert.deepEqual(response.errors, undefined, selection);
+    }
     const options = prepared as CollectionPreparation<Data> | undefined;
     assert.ok(options, selection);
     assert.equal(options.mode, mode, selection);
@@ -674,6 +701,22 @@ it("advertises the mode, prefix ceiling and earliest keyed-data use across deliv
     assert.deepEqual(Object.fromEntries(options.dataKeys), phases, selection);
     assert.deepEqual(calls.sort(), Object.keys(phases).sort(), selection);
   }
+
+  // A failed full read reaches the direct dependent. The producer can
+  // still supply a known boundary to an independent keyed selection.
+  firstPage = undefined;
+  completed = false;
+  failTail = true;
+  const failed = await grafast({ schema, source: "{ box { ready first } }" });
+  assert.ok(!(Symbol.asyncIterator in failed));
+  assert.equal(failed.errors?.[0].message, "last page failed");
+  assert.deepEqual(
+    failed.errors?.map((e) => e.path),
+    [["box", "ready"]],
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(failed.data)), {
+    box: { ready: null, first: 1 },
+  });
 });
 
 it("finishes the sibling's lists on the same reader after stream projection stops", async () => {

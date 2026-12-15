@@ -13,7 +13,9 @@ select
   __updatable_view__."x"::text as "0",
   __updatable_view__."name" as "1",
   __updatable_view__."constant"::text as "2",
-  (not (__updatable_view__ is null))::text as "3"
+  (not (__updatable_view__ is null))::text as "3",
+  (row_number() over (
+  order by __updatable_view__."x" asc))::text as "4"
 from "b"."updatable_view" as __updatable_view__
 order by __updatable_view__."x" asc;
 
@@ -21,7 +23,9 @@ select
   __updatable_view__."x"::text as "0",
   __updatable_view__."name" as "1",
   __updatable_view__."constant"::text as "2",
-  (not (__updatable_view__ is null))::text as "3"
+  (not (__updatable_view__ is null))::text as "3",
+  (row_number() over (
+  order by __updatable_view__."constant" asc, __updatable_view__."x" asc))::text as "4"
 from "b"."updatable_view" as __updatable_view__
 order by __updatable_view__."constant" asc, __updatable_view__."x" asc;
 

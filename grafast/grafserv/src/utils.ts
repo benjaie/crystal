@@ -1,7 +1,7 @@
 import type { Readable } from "node:stream";
 
 import type { execute, GrafastExecutionArgs, subscribe } from "grafast";
-import { hookArgs, isAsyncIterable, SafeError, stripAnsi } from "grafast";
+import { hookArgs, SafeError, stripAnsi } from "grafast";
 import type { ExecutionArgs, FormattedExecutionResult } from "grafast/graphql";
 import * as graphql from "grafast/graphql";
 import type {
@@ -280,65 +280,69 @@ export function normalizeConnectionParams(
 
 export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
   async function onSubscribeWithEvent({ ctx, message }: OnSubscribeEvent) {
-    const grafastCtx: Partial<Grafast.RequestContext> = {
-      ws: {
-        request: (ctx.extra as Extra).request,
-        socket: (ctx.extra as Extra).socket,
-        connectionParams: ctx.connectionParams,
-        normalizedConnectionParams: normalizeConnectionParams(
-          ctx.connectionParams,
-        ),
-      },
-    };
-    const { grafastMiddleware } = instance;
-    const {
-      schema,
-      parseAndValidate,
-      resolvedPreset,
-      execute,
-      subscribe,
-      contextValue,
-    } = await instance.getExecutionConfig(grafastCtx);
-
-    const parsedBody = parseGraphQLJSONBody(message.payload);
-
-    if (instance.middleware) {
-      await instance.middleware.run(
-        "processGraphQLRequestBody",
-        {
-          resolvedPreset,
-          body: parsedBody,
-          graphqlWsContext: ctx,
+    try {
+      const grafastCtx: Partial<Grafast.RequestContext> = {
+        ws: {
+          request: (ctx.extra as Extra).request,
+          socket: (ctx.extra as Extra).socket,
+          connectionParams: ctx.connectionParams,
+          normalizedConnectionParams: normalizeConnectionParams(
+            ctx.connectionParams,
+          ),
         },
-        noop,
-      );
+      };
+      const { grafastMiddleware } = instance;
+      const {
+        schema,
+        parseAndValidate,
+        resolvedPreset,
+        execute,
+        subscribe,
+        contextValue,
+      } = await instance.getExecutionConfig(grafastCtx);
+
+      const parsedBody = parseGraphQLJSONBody(message.payload);
+
+      if (instance.middleware) {
+        await instance.middleware.run(
+          "processGraphQLRequestBody",
+          {
+            resolvedPreset,
+            body: parsedBody,
+            graphqlWsContext: ctx,
+          },
+          noop,
+        );
+      }
+
+      const { query, operationName, variableValues, onError, extensions } =
+        validateGraphQLBody(parsedBody);
+      const { errors, document } = parseAndValidate(query);
+      if (errors !== undefined) {
+        return errors;
+      }
+      const args: ExtendedExecutionArgs = {
+        execute,
+        subscribe,
+        schema,
+        document,
+        rootValue: null,
+        contextValue,
+        variableValues,
+        operationName,
+        onError,
+        extensions,
+        resolvedPreset,
+        requestContext: grafastCtx,
+        middleware: grafastMiddleware,
+      };
+
+      await hookArgs(args);
+
+      return args;
+    } catch (reason) {
+      return [operationError(reason)];
     }
-
-    const { query, operationName, variableValues, onError, extensions } =
-      validateGraphQLBody(parsedBody);
-    const { errors, document } = parseAndValidate(query);
-    if (errors !== undefined) {
-      return errors;
-    }
-    const args: ExtendedExecutionArgs = {
-      execute,
-      subscribe,
-      schema,
-      document,
-      rootValue: null,
-      contextValue,
-      variableValues,
-      operationName,
-      onError,
-      extensions,
-      resolvedPreset,
-      requestContext: grafastCtx,
-      middleware: grafastMiddleware,
-    };
-
-    await hookArgs(args);
-
-    return args;
   }
   async function runOperation(
     args: ExecutionArgs,
@@ -346,35 +350,7 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
   ) {
     const extended = args as ExtendedExecutionArgs;
     try {
-      const result = (await extended[method](extended)) as OperationResult;
-      if (!isAsyncIterable(result)) return result;
-      // graphql-ws routes next() failures through onError. Cancellation calls
-      // return() directly, including a fire-and-forget call after late startup.
-      const iterator = result[Symbol.asyncIterator]();
-      return {
-        [Symbol.asyncIterator]() {
-          return this;
-        },
-        next: () => iterator.next(),
-        return(value?: unknown) {
-          const closed = close(value);
-          void closed.catch(noop);
-          return closed;
-        },
-      };
-
-      async function close(value: unknown) {
-        try {
-          return (
-            (await iterator.return?.(value)) ?? {
-              done: true as const,
-              value: undefined,
-            }
-          );
-        } catch (reason) {
-          throw instance.dynamicOptions.maskError(operationError(reason));
-        }
-      }
+      return (await extended[method](extended)) as OperationResult;
     } catch (reason) {
       return { errors: [operationError(reason)] };
     }
@@ -389,14 +365,13 @@ export function makeGraphQLWSConfig(instance: GrafservBase): ServerOptions {
           payload,
         },
       };
+      if (instance.middleware == null) return onSubscribeWithEvent(event);
       try {
-        return instance.middleware != null
-          ? await instance.middleware.run(
-              "onSubscribe",
-              event,
-              onSubscribeWithEvent,
-            )
-          : await onSubscribeWithEvent(event);
+        return await instance.middleware.run(
+          "onSubscribe",
+          event,
+          onSubscribeWithEvent,
+        );
       } catch (reason) {
         return [operationError(reason)];
       }

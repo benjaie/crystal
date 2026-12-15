@@ -3,6 +3,12 @@
 `connection()` wraps a collection fetch to provide the utilities for working
 with GraphQL cursor connections.
 
+The value yielded by `connection()` is opaque. Select the data you need at
+plan time with `$connection.items()` (an alias for `$connection.nodes()`),
+`$connection.edges()` or `$connection.pageInfo()`. These selections can be
+delivered independently. For example, use `lambda($connection.items(), count)`
+to pass the list to `count`.
+
 ## Usage
 
 ```ts
