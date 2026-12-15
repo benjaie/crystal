@@ -1,8 +1,8 @@
 import { isDev } from "../dev.ts";
 import { SafeError } from "../index.ts";
 import type {
+  AwaitedExecutionResults,
   ExecutionDetails,
-  GrafastResultStreamList,
   GrafastSubscriber,
 } from "../interfaces.ts";
 import { isStep, Step } from "../step.ts";
@@ -18,7 +18,7 @@ export class ListenStep<
   TTopics extends { [topic: string]: any },
   TTopic extends keyof TTopics,
   TPayloadStep extends Step,
-> extends Step<TTopics[TTopic][]> {
+> extends Step<AsyncIterable<TTopics[TTopic]>> {
   static $$export = {
     moduleName: "grafast",
     exportName: "ListenStep",
@@ -66,12 +66,11 @@ export class ListenStep<
   execute({
     indexMap,
     values,
-    stream,
   }: ExecutionDetails<
     readonly [GrafastSubscriber<TTopics>, TTopic]
-  >): GrafastResultStreamList<TTopics[TTopic]> {
-    if (!stream) {
-      throw new Error("ListenStep must be streamed, never merely executed");
+  >): AwaitedExecutionResults<AsyncIterable<TTopics[TTopic]>> {
+    if (!this._stepOptions.subscriptionSource) {
+      throw new Error("ListenStep must supply a subscription event source");
     }
     const pubsubValue = values[this.pubsubDep as 0];
     const topicValue = values[this.topicDep as 1];

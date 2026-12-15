@@ -63,52 +63,6 @@ from "a"."post" as __post__
 order by __post__."id" asc;
 
 select
-  __edge_case__."not_null_has_default"::text as "0",
-  __edge_case__."wont_cast_easy"::text as "1",
-  "c"."edge_case_computed"(__edge_case__) as "2"
-from "c"."edge_case" as __edge_case__;
-
-select
-  ("c"."person_optional_missing_middle_1"(
-    __person__,
-    $1::"int4",
-    "c" := $2::"int4"
-  ))::text as "0",
-  ("c"."person_optional_missing_middle_1"(
-    __person__,
-    $3::"int4",
-    $4::"int4",
-    $5::"int4"
-  ))::text as "1",
-  ("c"."person_optional_missing_middle_2"(
-    __person__,
-    $6::"int4",
-    "c" := $7::"int4"
-  ))::text as "2",
-  ("c"."person_optional_missing_middle_3"(
-    __person__,
-    $8::"int4",
-    "c" := $9::"int4"
-  ))::text as "3",
-  ("c"."person_optional_missing_middle_4"(
-    __person__,
-    $10::"int4",
-    $11::"int4",
-    $12::"int4"
-  ))::text as "4",
-  ("c"."person_optional_missing_middle_5"(
-    __person__,
-    $13::"int4",
-    $14::"int4",
-    $15::"int4"
-  ))::text as "5",
-  __person__."id"::text as "6"
-from "c"."person" as __person__
-where (
-  __person__."id" = $16::"int4"
-);
-
-select
   case when (__types__."compound_type") is not distinct from null then null::text else json_build_array(
     (((__types__."compound_type")."a"))::text,
     ((__types__."compound_type")."b"),
@@ -169,6 +123,52 @@ on TRUE
 left outer join lateral (select (__types__."nullable_compound_type").*) as __frmcdc_compound_type_4
 on TRUE
 order by __types__."id" asc;
+
+select
+  __edge_case__."not_null_has_default"::text as "0",
+  __edge_case__."wont_cast_easy"::text as "1",
+  "c"."edge_case_computed"(__edge_case__) as "2"
+from "c"."edge_case" as __edge_case__;
+
+select
+  ("c"."person_optional_missing_middle_1"(
+    __person__,
+    $1::"int4",
+    "c" := $2::"int4"
+  ))::text as "0",
+  ("c"."person_optional_missing_middle_1"(
+    __person__,
+    $3::"int4",
+    $4::"int4",
+    $5::"int4"
+  ))::text as "1",
+  ("c"."person_optional_missing_middle_2"(
+    __person__,
+    $6::"int4",
+    "c" := $7::"int4"
+  ))::text as "2",
+  ("c"."person_optional_missing_middle_3"(
+    __person__,
+    $8::"int4",
+    "c" := $9::"int4"
+  ))::text as "3",
+  ("c"."person_optional_missing_middle_4"(
+    __person__,
+    $10::"int4",
+    $11::"int4",
+    $12::"int4"
+  ))::text as "4",
+  ("c"."person_optional_missing_middle_5"(
+    __person__,
+    $13::"int4",
+    $14::"int4",
+    $15::"int4"
+  ))::text as "5",
+  __person__."id"::text as "6"
+from "c"."person" as __person__
+where (
+  __person__."id" = $16::"int4"
+);
 
 select
   __person__."person_full_name" as "0",

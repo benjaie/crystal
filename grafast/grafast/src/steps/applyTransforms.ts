@@ -94,7 +94,6 @@ export class ApplyTransformsStep extends Step {
 
     const store: Bucket["store"] = new Map();
     const polymorphicPathList: (string | null)[] = [];
-    const iterators: Array<Set<AsyncIterator<any> | Iterator<any>>> = [];
     const map: Map<number, number[]> = new Map();
     let size = 0;
 
@@ -141,9 +140,6 @@ export class ApplyTransformsStep extends Step {
           newIndexes.push(newIndex);
           polymorphicPathList[newIndex] =
             bucket.polymorphicPathList[originalIndex];
-          // Copying across the iterators because we do NOT call outputBucket,
-          // so we need to ensure any streams are cleaned up.
-          iterators[newIndex] = bucket.iterators[originalIndex];
           const ev = store.get(itemStepId)!;
           if (ev.isBatch) {
             // TODO: check for error?
@@ -172,7 +168,6 @@ export class ApplyTransformsStep extends Step {
         flagUnion: bucket.flagUnion,
         polymorphicPathList,
         polymorphicType: null,
-        iterators,
       });
       await executeBucket(childBucket, extra._requestContext);
     }

@@ -8,17 +8,17 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/conditions/archived-forum-inherited-messages.defer-2"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 9, 10, 64, 65, 11, 13, 28<br />2: PgSelect[8]<br />3: PgSelectRows[14]"):::bucket
-    Bucket1("Bucket 1 (listItem)<br />Deps: 11, 28<br /><br />ROOT __Item{1}ᐸ14ᐳ[15]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 16, 11, 28<br /><br />ROOT PgSelectSingle{1}ᐸforumsᐳ[16]<br />1: <br />ᐳ: 17, 19, 25<br />2: PgSelect[20]<br />3: Connection[24]"):::bucket
-    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 24, 20, 11<br /><br />ROOT Connection{2}ᐸ20ᐳ[24]"):::bucket
-    Bucket4("Bucket 4 (defer)<br />Deps: 38, 29, 11, 24"):::bucket
-    Bucket7("Bucket 7 (listItem)<br />Deps: 38, 11<br /><br />ROOT __Item{7}ᐸ29ᐳ[34]"):::bucket
-    Bucket8("Bucket 8 (nullableBoundary)<br />Deps: 35, 11<br /><br />ROOT PgSelectSingle{7}ᐸmessagesᐳ[35]<br />1: <br />ᐳ: 37, 40<br />2: PgSelect[41]<br />3: PgSelectRows[46]<br />ᐳ: First[45], PgSelectSingle[47]"):::bucket
-    Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 36, 35, 11, 39<br /><br />ROOT Edge{7}[36]"):::bucket
-    Bucket10("Bucket 10 (nullableBoundary)<br />Deps: 47<br /><br />ROOT PgSelectSingle{8}ᐸusersᐳ[47]"):::bucket
-    Bucket11("Bucket 11 (nullableBoundary)<br />Deps: 35, 11<br /><br />ROOT PgSelectSingle{7}ᐸmessagesᐳ[35]<br />1: <br />ᐳ: 50, 52<br />2: PgSelect[53]<br />3: PgSelectRows[58]<br />ᐳ: First[57], PgSelectSingle[59]"):::bucket
-    Bucket12("Bucket 12 (nullableBoundary)<br />Deps: 59<br /><br />ROOT PgSelectSingle{11}ᐸusersᐳ[59]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 9, 10, 67, 68, 11, 13, 30<br />2: PgSelect[8]<br />3: PgSelectRows[14]"):::bucket
+    Bucket1("Bucket 1 (listItem)<br />Deps: 11, 30<br /><br />ROOT __Item{1}ᐸ14ᐳ[16]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 17, 11, 30<br /><br />ROOT PgSelectSingle{1}ᐸforumsᐳ[17]<br />1: <br />ᐳ: 18, 20, 27<br />2: PgSelect[21]<br />3: __Meta[26]<br />4: Connection[25]"):::bucket
+    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 26, 25, 21, 11<br /><br />ROOT Connection{2}ᐸ26ᐳ[25]"):::bucket
+    Bucket4("Bucket 4 (defer)<br />Deps: 21, 41, 11, 25"):::bucket
+    Bucket7("Bucket 7 (listItem)<br />Deps: 41, 11<br /><br />ROOT __Item{7}ᐸ31ᐳ[37]"):::bucket
+    Bucket8("Bucket 8 (nullableBoundary)<br />Deps: 38, 11<br /><br />ROOT PgSelectSingle{7}ᐸmessagesᐳ[38]<br />1: <br />ᐳ: 40, 43<br />2: PgSelect[44]<br />3: PgSelectRows[49]<br />ᐳ: First[48], PgSelectSingle[50]"):::bucket
+    Bucket9("Bucket 9 (nullableBoundary)<br />Deps: 39, 38, 11, 42<br /><br />ROOT Edge{7}[39]"):::bucket
+    Bucket10("Bucket 10 (nullableBoundary)<br />Deps: 50<br /><br />ROOT PgSelectSingle{8}ᐸusersᐳ[50]"):::bucket
+    Bucket11("Bucket 11 (nullableBoundary)<br />Deps: 38, 11<br /><br />ROOT PgSelectSingle{7}ᐸmessagesᐳ[38]<br />1: <br />ᐳ: 53, 55<br />2: PgSelect[56]<br />3: PgSelectRows[61]<br />ᐳ: First[60], PgSelectSingle[62]"):::bucket
+    Bucket12("Bucket 12 (nullableBoundary)<br />Deps: 62<br /><br />ROOT PgSelectSingle{11}ᐸusersᐳ[62]"):::bucket
     end
     Bucket0 --> Bucket1
     Bucket1 --> Bucket2
@@ -32,7 +32,7 @@ graph TD
 
     %% plan dependencies
     PgSelect8[["PgSelect[8∈0] ➊<br />ᐸforumsᐳ<br />More deps:<br />- Object[11]"]]:::plan
-    Lambda13{{"Lambda[13∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[ undefined, 'EXCLUSIVELY' ]ᐳ[64]"}}:::plan
+    Lambda13{{"Lambda[13∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[ undefined, 'EXCLUSIVELY' ]ᐳ[67]"}}:::plan
     Lambda13 --> PgSelect8
     Object11{{"Object[11∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ<br />Dependents: 4"}}:::plan
     Access9{{"Access[9∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
@@ -43,87 +43,89 @@ graph TD
     __Value2 --> Access10
     PgSelectRows14[["PgSelectRows[14∈0] ➊"]]:::plan
     PgSelect8 --> PgSelectRows14
-    Lambda28{{"Lambda[28∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[65]"}}:::plan
-    __Item15[/"__Item[15∈1]<br />ᐸ14ᐳ"\]:::itemplan
-    PgSelectRows14 ==> __Item15
-    PgSelectSingle16{{"PgSelectSingle[16∈1]<br />ᐸforumsᐳ"}}:::plan
-    __Item15 --> PgSelectSingle16
-    PgSelect20[["PgSelect[20∈2]<br />ᐸmessagesᐳ<br />More deps:<br />- Object[11]"]]:::plan
-    PgClassExpression19{{"PgClassExpression[19∈2]<br />ᐸ__forums__.”id”ᐳ"}}:::plan
-    PgClassExpression25{{"PgClassExpression[25∈2]<br />ᐸ__forums__...chived_at”ᐳ"}}:::plan
-    PgClassExpression19 & PgClassExpression25 & Lambda28 --> PgSelect20
-    PgClassExpression17{{"PgClassExpression[17∈2]<br />ᐸ__forums__.”name”ᐳ"}}:::plan
-    PgSelectSingle16 --> PgClassExpression17
-    PgSelectSingle16 --> PgClassExpression19
-    Connection24[["Connection[24∈2]<br />ᐸ20ᐳ"]]:::plan
-    PgSelect20 --> Connection24
-    PgSelectSingle16 --> PgClassExpression25
-    ConnectionItems29[["ConnectionItems[29∈3]"]]:::plan
-    Connection24 --> ConnectionItems29
-    Access38{{"Access[38∈3]<br />ᐸ20.cursorDetailsᐳ"}}:::plan
-    PgSelect20 --> Access38
-    Edge36{{"Edge[36∈7]"}}:::plan
-    __Item34[/"__Item[34∈7]<br />ᐸ29ᐳ"\]:::itemplan
-    PgCursor39{{"PgCursor[39∈7]"}}:::plan
-    __Item34 & PgCursor39 --> Edge36
-    __Item34 & Access38 --> PgCursor39
-    ConnectionItems29 ==> __Item34
-    PgSelectSingle35{{"PgSelectSingle[35∈7]<br />ᐸmessagesᐳ"}}:::plan
-    __Item34 --> PgSelectSingle35
-    PgSelect41[["PgSelect[41∈8]<br />ᐸusersᐳ<br />More deps:<br />- Object[11]"]]:::plan
-    PgClassExpression40{{"PgClassExpression[40∈8]<br />ᐸ__messages...author_id”ᐳ"}}:::plan
-    PgClassExpression40 --> PgSelect41
-    PgClassExpression37{{"PgClassExpression[37∈8]<br />ᐸ__messages__.”body”ᐳ"}}:::plan
-    PgSelectSingle35 --> PgClassExpression37
-    PgSelectSingle35 --> PgClassExpression40
-    First45{{"First[45∈8]"}}:::plan
-    PgSelectRows46[["PgSelectRows[46∈8]"]]:::plan
-    PgSelectRows46 --> First45
-    PgSelect41 --> PgSelectRows46
-    PgSelectSingle47{{"PgSelectSingle[47∈8]<br />ᐸusersᐳ"}}:::plan
-    First45 --> PgSelectSingle47
-    PgClassExpression49{{"PgClassExpression[49∈10]<br />ᐸ__users__.”username”ᐳ"}}:::plan
-    PgSelectSingle47 --> PgClassExpression49
-    PgClassExpression51{{"PgClassExpression[51∈10]<br />ᐸ__users__....vatar_url”ᐳ"}}:::plan
-    PgClassExpression49 o--o PgClassExpression51
-    PgSelect53[["PgSelect[53∈11]<br />ᐸusersᐳ<br />More deps:<br />- Object[11]"]]:::plan
-    PgClassExpression52{{"PgClassExpression[52∈11]<br />ᐸ__messages...author_id”ᐳ"}}:::plan
-    PgClassExpression52 --> PgSelect53
-    PgClassExpression50{{"PgClassExpression[50∈11]<br />ᐸ__messages__.”body”ᐳ"}}:::plan
-    PgClassExpression37 o--o PgClassExpression50
-    PgSelectSingle35 --> PgClassExpression52
-    First57{{"First[57∈11]"}}:::plan
-    PgSelectRows58[["PgSelectRows[58∈11]"]]:::plan
-    PgSelectRows58 --> First57
-    PgSelect53 --> PgSelectRows58
-    PgSelectSingle59{{"PgSelectSingle[59∈11]<br />ᐸusersᐳ"}}:::plan
-    First57 --> PgSelectSingle59
-    PgClassExpression60{{"PgClassExpression[60∈12]<br />ᐸ__users__.”username”ᐳ"}}:::plan
-    PgSelectSingle59 --> PgClassExpression60
-    PgClassExpression61{{"PgClassExpression[61∈12]<br />ᐸ__users__....vatar_url”ᐳ"}}:::plan
-    PgClassExpression60 o--o PgClassExpression61
+    Lambda30{{"Lambda[30∈0] ➊<br />ᐸincludeArchivedConditionᐳ<br />More deps:<br />- Constantᐸ[HIDDEN]ᐳ[68]"}}:::plan
+    __Item16[/"__Item[16∈1]<br />ᐸ14ᐳ"\]:::itemplan
+    PgSelectRows14 ==> __Item16
+    PgSelectSingle17{{"PgSelectSingle[17∈1]<br />ᐸforumsᐳ"}}:::plan
+    __Item16 --> PgSelectSingle17
+    PgSelect21[["PgSelect[21∈2]<br />ᐸmessagesᐳ<br />More deps:<br />- Object[11]"]]:::plan
+    PgClassExpression20{{"PgClassExpression[20∈2]<br />ᐸ__forums__.”id”ᐳ"}}:::plan
+    PgClassExpression27{{"PgClassExpression[27∈2]<br />ᐸ__forums__...chived_at”ᐳ"}}:::plan
+    PgClassExpression20 & PgClassExpression27 & Lambda30 --> PgSelect21
+    PgClassExpression18{{"PgClassExpression[18∈2]<br />ᐸ__forums__.”name”ᐳ"}}:::plan
+    PgSelectSingle17 --> PgClassExpression18
+    PgSelectSingle17 --> PgClassExpression20
+    Connection25[["Connection[25∈2]<br />ᐸ26ᐳ"]]:::plan
+    __Meta26[["__Meta[26∈2]"]]:::plan
+    __Meta26 --> Connection25
+    PgSelect21 --> __Meta26
+    PgSelectSingle17 --> PgClassExpression27
+    Access41{{"Access[41∈3]<br />ᐸ26.cursorDetailsᐳ"}}:::plan
+    __Meta26 --> Access41
+    __Rows31[["__Rows[31∈4]"]]:::plan
+    PgSelect21 --> __Rows31
+    Edge39{{"Edge[39∈7]"}}:::plan
+    __Item37[/"__Item[37∈7]<br />ᐸ31ᐳ"\]:::itemplan
+    PgCursor42{{"PgCursor[42∈7]"}}:::plan
+    __Item37 & PgCursor42 --> Edge39
+    __Item37 & Access41 --> PgCursor42
+    __Rows31 ==> __Item37
+    PgSelectSingle38{{"PgSelectSingle[38∈7]<br />ᐸmessagesᐳ"}}:::plan
+    __Item37 --> PgSelectSingle38
+    PgSelect44[["PgSelect[44∈8]<br />ᐸusersᐳ<br />More deps:<br />- Object[11]"]]:::plan
+    PgClassExpression43{{"PgClassExpression[43∈8]<br />ᐸ__messages...author_id”ᐳ"}}:::plan
+    PgClassExpression43 --> PgSelect44
+    PgClassExpression40{{"PgClassExpression[40∈8]<br />ᐸ__messages__.”body”ᐳ"}}:::plan
+    PgSelectSingle38 --> PgClassExpression40
+    PgSelectSingle38 --> PgClassExpression43
+    First48{{"First[48∈8]"}}:::plan
+    PgSelectRows49[["PgSelectRows[49∈8]"]]:::plan
+    PgSelectRows49 --> First48
+    PgSelect44 --> PgSelectRows49
+    PgSelectSingle50{{"PgSelectSingle[50∈8]<br />ᐸusersᐳ"}}:::plan
+    First48 --> PgSelectSingle50
+    PgClassExpression52{{"PgClassExpression[52∈10]<br />ᐸ__users__.”username”ᐳ"}}:::plan
+    PgSelectSingle50 --> PgClassExpression52
+    PgClassExpression54{{"PgClassExpression[54∈10]<br />ᐸ__users__....vatar_url”ᐳ"}}:::plan
+    PgClassExpression52 o--o PgClassExpression54
+    PgSelect56[["PgSelect[56∈11]<br />ᐸusersᐳ<br />More deps:<br />- Object[11]"]]:::plan
+    PgClassExpression55{{"PgClassExpression[55∈11]<br />ᐸ__messages...author_id”ᐳ"}}:::plan
+    PgClassExpression55 --> PgSelect56
+    PgClassExpression53{{"PgClassExpression[53∈11]<br />ᐸ__messages__.”body”ᐳ"}}:::plan
+    PgClassExpression40 o--o PgClassExpression53
+    PgSelectSingle38 --> PgClassExpression55
+    First60{{"First[60∈11]"}}:::plan
+    PgSelectRows61[["PgSelectRows[61∈11]"]]:::plan
+    PgSelectRows61 --> First60
+    PgSelect56 --> PgSelectRows61
+    PgSelectSingle62{{"PgSelectSingle[62∈11]<br />ᐸusersᐳ"}}:::plan
+    First60 --> PgSelectSingle62
+    PgClassExpression63{{"PgClassExpression[63∈12]<br />ᐸ__users__.”username”ᐳ"}}:::plan
+    PgSelectSingle62 --> PgClassExpression63
+    PgClassExpression64{{"PgClassExpression[64∈12]<br />ᐸ__users__....vatar_url”ᐳ"}}:::plan
+    PgClassExpression63 o--o PgClassExpression64
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Lambda13,PgSelectRows14,Lambda28 bucket0
+    class Bucket0,__Value2,PgSelect8,Access9,Access10,Object11,Lambda13,PgSelectRows14,Lambda30 bucket0
     classDef bucket1 stroke:#00bfff
-    class Bucket1,__Item15,PgSelectSingle16 bucket1
+    class Bucket1,__Item16,PgSelectSingle17 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,PgClassExpression17,PgClassExpression19,PgSelect20,Connection24,PgClassExpression25 bucket2
+    class Bucket2,PgClassExpression18,PgClassExpression20,PgSelect21,Connection25,__Meta26,PgClassExpression27 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,ConnectionItems29,Access38 bucket3
+    class Bucket3,Access41 bucket3
     classDef bucket4 stroke:#0000ff
-    class Bucket4 bucket4
+    class Bucket4,__Rows31 bucket4
     classDef bucket7 stroke:#808000
-    class Bucket7,__Item34,PgSelectSingle35,Edge36,PgCursor39 bucket7
+    class Bucket7,__Item37,PgSelectSingle38,Edge39,PgCursor42 bucket7
     classDef bucket8 stroke:#dda0dd
-    class Bucket8,PgClassExpression37,PgClassExpression40,PgSelect41,First45,PgSelectRows46,PgSelectSingle47 bucket8
+    class Bucket8,PgClassExpression40,PgClassExpression43,PgSelect44,First48,PgSelectRows49,PgSelectSingle50 bucket8
     classDef bucket9 stroke:#ff0000
     class Bucket9 bucket9
     classDef bucket10 stroke:#ffff00
-    class Bucket10,PgClassExpression49,PgClassExpression51 bucket10
+    class Bucket10,PgClassExpression52,PgClassExpression54 bucket10
     classDef bucket11 stroke:#00ffff
-    class Bucket11,PgClassExpression50,PgClassExpression52,PgSelect53,First57,PgSelectRows58,PgSelectSingle59 bucket11
+    class Bucket11,PgClassExpression53,PgClassExpression55,PgSelect56,First60,PgSelectRows61,PgSelectSingle62 bucket11
     classDef bucket12 stroke:#4169e1
-    class Bucket12,PgClassExpression60,PgClassExpression61 bucket12
+    class Bucket12,PgClassExpression63,PgClassExpression64 bucket12
 

@@ -1,10 +1,10 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
 import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
-import type { AsyncExecutionResult } from "graphql";
 import { it } from "mocha";
 
 import type {
+  AsyncExecutionResult,
   ExecutionDetails,
   ExecutionResults,
   PromiseOrDirect,
@@ -40,31 +40,27 @@ class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
   execute({
     indexMap,
     values: [values0],
-    stream,
   }: ExecutionDetails<[TIn]>): ExecutionResults<TOut> {
-    if (!stream) {
-      return indexMap((i) => this.callback(values0.at(i)));
-    } else {
-      return (async () => {
-        await sleep(0);
-        const { callback, setStreaming } = this;
-        return indexMap((i) => {
-          const entry = values0.at(i);
-          setStreaming(true);
+    // @ts-expect-error Exercise legacy async iterable list support.
+    return (async () => {
+      await sleep(0);
+      const { callback, setStreaming } = this;
+      return indexMap((i) => {
+        const entry = values0.at(i);
+        setStreaming(true);
 
-          return (async function* () {
-            try {
-              const data = await callback(entry);
-              for (const item of data) {
-                yield item;
-              }
-            } finally {
-              setStreaming(false);
+        return (async function* () {
+          try {
+            const data = await callback(entry);
+            for (const item of data) {
+              yield item;
             }
-          })();
-        });
-      })();
-    }
+          } finally {
+            setStreaming(false);
+          }
+        })();
+      });
+    })();
   }
 }
 

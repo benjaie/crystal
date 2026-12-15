@@ -105,7 +105,10 @@ query BestFriendDefer1 @incremental {
   }
 }
 
-query BestFriendDefer2 {
+query BestFriendDefer2
+@incremental(
+  paths: ["character.id", "character.name", "character.bestFriend"]
+) {
   character(id: 102) {
     ... @defer {
       id
@@ -142,7 +145,7 @@ query BestFriendDefer2 {
   }
 }
 
-query BestFriendDefer3 {
+query BestFriendDefer3 @incremental(paths: ["character.bestFriend"]) {
   character(id: 102) {
     id
     name
@@ -181,7 +184,8 @@ query BestFriendDefer3 {
   }
 }
 
-query BestFriendDefer4 @incremental {
+query BestFriendDefer4
+@incremental(paths: ["character", "character.bestFriend"]) {
   ... @defer {
     character(id: 102) {
       id

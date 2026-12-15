@@ -13,10 +13,6 @@ on (
 order by __measurements__."timestamp" asc, __measurements__."key" asc;
 
 select
-  (count(*))::text as "0"
-from "partitions"."measurements" as __measurements__;
-
-select
   __photo_tags__."entity_kind"::text as "0",
   __photo_tags__."entity_id" as "1",
   __photo_tags__."tag" as "2",
@@ -99,3 +95,7 @@ select
   )::text as "1"
 from "partitions"."locations" as __locations__
 order by __locations__."id" asc;
+
+select
+  (count(*))::text as "0"
+from "partitions"."measurements" as __measurements__;

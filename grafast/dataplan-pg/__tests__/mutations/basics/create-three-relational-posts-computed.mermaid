@@ -10,8 +10,8 @@ graph TD
     subgraph "Buckets for mutations/basics/create-three-relational-posts-computed"
     Bucket0("Bucket 0 (root)"):::bucket
     Bucket1("Bucket 1 (mutationField)<br />Deps: 11, 12, 2, 6, 13, 19, 209, 210, 211, 29<br /><br />1: PgSelect[8]<br />2: Access[15]<br />3: Access[16]<br />4: Object[17]<br />5: PgFromExpression[18]<br />6: PgSelect[14]<br />7: Access[21]<br />8: Access[22]<br />9: Object[23]<br />10: PgFromExpression[24]<br />11: PgSelect[20]<br />12: PgSelectRows[26]<br />ᐳ: 25, 27, 28"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 11, 209, 210, 211, 20, 2, 28, 29<br /><br />ROOT PgClassExpression{1}ᐸ__relational_posts__ᐳ[28]<br />1: 31, 39, 45<br />ᐳ: Access[57], Access[58], Object[59]<br />2: 36, 42, 48<br />ᐳ: 35, 37, 41, 43, 47, 49, 53, 54, 55, 98, 99, 100, 143, 144, 145"):::bucket
-    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 29, 54, 99, 144, 59, 55, 20, 100, 145<br /><br />ROOT Constantᐸ[HIDDEN]ᐳ[29]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 11, 209, 210, 211, 2, 20, 28, 29<br /><br />ROOT PgClassExpression{1}ᐸ__relational_posts__ᐳ[28]"):::bucket
+    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 31, 39, 45, 20, 29, 59<br /><br />ROOT Constantᐸ[HIDDEN]ᐳ[29]"):::bucket
     Bucket4("Bucket 4 (polymorphic)<br />__typename: Lambda[54]<br />Deps: 54, 59, 55, 20"):::bucket
     Bucket5("Bucket 5 (polymorphic)<br />__typename: Lambda[99]<br />Deps: 99, 59, 100, 20"):::bucket
     Bucket6("Bucket 6 (polymorphic)<br />__typename: Lambda[144]<br />Deps: 144, 59, 145, 20"):::bucket
@@ -77,41 +77,41 @@ graph TD
     Access57{{"Access[57∈2] ➊<br />ᐸ2.pgSettingsᐳ<br />More deps:<br />- __Value[2]"}}:::plan
     Access58{{"Access[58∈2] ➊<br />ᐸ2.withPgClientᐳ<br />More deps:<br />- __Value[2]"}}:::plan
     Access57 & Access58 --> Object59
-    First35{{"First[35∈2] ➊"}}:::plan
-    PgSelectRows36[["PgSelectRows[36∈2] ➊"]]:::plan
+    First35{{"First[35∈3] ➊"}}:::plan
+    PgSelectRows36[["PgSelectRows[36∈3] ➊"]]:::plan
     PgSelectRows36 --> First35
     PgSelect31 --> PgSelectRows36
-    PgSelectSingle37{{"PgSelectSingle[37∈2] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
+    PgSelectSingle37{{"PgSelectSingle[37∈3] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
     First35 --> PgSelectSingle37
-    First41{{"First[41∈2] ➊"}}:::plan
-    PgSelectRows42[["PgSelectRows[42∈2] ➊"]]:::plan
+    First41{{"First[41∈3] ➊"}}:::plan
+    PgSelectRows42[["PgSelectRows[42∈3] ➊"]]:::plan
     PgSelectRows42 --> First41
     PgSelect39 --> PgSelectRows42
-    PgSelectSingle43{{"PgSelectSingle[43∈2] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
+    PgSelectSingle43{{"PgSelectSingle[43∈3] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
     First41 --> PgSelectSingle43
-    First47{{"First[47∈2] ➊"}}:::plan
-    PgSelectRows48[["PgSelectRows[48∈2] ➊"]]:::plan
+    First47{{"First[47∈3] ➊"}}:::plan
+    PgSelectRows48[["PgSelectRows[48∈3] ➊"]]:::plan
     PgSelectRows48 --> First47
     PgSelect45 --> PgSelectRows48
-    PgSelectSingle49{{"PgSelectSingle[49∈2] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
+    PgSelectSingle49{{"PgSelectSingle[49∈3] ➊<br />ᐸrelational_itemsᐳ"}}:::plan
     First47 --> PgSelectSingle49
-    PgClassExpression53{{"PgClassExpression[53∈2] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
+    PgClassExpression53{{"PgClassExpression[53∈3] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
     PgSelectSingle37 --> PgClassExpression53
-    Lambda54{{"Lambda[54∈2] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
+    Lambda54{{"Lambda[54∈3] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
     PgClassExpression53 --> Lambda54
-    PgClassExpression55{{"PgClassExpression[55∈2] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
+    PgClassExpression55{{"PgClassExpression[55∈3] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
     PgSelectSingle37 --> PgClassExpression55
-    PgClassExpression98{{"PgClassExpression[98∈2] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
+    PgClassExpression98{{"PgClassExpression[98∈3] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
     PgSelectSingle43 --> PgClassExpression98
-    Lambda99{{"Lambda[99∈2] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
+    Lambda99{{"Lambda[99∈3] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
     PgClassExpression98 --> Lambda99
-    PgClassExpression100{{"PgClassExpression[100∈2] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
+    PgClassExpression100{{"PgClassExpression[100∈3] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
     PgSelectSingle43 --> PgClassExpression100
-    PgClassExpression143{{"PgClassExpression[143∈2] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
+    PgClassExpression143{{"PgClassExpression[143∈3] ➊<br />ᐸ__relation...s__.”type”ᐳ"}}:::plan
     PgSelectSingle49 --> PgClassExpression143
-    Lambda144{{"Lambda[144∈2] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
+    Lambda144{{"Lambda[144∈3] ➊<br />ᐸrelationalItemTypeNameFromTypeᐳ"}}:::plan
     PgClassExpression143 --> Lambda144
-    PgClassExpression145{{"PgClassExpression[145∈2] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
+    PgClassExpression145{{"PgClassExpression[145∈3] ➊<br />ᐸ__relation...ems__.”id”ᐳ"}}:::plan
     PgSelectSingle49 --> PgClassExpression145
     PgSelect56[["PgSelect[56∈7] ➊<br />ᐸrelational_topicsᐳ<br />ᐳRelationalTopic"]]:::plan
     Object59 & PgClassExpression55 --> PgSelect56
@@ -258,9 +258,9 @@ graph TD
     classDef bucket1 stroke:#00bfff
     class Bucket1,PgSelect8,PgSelect14,Access15,Access16,Object17,PgFromExpression18,PgSelect20,Access21,Access22,Object23,PgFromExpression24,First25,PgSelectRows26,PgSelectSingle27,PgClassExpression28 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,PgSelect31,First35,PgSelectRows36,PgSelectSingle37,PgSelect39,First41,PgSelectRows42,PgSelectSingle43,PgSelect45,First47,PgSelectRows48,PgSelectSingle49,PgClassExpression53,Lambda54,PgClassExpression55,Access57,Access58,Object59,PgClassExpression98,Lambda99,PgClassExpression100,PgClassExpression143,Lambda144,PgClassExpression145 bucket2
+    class Bucket2,PgSelect31,PgSelect39,PgSelect45,Access57,Access58,Object59 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3 bucket3
+    class Bucket3,First35,PgSelectRows36,PgSelectSingle37,First41,PgSelectRows42,PgSelectSingle43,First47,PgSelectRows48,PgSelectSingle49,PgClassExpression53,Lambda54,PgClassExpression55,PgClassExpression98,Lambda99,PgClassExpression100,PgClassExpression143,Lambda144,PgClassExpression145 bucket3
     classDef bucket4 stroke:#0000ff
     class Bucket4 bucket4
     classDef bucket5 stroke:#7fff00
@@ -305,9 +305,9 @@ graph TD
     PgSelect8 -.-o Access16
     PgSelect14 -.-o Access21
     PgSelect14 -.-o Access22
-    PgSelect20 -.-o PgClassExpression55
     PgSelect20 -.-o Access57
     PgSelect20 -.-o Access58
+    PgSelect20 -.-o PgClassExpression55
     PgSelect20 -.-o PgClassExpression100
     PgSelect20 -.-o PgClassExpression145
 

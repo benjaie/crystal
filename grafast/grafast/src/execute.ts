@@ -1,12 +1,9 @@
 import { EventEmitter } from "eventemitter3";
-import type {
-  AsyncExecutionResult,
-  ExecutionArgs,
-  ExecutionResult,
-} from "graphql";
+import type { ExecutionArgs, ExecutionResult } from "graphql";
 import type { PromiseOrValue } from "graphql/jsutils/PromiseOrValue.js";
 
 import { $$eventEmitter, $$extensions } from "./constants.ts";
+import type { AsyncExecutionResult } from "./incrementalResult.ts";
 import type {
   ExecuteEvent,
   ExecutionEventEmitter,

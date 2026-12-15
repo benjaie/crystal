@@ -1,6 +1,7 @@
 import "graphile-config";
 
 import type {
+  AsyncExecutionResult,
   ErrorBehavior,
   execute,
   PromiseOrDirect,
@@ -8,7 +9,6 @@ import type {
   subscribe,
 } from "grafast";
 import type {
-  AsyncExecutionResult,
   FormattedExecutionResult,
   GraphQLError,
   GraphQLFormattedError,

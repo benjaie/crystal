@@ -68,7 +68,9 @@ export const makeBaseArgs = () => {
     enableDeferStream: true,
     typeDefs: /* GraphQL */ `
       # For the tests
-      directive @incremental on QUERY | MUTATION | SUBSCRIPTION
+      directive @incremental(
+        paths: [String!]
+      ) on QUERY | MUTATION | SUBSCRIPTION
       scalar _RawJSON
       directive @variables(values: _RawJSON!) on QUERY | MUTATION | SUBSCRIPTION
       directive @expectError on QUERY | MUTATION | SUBSCRIPTION

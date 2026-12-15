@@ -399,7 +399,7 @@ const UserFilesOrderBy_PRIMARY_KEY_ASCApply = queryBuilder => {
       direction: "ASC"
     });
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const UserFilesOrderBy_PRIMARY_KEY_DESCApply = queryBuilder => {
   fileUniques_0_attributes.forEach(attributeName => {
@@ -408,21 +408,21 @@ const UserFilesOrderBy_PRIMARY_KEY_DESCApply = queryBuilder => {
       direction: "DESC"
     });
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const UserFilesOrderBy_ID_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const UserFilesOrderBy_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const UserFilesOrderBy_FILENAME_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -2199,7 +2199,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         userUniques_0_attributes.forEach(attributeName => {
@@ -2208,7 +2208,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   }

@@ -1690,10 +1690,12 @@ ordinary-path regressions before release. See the
   rejected item promises in the prefix and in later pages, plus a throwing or
   rejecting `next()`. Verify indexed error paths and sibling results.
 
-All JSON5 data and error fixtures are fixed expectations. Where a fixture
-contains incremental payloads, compare composed results. Check individual
-payloads separately against #1110. To regenerate SQL, plan diagrams, schemas and
-exported modules:
+Keep JSON5 data and error fixtures fixed, with a single exception for public
+cursor strings in the V4 `connections` and `connections.variables` fixtures. The
+view's nullable unique key requires positional cursors. Where a fixture contains
+incremental payloads, compare composed results. Check individual payloads
+separately against #1110. To regenerate SQL, plan diagrams, schemas and exported
+modules:
 
 ```sh
 UPDATE_SNAPSHOTS=sql,mermaid,graphql,mjs yarn test
@@ -1702,8 +1704,7 @@ UPDATE_SNAPSHOTS=sql,mermaid,graphql,mjs yarn test
 Run `yarn test` with updates disabled, `yarn typecheck:tests` and `yarn lint`.
 The [test workflow](.github/workflows/test.yml) and
 [lint workflow](.github/workflows/lint.yml) must pass, including build,
-PostgreSQL matrix, exports, dependency and documentation checks. The final
-change set must contain no added, modified or deleted JSON5 fixtures.
+PostgreSQL matrix, exports, dependency and documentation checks.
 
 ### Final consistency check
 

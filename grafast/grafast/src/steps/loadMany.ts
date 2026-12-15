@@ -3,10 +3,8 @@ import type {
   ConnectionOptimizedStep,
   ExecutionDetails,
 } from "../index.ts";
-import { currentFieldStreamDetails } from "../index.ts";
 import type {
   BatchKeysetEquality,
-  ExecutionDetailsStream,
   GrafastResultsList,
   Maybe,
   PromiseOrDirect,
@@ -45,8 +43,8 @@ export interface LoadManyInfo<
 export type LoadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -65,8 +63,8 @@ export type LoadManyCallback<
 export function loadManyCallback<
   TLookup,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   TShared = never,
@@ -83,8 +81,8 @@ export function loadManyCallback<
 export function loadManyLoader<
   const TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -105,14 +103,12 @@ interface LoadManyBaseParams {
 export type LoadManyAwaitedData<TData> =
   TData extends ReadonlyArray<infer TItem>
     ? ReadonlyArray<Awaited<TItem>>
-    : TData extends AsyncIterable<infer TItem>
-      ? AsyncIterable<Awaited<TItem>>
-      : TData;
+    : TData;
 
 export class LoadManyStep<
     const TLookup extends Multistep,
     TItem,
-    TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>>, // loadMany
+    TData extends Maybe<ReadonlyArray<Maybe<TItem>>>, // loadMany
     TParams extends LoadManyBaseParams = any,
     const TShared extends Multistep = never,
   >
@@ -145,11 +141,6 @@ export class LoadManyStep<
   private name: Maybe<string>;
   private keysetEquality: BatchKeysetEquality;
 
-  /** Direct field stream */
-  private _fieldMightStream: boolean;
-  /** Maybe its a connection with a `nodes @stream` or `edges @stream`. Null = unknown */
-  private _fieldMightStreamViaConnection: boolean | null = null;
-
   constructor(
     lookup: TLookup,
     loader: LoadManyLoader<
@@ -161,9 +152,7 @@ export class LoadManyStep<
     >,
   ) {
     super();
-    const $streamDetails = currentFieldStreamDetails();
-    this._fieldMightStream = $streamDetails != null && $streamDetails !== true;
-
+    this._stepOptions.walkIterable = true;
     const { load, shared, ioEquivalence, paginationSupport } = loader;
     this.name = loader.name || load.displayName || load.name;
     this.load = load;
@@ -190,24 +179,6 @@ export class LoadManyStep<
     }
   }
 
-  addStreamDetails?(
-    $streamDetails: Step<ExecutionDetailsStream | null> | null,
-  ) {
-    if ($streamDetails === null) {
-      this._fieldMightStreamViaConnection = false;
-    } else {
-      if (this._fieldMightStreamViaConnection === null) {
-        this._fieldMightStreamViaConnection = true;
-      }
-    }
-  }
-
-  private mightHaveStream() {
-    return (
-      this._fieldMightStream || this._fieldMightStreamViaConnection || false
-    );
-  }
-
   toStringMeta() {
     return this.name ?? null;
   }
@@ -221,7 +192,7 @@ export class LoadManyStep<
   listItem($item: Step) {
     return new LoadedRecordStep<
       TItem,
-      TData extends Maybe<ReadonlyArrayOrAsyncIterable<infer U>>
+      TData extends Maybe<ReadonlyArray<infer U>>
         ? U extends Maybe<TItem>
           ? U
           : never
@@ -273,14 +244,6 @@ export class LoadManyStep<
       this.paramDepIdByKey,
       (depId) => this.getDepOptions(depId).step.id,
     ));
-  }
-
-  optimize() {
-    if (this.mightHaveStream()) {
-      // TODO: prompt users to disable this if they don't need it.
-      this.cloneStreams = true;
-    }
-    return this;
   }
 
   finalize() {
@@ -376,8 +339,8 @@ export class LoadManyStep<
 export interface LoadManyLoader<
   TSpec,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends LoadManyBaseParams = LoadManyBaseParams,
   TShared extends Multistep = never,
@@ -420,8 +383,8 @@ export interface LoadManyLoader<
 export function loadMany<
   const TLookup extends Multistep,
   TItem,
-  TData extends Maybe<ReadonlyArrayOrAsyncIterable<Maybe<TItem>>> = Maybe<
-    ReadonlyArrayOrAsyncIterable<Maybe<TItem>>
+  TData extends Maybe<ReadonlyArray<Maybe<TItem>>> = Maybe<
+    ReadonlyArray<Maybe<TItem>>
   >,
   TParams extends Record<string, any> = Record<string, any>,
   const TShared extends Multistep = never,
@@ -467,7 +430,3 @@ export function loadMany<
       : loader,
   );
 }
-
-type ReadonlyArrayOrAsyncIterable<T> =
-  | ReadonlyArray<T>
-  | AsyncIterable<T, void, unknown>;

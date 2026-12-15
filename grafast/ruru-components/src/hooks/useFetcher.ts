@@ -10,13 +10,17 @@ import {
   isPromise,
 } from "@graphiql/toolkit";
 import type { GrafastPlanJSON } from "grafast";
-import type { AsyncExecutionResult, ExecutionResult } from "graphql";
+import type { ExecutionResult } from "graphql";
 import { getOperationAST, parse } from "graphql";
 import { useEffect, useMemo, useState } from "react";
 
 import type { RuruProps } from "../interfaces.ts";
 import { useStorage } from "./useStorage.ts";
 
+/** Ruru reads explain extensions and passes the rest of each wire payload through. */
+type FetcherPayload = Pick<ExecutionResult, "extensions"> & {
+  hasNext?: boolean;
+};
 export interface IExplainedOperation {
   type: string;
   title: string;
@@ -174,15 +178,15 @@ export const useFetcher = (
     const processPayload = (
       inResult:
         | ExecutionResult
-        | AsyncExecutionResult[]
-        | AsyncExecutionResult
+        | FetcherPayload[]
+        | FetcherPayload
         | null
         | undefined,
       deleteExplain = false,
     ):
       | ExecutionResult
-      | AsyncExecutionResult[]
-      | AsyncExecutionResult
+      | FetcherPayload[]
+      | FetcherPayload
       | null
       | undefined => {
       if (inResult == null) {
@@ -191,7 +195,7 @@ export const useFetcher = (
       if (Array.isArray(inResult)) {
         return inResult.map((r) =>
           processPayload(r, deleteExplain),
-        ) as AsyncExecutionResult[];
+        ) as FetcherPayload[];
       }
       // Mutable result
       const result = {
@@ -199,7 +203,7 @@ export const useFetcher = (
         ...(inResult.extensions
           ? { extensions: { ...inResult.extensions } }
           : null),
-      } as ExecutionResult | AsyncExecutionResult;
+      } as ExecutionResult | FetcherPayload;
       // Legacy PostGraphile v4 support
       const legacy = (result as any).explain as
         | Array<{ query: string; plan?: string }>

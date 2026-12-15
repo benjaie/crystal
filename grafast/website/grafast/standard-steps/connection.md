@@ -3,6 +3,12 @@
 `connection()` wraps a collection fetch to provide the utilities for working
 with GraphQL cursor connections.
 
+The value yielded by `connection()` is opaque. Select the data you need at
+plan time with `$connection.items()` (an alias for `$connection.nodes()`),
+`$connection.edges()` or `$connection.pageInfo()`. These selections can be
+delivered independently. For example, use `lambda($connection.items(), count)`
+to pass the list to `count`.
+
 ## Usage
 
 ```ts
@@ -100,7 +106,7 @@ other features is indicated via the flags:
 
   ```ts
   {
-    items: ReadonlyArray<TItem> | AsyncIterable<TItem>,
+    items: ReadonlyArray<TItem>,
     hasNextPage: boolean,
     hasPreviousPage: boolean
   }
@@ -120,8 +126,6 @@ a `PaginationParams` object containing:
 - `after: string | null` — exclusive lower bound cursor (or upper bound in
   reverse mode); `null` if no cursor was provided, or if you didn’t indicate
   support for `cursor`
-- `stream: ExecutionDetailsStream | null` — streaming hints (e.g.
-  `stream?.initialCount`)
 
 There are other properties in this object starting with `__` — these **must** be
 ignored, and may change over time. They're used internally by `connection()`.

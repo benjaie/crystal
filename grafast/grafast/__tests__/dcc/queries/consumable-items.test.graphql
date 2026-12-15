@@ -123,7 +123,15 @@ query ConsumableItemsDefer1 @incremental {
   }
 }
 
-query ConsumableItemsDefer3 {
+query ConsumableItemsDefer3
+@incremental(
+  paths: [
+    "crawler.items"
+    "crawler.items.0.contents"
+    "crawler.items.1.contents"
+    "crawler.items.2.contents"
+  ]
+) {
   crawler(id: 101) {
     id
     name
@@ -167,7 +175,16 @@ query ConsumableItemsDefer3 {
   }
 }
 
-query ConsumableItemsDefer4 @incremental {
+query ConsumableItemsDefer4
+@incremental(
+  paths: [
+    "crawler"
+    "crawler.items"
+    "crawler.items.0.contents"
+    "crawler.items.1.contents"
+    "crawler.items.2.contents"
+  ]
+) {
   ... @defer {
     crawler(id: 101) {
       id

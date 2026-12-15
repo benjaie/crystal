@@ -56,6 +56,10 @@ export class __ItemStep<TData> extends UnbatchedStep<TData> {
   }
 
   public finalize(): void {
+    if (this.layerPlan.reason.type === "listItem") {
+      // The list step originally selected by the field can have been replaced.
+      this.layerPlan.reason.parentStep._stepOptions.walkIterable = true;
+    }
     super.finalize();
     if (this.transformStepId != null) {
       this.transformStepId = this.operationPlan.dangerouslyGetStep(

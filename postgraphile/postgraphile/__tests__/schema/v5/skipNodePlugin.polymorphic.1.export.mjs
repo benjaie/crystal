@@ -4013,14 +4013,14 @@ const LogEntryOrderBy_ROW_ID_ASCApply = queryBuilder => {
     attribute: "id",
     direction: "ASC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const LogEntryOrderBy_ROW_ID_DESCApply = queryBuilder => {
   queryBuilder.orderBy({
     attribute: "id",
     direction: "DESC"
   });
-  queryBuilder.setOrderIsUnique();
+  queryBuilder.setOrderIsUnique("resource");
 };
 const LogEntryOrderBy_PERSON_ID_ASCApply = queryBuilder => {
   queryBuilder.orderBy({
@@ -20982,7 +20982,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         aws_application_first_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -20991,7 +20991,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -21024,7 +21024,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         aws_applicationsUniques_0_attributes.forEach(attributeName => {
@@ -21033,7 +21033,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply
@@ -21050,7 +21050,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         aws_application_third_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -21059,7 +21059,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       THIRD_PARTY_VULNERABILITY_ID_ASC: AwsApplicationThirdPartyVulnerabilityOrderBy_THIRD_PARTY_VULNERABILITY_ID_ASCApply,
       THIRD_PARTY_VULNERABILITY_ID_DESC: AwsApplicationThirdPartyVulnerabilityOrderBy_THIRD_PARTY_VULNERABILITY_ID_DESCApply
@@ -22290,7 +22290,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         collectionsUniques_0_attributes.forEach(attributeName => {
@@ -22299,7 +22299,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply,
@@ -22330,7 +22330,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         first_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -22339,7 +22339,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply,
@@ -22370,7 +22370,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         gcp_application_first_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -22379,7 +22379,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -22412,7 +22412,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         gcp_applicationsUniques_0_attributes.forEach(attributeName => {
@@ -22421,7 +22421,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply
@@ -22438,7 +22438,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         gcp_application_third_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -22447,7 +22447,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       THIRD_PARTY_VULNERABILITY_ID_ASC: AwsApplicationThirdPartyVulnerabilityOrderBy_THIRD_PARTY_VULNERABILITY_ID_ASCApply,
       THIRD_PARTY_VULNERABILITY_ID_DESC: AwsApplicationThirdPartyVulnerabilityOrderBy_THIRD_PARTY_VULNERABILITY_ID_DESCApply
@@ -22466,7 +22466,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         log_entriesUniques_0_attributes.forEach(attributeName => {
@@ -22475,7 +22475,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply,
@@ -22500,28 +22500,28 @@ export const enums = {
           attribute: "name",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       NAME_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "name",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ORGANIZATION_ID_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "organization_id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ORGANIZATION_ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "organization_id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_ASC(queryBuilder) {
         organizationsUniques_0_attributes.forEach(attributeName => {
@@ -22530,7 +22530,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         organizationsUniques_0_attributes.forEach(attributeName => {
@@ -22539,7 +22539,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -22550,14 +22550,14 @@ export const enums = {
           attribute: "person_id",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PERSON_ID_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "person_id",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_ASC(queryBuilder) {
         peopleUniques_0_attributes.forEach(attributeName => {
@@ -22566,7 +22566,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         peopleUniques_0_attributes.forEach(attributeName => {
@@ -22575,21 +22575,21 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       USERNAME_ASC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "username",
           direction: "ASC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       USERNAME_DESC(queryBuilder) {
         queryBuilder.orderBy({
           attribute: "username",
           direction: "DESC"
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -22602,7 +22602,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         prioritiesUniques_0_attributes.forEach(attributeName => {
@@ -22611,7 +22611,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply,
@@ -22686,7 +22686,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_checklist_itemsUniques_0_attributes.forEach(attributeName => {
@@ -22695,7 +22695,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyChecklistItemItemId");
@@ -22789,7 +22789,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_checklistsUniques_0_attributes.forEach(attributeName => {
@@ -22798,7 +22798,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyChecklistItemId");
@@ -22906,7 +22906,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_dividersUniques_0_attributes.forEach(attributeName => {
@@ -22915,7 +22915,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyDividerItemId");
@@ -22969,7 +22969,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_itemsUniques_0_attributes.forEach(attributeName => {
@@ -22978,7 +22978,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC: SingleTableItemOrderBy_ROOT_TOPIC_ID_ASCApply,
       ROOT_TOPIC_ID_DESC: SingleTableItemOrderBy_ROOT_TOPIC_ID_DESCApply,
@@ -23001,7 +23001,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
@@ -23010,7 +23010,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -23027,7 +23027,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_item_relationsUniques_0_attributes.forEach(attributeName => {
@@ -23036,7 +23036,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply
@@ -23109,7 +23109,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_postsUniques_0_attributes.forEach(attributeName => {
@@ -23118,7 +23118,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyPostItemId");
@@ -23214,7 +23214,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         relational_topicsUniques_0_attributes.forEach(attributeName => {
@@ -23223,7 +23223,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC(queryBuilder) {
         const alias = queryBuilder.singleRelation("relationalItemsByMyTopicItemId");
@@ -23277,7 +23277,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         single_table_itemsUniques_0_attributes.forEach(attributeName => {
@@ -23286,7 +23286,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROOT_TOPIC_ID_ASC: SingleTableItemOrderBy_ROOT_TOPIC_ID_ASCApply,
       ROOT_TOPIC_ID_DESC: SingleTableItemOrderBy_ROOT_TOPIC_ID_DESCApply,
@@ -23309,7 +23309,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         single_table_item_relation_composite_pksUniques_0_attributes.forEach(attributeName => {
@@ -23318,7 +23318,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       }
     }
   },
@@ -23335,7 +23335,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         single_table_item_relationsUniques_0_attributes.forEach(attributeName => {
@@ -23344,7 +23344,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply
@@ -23363,7 +23363,7 @@ export const enums = {
             direction: "ASC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       PRIMARY_KEY_DESC(queryBuilder) {
         third_party_vulnerabilitiesUniques_0_attributes.forEach(attributeName => {
@@ -23372,7 +23372,7 @@ export const enums = {
             direction: "DESC"
           });
         });
-        queryBuilder.setOrderIsUnique();
+        queryBuilder.setOrderIsUnique("resource");
       },
       ROW_ID_ASC: LogEntryOrderBy_ROW_ID_ASCApply,
       ROW_ID_DESC: LogEntryOrderBy_ROW_ID_DESCApply,

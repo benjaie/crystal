@@ -8,19 +8,19 @@ graph TD
     classDef bucket fill:#f6f6f6,color:#000,stroke-width:2px,text-align:left
 
     subgraph "Buckets for queries/v4/network_types"
-    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 6, 11, 12, 106, 107, 108, 7, 13, 15, 17, 22, 24, 29<br />2: 10, 19, 26, 34, 39, 44<br />ᐳ: Access[65], Access[68], Access[71]<br />3: 14, 21, 28, 36, 41, 46<br />ᐳ: 35, 37, 38, 40, 42, 43, 45, 47, 48<br />4: 49, 52, 55<br />ᐳ: 64, 66, 67, 69, 70, 72, 73, 74, 75, 76, 77, 78"):::bucket
-    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 14, 65, 49, 38, 66, 74<br /><br />ROOT Connectionᐸ10ᐳ[14]"):::bucket
-    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 21, 68, 52, 43, 69, 76<br /><br />ROOT Connectionᐸ19ᐳ[21]"):::bucket
-    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 28, 71, 55, 48, 72, 78<br /><br />ROOT Connectionᐸ26ᐳ[28]"):::bucket
-    Bucket7("Bucket 7 (listItem)<br />Deps: 65<br /><br />ROOT __Item{7}ᐸ49ᐳ[58]"):::bucket
-    Bucket8("Bucket 8 (listItem)<br />Deps: 68<br /><br />ROOT __Item{8}ᐸ52ᐳ[60]"):::bucket
-    Bucket9("Bucket 9 (listItem)<br />Deps: 71<br /><br />ROOT __Item{9}ᐸ55ᐳ[62]"):::bucket
-    Bucket10("Bucket 10 (nullableBoundary)<br />Deps: 58, 59, 86<br /><br />ROOT Edge{7}[59]"):::bucket
-    Bucket11("Bucket 11 (nullableBoundary)<br />Deps: 60, 61, 88<br /><br />ROOT Edge{8}[61]"):::bucket
-    Bucket12("Bucket 12 (nullableBoundary)<br />Deps: 62, 63, 90<br /><br />ROOT Edge{9}[63]"):::bucket
-    Bucket13("Bucket 13 (nullableBoundary)<br />Deps: 91<br /><br />ROOT PgSelectSingle{10}ᐸnetworkᐳ[91]"):::bucket
-    Bucket14("Bucket 14 (nullableBoundary)<br />Deps: 92<br /><br />ROOT PgSelectSingle{11}ᐸnetworkᐳ[92]"):::bucket
-    Bucket15("Bucket 15 (nullableBoundary)<br />Deps: 93<br /><br />ROOT PgSelectSingle{12}ᐸnetworkᐳ[93]"):::bucket
+    Bucket0("Bucket 0 (root)<br /><br />1: <br />ᐳ: 6, 11, 12, 112, 113, 114, 7, 13, 16, 18, 24, 26, 32<br />2: 10, 20, 28, 37, 42, 47<br />3: 15, 23, 31, 70, 73, 76, 79, 81, 83, 85, 86, 87, 88, 89, 90<br />ᐳ: 71, 72, 74, 75, 77, 78, 80, 82, 84<br />4: 14, 22, 30"):::bucket
+    Bucket1("Bucket 1 (nullableBoundary)<br />Deps: 14, 37, 10, 71, 72, 80, 85, 88<br /><br />ROOT Connectionᐸ15ᐳ[14]"):::bucket
+    Bucket2("Bucket 2 (nullableBoundary)<br />Deps: 22, 42, 20, 74, 75, 82, 86, 89<br /><br />ROOT Connectionᐸ23ᐳ[22]"):::bucket
+    Bucket3("Bucket 3 (nullableBoundary)<br />Deps: 30, 47, 28, 77, 78, 84, 87, 90<br /><br />ROOT Connectionᐸ31ᐳ[30]"):::bucket
+    Bucket7("Bucket 7 (listItem)<br />Deps: 71<br /><br />ROOT __Item{7}ᐸ52ᐳ[64]"):::bucket
+    Bucket8("Bucket 8 (listItem)<br />Deps: 74<br /><br />ROOT __Item{8}ᐸ55ᐳ[66]"):::bucket
+    Bucket9("Bucket 9 (listItem)<br />Deps: 77<br /><br />ROOT __Item{9}ᐸ58ᐳ[68]"):::bucket
+    Bucket10("Bucket 10 (nullableBoundary)<br />Deps: 64, 65, 92<br /><br />ROOT Edge{7}[65]"):::bucket
+    Bucket11("Bucket 11 (nullableBoundary)<br />Deps: 66, 67, 94<br /><br />ROOT Edge{8}[67]"):::bucket
+    Bucket12("Bucket 12 (nullableBoundary)<br />Deps: 68, 69, 96<br /><br />ROOT Edge{9}[69]"):::bucket
+    Bucket13("Bucket 13 (nullableBoundary)<br />Deps: 97<br /><br />ROOT PgSelectSingle{10}ᐸnetworkᐳ[97]"):::bucket
+    Bucket14("Bucket 14 (nullableBoundary)<br />Deps: 98<br /><br />ROOT PgSelectSingle{11}ᐸnetworkᐳ[98]"):::bucket
+    Bucket15("Bucket 15 (nullableBoundary)<br />Deps: 99<br /><br />ROOT PgSelectSingle{12}ᐸnetworkᐳ[99]"):::bucket
     end
     Bucket0 --> Bucket1 & Bucket2 & Bucket3
     Bucket1 --> Bucket7
@@ -34,153 +34,168 @@ graph TD
     Bucket12 --> Bucket15
 
     %% plan dependencies
-    __InputObject7{{"__InputObject[7∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'192.168.0.0'ᐳ[106]"}}:::plan
-    PgSelect10[["PgSelect[10∈0] ➊<br />ᐸnetwork+1ᐳ"]]:::plan
+    __InputObject7{{"__InputObject[7∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'192.168.0.0'ᐳ[112]"}}:::plan
+    PgSelect10[["PgSelect[10∈0] ➊<br />ᐸnetwork+1ᐳ<br />Dependents: 6"]]:::plan
     Object13{{"Object[13∈0] ➊<br />ᐸ{pgSettings,withPgClient}ᐳ"}}:::plan
-    ApplyInput15{{"ApplyInput[15∈0] ➊"}}:::plan
-    Object13 & ApplyInput15 --> PgSelect10
+    ApplyInput16{{"ApplyInput[16∈0] ➊"}}:::plan
+    Object13 & ApplyInput16 --> PgSelect10
     Access11{{"Access[11∈0] ➊<br />ᐸ2.pgSettingsᐳ"}}:::plan
     Access12{{"Access[12∈0] ➊<br />ᐸ2.withPgClientᐳ"}}:::plan
     Access11 & Access12 --> Object13
-    __InputObject17{{"__InputObject[17∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'192.168.0.0/16'ᐳ[107]"}}:::plan
-    PgSelect19[["PgSelect[19∈0] ➊<br />ᐸnetwork+1ᐳ"]]:::plan
-    ApplyInput22{{"ApplyInput[22∈0] ➊"}}:::plan
-    Object13 & ApplyInput22 --> PgSelect19
-    __InputObject24{{"__InputObject[24∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'08:00:2b:01:02:03'ᐳ[108]"}}:::plan
-    PgSelect26[["PgSelect[26∈0] ➊<br />ᐸnetwork+1ᐳ"]]:::plan
-    ApplyInput29{{"ApplyInput[29∈0] ➊"}}:::plan
-    Object13 & ApplyInput29 --> PgSelect26
-    PgSelect34[["PgSelect[34∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
-    Object13 & ApplyInput15 --> PgSelect34
-    PgSelect39[["PgSelect[39∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
-    Object13 & ApplyInput22 --> PgSelect39
-    PgSelect44[["PgSelect[44∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
-    Object13 & ApplyInput29 --> PgSelect44
+    __InputObject18{{"__InputObject[18∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'192.168.0.0/16'ᐳ[113]"}}:::plan
+    PgSelect20[["PgSelect[20∈0] ➊<br />ᐸnetwork+1ᐳ<br />Dependents: 6"]]:::plan
+    ApplyInput24{{"ApplyInput[24∈0] ➊"}}:::plan
+    Object13 & ApplyInput24 --> PgSelect20
+    __InputObject26{{"__InputObject[26∈0] ➊<br />More deps:<br />- Constantᐸundefinedᐳ[6]<br />- Constantᐸ'08:00:2b:01:02:03'ᐳ[114]"}}:::plan
+    PgSelect28[["PgSelect[28∈0] ➊<br />ᐸnetwork+1ᐳ<br />Dependents: 6"]]:::plan
+    ApplyInput32{{"ApplyInput[32∈0] ➊"}}:::plan
+    Object13 & ApplyInput32 --> PgSelect28
+    PgSelect37[["PgSelect[37∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
+    Object13 & ApplyInput16 --> PgSelect37
+    PgSelect42[["PgSelect[42∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
+    Object13 & ApplyInput24 --> PgSelect42
+    PgSelect47[["PgSelect[47∈0] ➊<br />ᐸnetwork(aggregate)ᐳ"]]:::plan
+    Object13 & ApplyInput32 --> PgSelect47
     __Value2["__Value[2∈0] ➊<br />ᐸcontextᐳ"]:::plan
     __Value2 --> Access11
     __Value2 --> Access12
-    Connection14[["Connection[14∈0] ➊<br />ᐸ10ᐳ<br />Dependents: 4"]]:::plan
-    PgSelect10 --> Connection14
-    __InputObject7 --> ApplyInput15
-    Connection21[["Connection[21∈0] ➊<br />ᐸ19ᐳ<br />Dependents: 4"]]:::plan
-    PgSelect19 --> Connection21
-    __InputObject17 --> ApplyInput22
-    Connection28[["Connection[28∈0] ➊<br />ᐸ26ᐳ<br />Dependents: 4"]]:::plan
-    PgSelect26 --> Connection28
-    __InputObject24 --> ApplyInput29
-    First35{{"First[35∈0] ➊"}}:::plan
-    PgSelectRows36[["PgSelectRows[36∈0] ➊"]]:::plan
-    PgSelectRows36 --> First35
-    PgSelect34 --> PgSelectRows36
-    PgSelectSingle37{{"PgSelectSingle[37∈0] ➊<br />ᐸnetworkᐳ"}}:::plan
-    First35 --> PgSelectSingle37
-    First40{{"First[40∈0] ➊"}}:::plan
-    PgSelectRows41[["PgSelectRows[41∈0] ➊"]]:::plan
-    PgSelectRows41 --> First40
-    PgSelect39 --> PgSelectRows41
-    PgSelectSingle42{{"PgSelectSingle[42∈0] ➊<br />ᐸnetworkᐳ"}}:::plan
-    First40 --> PgSelectSingle42
-    First45{{"First[45∈0] ➊"}}:::plan
-    PgSelectRows46[["PgSelectRows[46∈0] ➊"]]:::plan
-    PgSelectRows46 --> First45
-    PgSelect44 --> PgSelectRows46
-    PgSelectSingle47{{"PgSelectSingle[47∈0] ➊<br />ᐸnetworkᐳ"}}:::plan
-    First45 --> PgSelectSingle47
-    ConnectionItems49[["ConnectionItems[49∈0] ➊<br />Dependents: 3<br />More deps:<br />- Connection[14]"]]:::plan
-    ConnectionItems52[["ConnectionItems[52∈0] ➊<br />Dependents: 3<br />More deps:<br />- Connection[21]"]]:::plan
-    ConnectionItems55[["ConnectionItems[55∈0] ➊<br />Dependents: 3<br />More deps:<br />- Connection[28]"]]:::plan
-    First64{{"First[64∈0] ➊<br />More deps:<br />- ConnectionItems[49]"}}:::plan
-    Access65{{"Access[65∈0] ➊<br />ᐸ10.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
-    PgSelect10 --> Access65
-    First67{{"First[67∈0] ➊<br />More deps:<br />- ConnectionItems[52]"}}:::plan
-    Access68{{"Access[68∈0] ➊<br />ᐸ19.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
-    PgSelect19 --> Access68
-    First70{{"First[70∈0] ➊<br />More deps:<br />- ConnectionItems[55]"}}:::plan
-    Access71{{"Access[71∈0] ➊<br />ᐸ26.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
-    PgSelect26 --> Access71
-    Last73{{"Last[73∈0] ➊<br />More deps:<br />- ConnectionItems[49]"}}:::plan
-    Last75{{"Last[75∈0] ➊<br />More deps:<br />- ConnectionItems[52]"}}:::plan
-    Last77{{"Last[77∈0] ➊<br />More deps:<br />- ConnectionItems[55]"}}:::plan
-    PageInfo31{{"PageInfo[31∈1] ➊<br />More deps:<br />- Connection[14]"}}:::plan
-    Access79{{"Access[79∈1] ➊<br />ᐸ14.hasNextPageᐳ<br />More deps:<br />- Connection[14]"}}:::plan
-    Access82{{"Access[82∈1] ➊<br />ᐸ14.hasPreviousPageᐳ<br />More deps:<br />- Connection[14]"}}:::plan
-    PageInfo32{{"PageInfo[32∈2] ➊<br />More deps:<br />- Connection[21]"}}:::plan
-    Access80{{"Access[80∈2] ➊<br />ᐸ21.hasNextPageᐳ<br />More deps:<br />- Connection[21]"}}:::plan
-    Access83{{"Access[83∈2] ➊<br />ᐸ21.hasPreviousPageᐳ<br />More deps:<br />- Connection[21]"}}:::plan
-    PageInfo33{{"PageInfo[33∈3] ➊<br />More deps:<br />- Connection[28]"}}:::plan
-    Access81{{"Access[81∈3] ➊<br />ᐸ28.hasNextPageᐳ<br />More deps:<br />- Connection[28]"}}:::plan
-    Access84{{"Access[84∈3] ➊<br />ᐸ28.hasPreviousPageᐳ<br />More deps:<br />- Connection[28]"}}:::plan
-    Edge59{{"Edge[59∈7]"}}:::plan
-    __Item58[/"__Item[58∈7]<br />ᐸ49ᐳ<br />More deps:<br />- ConnectionItems[49]"\]:::itemplan
-    PgCursor86{{"PgCursor[86∈7]<br />More deps:<br />- Access[65]"}}:::plan
-    __Item58 & PgCursor86 --> Edge59
-    __Item58 --> PgCursor86
-    Edge61{{"Edge[61∈8]"}}:::plan
-    __Item60[/"__Item[60∈8]<br />ᐸ52ᐳ<br />More deps:<br />- ConnectionItems[52]"\]:::itemplan
-    PgCursor88{{"PgCursor[88∈8]<br />More deps:<br />- Access[68]"}}:::plan
-    __Item60 & PgCursor88 --> Edge61
-    __Item60 --> PgCursor88
-    Edge63{{"Edge[63∈9]"}}:::plan
-    __Item62[/"__Item[62∈9]<br />ᐸ55ᐳ<br />More deps:<br />- ConnectionItems[55]"\]:::itemplan
-    PgCursor90{{"PgCursor[90∈9]<br />More deps:<br />- Access[71]"}}:::plan
-    __Item62 & PgCursor90 --> Edge63
-    __Item62 --> PgCursor90
-    PgSelectSingle91{{"PgSelectSingle[91∈10]<br />ᐸnetworkᐳ"}}:::plan
-    __Item58 --> PgSelectSingle91
-    PgSelectSingle92{{"PgSelectSingle[92∈11]<br />ᐸnetworkᐳ"}}:::plan
-    __Item60 --> PgSelectSingle92
-    PgSelectSingle93{{"PgSelectSingle[93∈12]<br />ᐸnetworkᐳ"}}:::plan
-    __Item62 --> PgSelectSingle93
-    PgClassExpression94{{"PgClassExpression[94∈13]<br />ᐸ__network__.”id”ᐳ"}}:::plan
-    PgSelectSingle91 --> PgClassExpression94
-    PgClassExpression97{{"PgClassExpression[97∈13]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
-    PgClassExpression94 o--o PgClassExpression97
-    PgClassExpression100{{"PgClassExpression[100∈13]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
-    PgClassExpression97 o--o PgClassExpression100
-    PgClassExpression103{{"PgClassExpression[103∈13]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    Connection14[["Connection[14∈0] ➊<br />ᐸ15ᐳ"]]:::plan
+    __Meta15[["__Meta[15∈0] ➊<br />More deps:<br />- PgSelect[10]"]]:::plan
+    __Meta15 --> Connection14
+    __InputObject7 --> ApplyInput16
+    Connection22[["Connection[22∈0] ➊<br />ᐸ23ᐳ"]]:::plan
+    __Meta23[["__Meta[23∈0] ➊<br />More deps:<br />- PgSelect[20]"]]:::plan
+    __Meta23 --> Connection22
+    __InputObject18 --> ApplyInput24
+    Connection30[["Connection[30∈0] ➊<br />ᐸ31ᐳ"]]:::plan
+    __Meta31[["__Meta[31∈0] ➊<br />More deps:<br />- PgSelect[28]"]]:::plan
+    __Meta31 --> Connection30
+    __InputObject26 --> ApplyInput32
+    __Data70[["__Data[70∈0] ➊<br />ᐸfirstItemᐳ<br />More deps:<br />- PgSelect[10]"]]:::plan
+    Access71{{"Access[71∈0] ➊<br />ᐸ15.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
+    __Meta15 --> Access71
+    __Data73[["__Data[73∈0] ➊<br />ᐸfirstItemᐳ<br />More deps:<br />- PgSelect[20]"]]:::plan
+    Access74{{"Access[74∈0] ➊<br />ᐸ23.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
+    __Meta23 --> Access74
+    __Data76[["__Data[76∈0] ➊<br />ᐸfirstItemᐳ<br />More deps:<br />- PgSelect[28]"]]:::plan
+    Access77{{"Access[77∈0] ➊<br />ᐸ31.cursorDetailsᐳ<br />Dependents: 3"}}:::plan
+    __Meta31 --> Access77
+    __Data79[["__Data[79∈0] ➊<br />ᐸlastItemᐳ<br />More deps:<br />- PgSelect[10]"]]:::plan
+    __Data81[["__Data[81∈0] ➊<br />ᐸlastItemᐳ<br />More deps:<br />- PgSelect[20]"]]:::plan
+    __Data83[["__Data[83∈0] ➊<br />ᐸlastItemᐳ<br />More deps:<br />- PgSelect[28]"]]:::plan
+    __Data85[["__Data[85∈0] ➊<br />ᐸhasNextPageᐳ<br />More deps:<br />- PgSelect[10]"]]:::plan
+    __Data86[["__Data[86∈0] ➊<br />ᐸhasNextPageᐳ<br />More deps:<br />- PgSelect[20]"]]:::plan
+    __Data87[["__Data[87∈0] ➊<br />ᐸhasNextPageᐳ<br />More deps:<br />- PgSelect[28]"]]:::plan
+    __Data88[["__Data[88∈0] ➊<br />ᐸhasPreviousPageᐳ<br />More deps:<br />- PgSelect[10]"]]:::plan
+    __Data89[["__Data[89∈0] ➊<br />ᐸhasPreviousPageᐳ<br />More deps:<br />- PgSelect[20]"]]:::plan
+    __Data90[["__Data[90∈0] ➊<br />ᐸhasPreviousPageᐳ<br />More deps:<br />- PgSelect[28]"]]:::plan
+    PageInfo34{{"PageInfo[34∈1] ➊"}}:::plan
+    Connection14 --> PageInfo34
+    First38{{"First[38∈1] ➊"}}:::plan
+    PgSelectRows39[["PgSelectRows[39∈1] ➊"]]:::plan
+    PgSelectRows39 --> First38
+    PgSelect37 --> PgSelectRows39
+    PgSelectSingle40{{"PgSelectSingle[40∈1] ➊<br />ᐸnetworkᐳ"}}:::plan
+    First38 --> PgSelectSingle40
+    PgClassExpression41{{"PgClassExpression[41∈1] ➊<br />ᐸcount(*)ᐳ"}}:::plan
+    PgSelectSingle40 --> PgClassExpression41
+    __Rows52[["__Rows[52∈1] ➊<br />More deps:<br />- PgSelect[10]"]]:::plan
+    PageInfo35{{"PageInfo[35∈2] ➊"}}:::plan
+    Connection22 --> PageInfo35
+    First43{{"First[43∈2] ➊"}}:::plan
+    PgSelectRows44[["PgSelectRows[44∈2] ➊"]]:::plan
+    PgSelectRows44 --> First43
+    PgSelect42 --> PgSelectRows44
+    PgSelectSingle45{{"PgSelectSingle[45∈2] ➊<br />ᐸnetworkᐳ"}}:::plan
+    First43 --> PgSelectSingle45
+    PgClassExpression46{{"PgClassExpression[46∈2] ➊<br />ᐸcount(*)ᐳ"}}:::plan
+    PgSelectSingle45 --> PgClassExpression46
+    __Rows55[["__Rows[55∈2] ➊<br />More deps:<br />- PgSelect[20]"]]:::plan
+    PageInfo36{{"PageInfo[36∈3] ➊"}}:::plan
+    Connection30 --> PageInfo36
+    First48{{"First[48∈3] ➊"}}:::plan
+    PgSelectRows49[["PgSelectRows[49∈3] ➊"]]:::plan
+    PgSelectRows49 --> First48
+    PgSelect47 --> PgSelectRows49
+    PgSelectSingle50{{"PgSelectSingle[50∈3] ➊<br />ᐸnetworkᐳ"}}:::plan
+    First48 --> PgSelectSingle50
+    PgClassExpression51{{"PgClassExpression[51∈3] ➊<br />ᐸcount(*)ᐳ"}}:::plan
+    PgSelectSingle50 --> PgClassExpression51
+    __Rows58[["__Rows[58∈3] ➊<br />More deps:<br />- PgSelect[28]"]]:::plan
+    Edge65{{"Edge[65∈7]"}}:::plan
+    __Item64[/"__Item[64∈7]<br />ᐸ52ᐳ"\]:::itemplan
+    PgCursor92{{"PgCursor[92∈7]<br />More deps:<br />- Access[71]"}}:::plan
+    __Item64 & PgCursor92 --> Edge65
+    __Item64 --> PgCursor92
+    __Rows52 ==> __Item64
+    Edge67{{"Edge[67∈8]"}}:::plan
+    __Item66[/"__Item[66∈8]<br />ᐸ55ᐳ"\]:::itemplan
+    PgCursor94{{"PgCursor[94∈8]<br />More deps:<br />- Access[74]"}}:::plan
+    __Item66 & PgCursor94 --> Edge67
+    __Item66 --> PgCursor94
+    __Rows55 ==> __Item66
+    Edge69{{"Edge[69∈9]"}}:::plan
+    __Item68[/"__Item[68∈9]<br />ᐸ58ᐳ"\]:::itemplan
+    PgCursor96{{"PgCursor[96∈9]<br />More deps:<br />- Access[77]"}}:::plan
+    __Item68 & PgCursor96 --> Edge69
+    __Item68 --> PgCursor96
+    __Rows58 ==> __Item68
+    PgSelectSingle97{{"PgSelectSingle[97∈10]<br />ᐸnetworkᐳ"}}:::plan
+    __Item64 --> PgSelectSingle97
+    PgSelectSingle98{{"PgSelectSingle[98∈11]<br />ᐸnetworkᐳ"}}:::plan
+    __Item66 --> PgSelectSingle98
+    PgSelectSingle99{{"PgSelectSingle[99∈12]<br />ᐸnetworkᐳ"}}:::plan
+    __Item68 --> PgSelectSingle99
+    PgClassExpression100{{"PgClassExpression[100∈13]<br />ᐸ__network__.”id”ᐳ"}}:::plan
+    PgSelectSingle97 --> PgClassExpression100
+    PgClassExpression103{{"PgClassExpression[103∈13]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
     PgClassExpression100 o--o PgClassExpression103
-    PgClassExpression95{{"PgClassExpression[95∈14]<br />ᐸ__network__.”id”ᐳ"}}:::plan
-    PgSelectSingle92 --> PgClassExpression95
-    PgClassExpression98{{"PgClassExpression[98∈14]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
-    PgClassExpression95 o--o PgClassExpression98
-    PgClassExpression101{{"PgClassExpression[101∈14]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
-    PgClassExpression98 o--o PgClassExpression101
-    PgClassExpression104{{"PgClassExpression[104∈14]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    PgClassExpression106{{"PgClassExpression[106∈13]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
+    PgClassExpression103 o--o PgClassExpression106
+    PgClassExpression109{{"PgClassExpression[109∈13]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    PgClassExpression106 o--o PgClassExpression109
+    PgClassExpression101{{"PgClassExpression[101∈14]<br />ᐸ__network__.”id”ᐳ"}}:::plan
+    PgSelectSingle98 --> PgClassExpression101
+    PgClassExpression104{{"PgClassExpression[104∈14]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
     PgClassExpression101 o--o PgClassExpression104
-    PgClassExpression96{{"PgClassExpression[96∈15]<br />ᐸ__network__.”id”ᐳ"}}:::plan
-    PgSelectSingle93 --> PgClassExpression96
-    PgClassExpression99{{"PgClassExpression[99∈15]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
-    PgClassExpression96 o--o PgClassExpression99
-    PgClassExpression102{{"PgClassExpression[102∈15]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
-    PgClassExpression99 o--o PgClassExpression102
-    PgClassExpression105{{"PgClassExpression[105∈15]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    PgClassExpression107{{"PgClassExpression[107∈14]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
+    PgClassExpression104 o--o PgClassExpression107
+    PgClassExpression110{{"PgClassExpression[110∈14]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    PgClassExpression107 o--o PgClassExpression110
+    PgClassExpression102{{"PgClassExpression[102∈15]<br />ᐸ__network__.”id”ᐳ"}}:::plan
+    PgSelectSingle99 --> PgClassExpression102
+    PgClassExpression105{{"PgClassExpression[105∈15]<br />ᐸ__network__.”inet”ᐳ"}}:::plan
     PgClassExpression102 o--o PgClassExpression105
+    PgClassExpression108{{"PgClassExpression[108∈15]<br />ᐸ__network__.”cidr”ᐳ"}}:::plan
+    PgClassExpression105 o--o PgClassExpression108
+    PgClassExpression111{{"PgClassExpression[111∈15]<br />ᐸ__network__.”macaddr”ᐳ"}}:::plan
+    PgClassExpression108 o--o PgClassExpression111
 
     %% define steps
     classDef bucket0 stroke:#696969
-    class Bucket0,__Value2,__InputObject7,PgSelect10,Access11,Access12,Object13,Connection14,ApplyInput15,__InputObject17,PgSelect19,Connection21,ApplyInput22,__InputObject24,PgSelect26,Connection28,ApplyInput29,PgSelect34,First35,PgSelectRows36,PgSelectSingle37,PgSelect39,First40,PgSelectRows41,PgSelectSingle42,PgSelect44,First45,PgSelectRows46,PgSelectSingle47,ConnectionItems49,ConnectionItems52,ConnectionItems55,First64,Access65,First67,Access68,First70,Access71,Last73,Last75,Last77 bucket0
+    class Bucket0,__Value2,__InputObject7,PgSelect10,Access11,Access12,Object13,Connection14,__Meta15,ApplyInput16,__InputObject18,PgSelect20,Connection22,__Meta23,ApplyInput24,__InputObject26,PgSelect28,Connection30,__Meta31,ApplyInput32,PgSelect37,PgSelect42,PgSelect47,__Data70,Access71,__Data73,Access74,__Data76,Access77,__Data79,__Data81,__Data83,__Data85,__Data86,__Data87,__Data88,__Data89,__Data90 bucket0
     classDef bucket1 stroke:#00bfff
-    class Bucket1,PageInfo31,Access79,Access82 bucket1
+    class Bucket1,PageInfo34,First38,PgSelectRows39,PgSelectSingle40,PgClassExpression41,__Rows52 bucket1
     classDef bucket2 stroke:#7f007f
-    class Bucket2,PageInfo32,Access80,Access83 bucket2
+    class Bucket2,PageInfo35,First43,PgSelectRows44,PgSelectSingle45,PgClassExpression46,__Rows55 bucket2
     classDef bucket3 stroke:#ffa500
-    class Bucket3,PageInfo33,Access81,Access84 bucket3
+    class Bucket3,PageInfo36,First48,PgSelectRows49,PgSelectSingle50,PgClassExpression51,__Rows58 bucket3
     classDef bucket7 stroke:#808000
-    class Bucket7,__Item58,Edge59,PgCursor86 bucket7
+    class Bucket7,__Item64,Edge65,PgCursor92 bucket7
     classDef bucket8 stroke:#dda0dd
-    class Bucket8,__Item60,Edge61,PgCursor88 bucket8
+    class Bucket8,__Item66,Edge67,PgCursor94 bucket8
     classDef bucket9 stroke:#ff0000
-    class Bucket9,__Item62,Edge63,PgCursor90 bucket9
+    class Bucket9,__Item68,Edge69,PgCursor96 bucket9
     classDef bucket10 stroke:#ffff00
-    class Bucket10,PgSelectSingle91 bucket10
+    class Bucket10,PgSelectSingle97 bucket10
     classDef bucket11 stroke:#00ffff
-    class Bucket11,PgSelectSingle92 bucket11
+    class Bucket11,PgSelectSingle98 bucket11
     classDef bucket12 stroke:#4169e1
-    class Bucket12,PgSelectSingle93 bucket12
+    class Bucket12,PgSelectSingle99 bucket12
     classDef bucket13 stroke:#3cb371
-    class Bucket13,PgClassExpression94,PgClassExpression97,PgClassExpression100,PgClassExpression103 bucket13
+    class Bucket13,PgClassExpression100,PgClassExpression103,PgClassExpression106,PgClassExpression109 bucket13
     classDef bucket14 stroke:#a52a2a
-    class Bucket14,PgClassExpression95,PgClassExpression98,PgClassExpression101,PgClassExpression104 bucket14
+    class Bucket14,PgClassExpression101,PgClassExpression104,PgClassExpression107,PgClassExpression110 bucket14
     classDef bucket15 stroke:#ff00ff
-    class Bucket15,PgClassExpression96,PgClassExpression99,PgClassExpression102,PgClassExpression105 bucket15
+    class Bucket15,PgClassExpression102,PgClassExpression105,PgClassExpression108,PgClassExpression111 bucket15
 

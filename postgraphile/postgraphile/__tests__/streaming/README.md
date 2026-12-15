@@ -14,10 +14,10 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 ```
 
 - The default suite exercises all 128 skip patterns. The seed determines which
-  defer pattern accompanies each. CI and local runs use the first 8 hex digits
-  of the tested commit SHA as the seed. To replay a CI sample on a different
-  checkout, prefix the test command with `TEST_SEED=<printed number>` using the
-  decimal value from the CI log.
+  defer and stream pattern accompanies each. CI and local runs use the first 8
+  hex digits of the tested commit SHA as the seed. To replay a CI sample on a
+  different checkout, prefix the test command with `TEST_SEED=<printed number>`
+  using the decimal value from the CI log.
 - CI also runs the 100,001-row export with the default configuration. To run
   just that test locally, use the command in its name.
 
@@ -26,7 +26,22 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
   ```
 
 - Set `POSTGRAPHILE_STREAM_SWEEP=all` when running the suite to exercise all
-  16,384 combinations at `first: 2`. Failures report the variables and mask.
+  65,536 combinations at `first: 2`. Failures report the variables and mask.
+
+The SQL assertions distinguish a page shared by two streamed lists from a page
+whose edges are needed upfront. They also check the fetch size, batching of
+small sibling pages, and which rows are read when only page metadata is needed.
+The
+[archived forum fixture](../../../../grafast/dataplan-pg/__tests__/queries/conditions/archived-forum-inherited-messages.stream-6.test.graphql)
+covers a deferred count independent of the streamed page.
+
+## Checking PostgreSQL page reads
+
+The [small-page export](../queries/v4/streamLoads.test.graphql) applies the
+user's offset on the first read and checks the resume keys on the next 3 reads.
+A metadata-only lookahead can independently skip to the boundary. For multiple
+parents the query applies that offset inside each parent's lateral select. In
+the single-parent case the ordered select can do it directly.
 
 ## Ordinary query benchmark
 

@@ -1,4 +1,5 @@
 import { $$deepDepSkip } from "../constants.ts";
+import { flagError } from "../error.ts";
 import type {
   ExecutionDetails,
   GrafastResultsList,
@@ -31,8 +32,11 @@ export class LastStep<TData> extends Step<Maybe<TData>> {
   allowMultipleOptimizations = true;
   unbatchedExecute?: typeof unbatchedExecute;
 
+  private readonly isArray: boolean;
+
   constructor(parentPlan: StepRepresentingList<TData>, isArray = true) {
     super();
+    this.isArray = isArray;
     this.addDependency(itemsOrStep(parentPlan));
     if (isArray) {
       this.unbatchedExecute = unbatchedExecute;
@@ -55,15 +59,13 @@ export class LastStep<TData> extends Step<Maybe<TData>> {
       const val = values0.at(i);
       if (val == null) return val;
       if (Array.isArray(val)) return val[val.length - 1];
-      // Iterable? Return the last entry
-      return (async () => {
-        let last: any = undefined;
-        for await (const e of val) {
-          last = e;
-        }
-        return last;
-      })();
+      return flagError(new Error("Expected an array for list items."));
     });
+  }
+
+  finalize() {
+    if (!this.isArray) this.dependencies[0]._stepOptions.walkIterable = true;
+    super.finalize();
   }
 
   deduplicate(peers: LastStep<TData>[]): LastStep<TData>[] {
@@ -86,8 +88,7 @@ export class LastStep<TData> extends Step<Maybe<TData>> {
  *
  * @param plan - the list plan
  * @param array - set this true if the plan represents an array (or
- * null/undefined) - i.e. it' won't be an (async) iterable - to enable greater
- * optimization
+ * null/undefined). False enables the legacy async iterable fallback.
  */
 export function last<TData>(
   plan: StepRepresentingList<TData>,

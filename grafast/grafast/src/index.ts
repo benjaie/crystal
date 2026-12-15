@@ -5,7 +5,6 @@ import debugFactory from "debug";
 import type { MiddlewareHandlers } from "graphile-config";
 import type {
   DocumentNode,
-  ExecutionResult,
   GraphQLError,
   OperationDefinitionNode,
 } from "graphql";
@@ -60,7 +59,7 @@ import {
 import { isDev, noop } from "./dev.ts";
 import { defaultPlanResolver } from "./engine/lib/defaultPlanResolver.ts";
 import {
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   isUnaryStep,
 } from "./engine/lib/withGlobalLayerPlan.ts";
 import { OperationPlan } from "./engine/OperationPlan.ts";
@@ -94,7 +93,6 @@ import type {
   ExecuteEvent,
   ExecuteStepEvent,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEventEmitter,
   ExecutionEventMap,
   ExecutionExtra,
@@ -112,7 +110,6 @@ import type {
   GrafastInputFieldConfig,
   GrafastPlanJSON,
   GrafastResultsList,
-  GrafastResultStreamList,
   GrafastSubscriber,
   GrafastTimeouts,
   GrafastValuesList,
@@ -132,7 +129,6 @@ import type {
   ScalarInputPlanResolver,
   ScalarPlanResolver,
   StepOptimizeOptions,
-  StepStreamOptions,
   Thunk,
   TypedEventEmitter,
   UnaryExecutionValue,
@@ -227,6 +223,8 @@ import {
   inhibitOnEmpty,
   inhibitOnNull,
   isModifier,
+  iterable,
+  IterableStep,
   lambda,
   LambdaStep,
   last,
@@ -338,7 +336,6 @@ export type {
   EventCallback,
   EventMapKey,
   ExecutionDetails,
-  ExecutionDetailsStream,
   ExecutionEventEmitter,
   ExecutionEventMap,
   ExecutionExtra,
@@ -361,7 +358,6 @@ export type {
   GrafastObjectType,
   GrafastPlanJSON,
   GrafastResultsList,
-  GrafastResultStreamList,
   GrafastSchemaConfig,
   GrafastSubscriber,
   GrafastValuesList,
@@ -408,7 +404,6 @@ export type {
   SetterCapable,
   StepOptimizeOptions,
   StepRepresentingList,
-  StepStreamOptions,
   Thunk,
   TypedEventEmitter,
   UnaryExecutionValue,
@@ -460,7 +455,6 @@ export {
   consume,
   context,
   createObjectAndApplyChildren,
-  currentFieldStreamDetails,
   debugPlans,
   DEFAULT_ACCEPT_FLAGS,
   defaultPlanResolver,
@@ -496,6 +490,7 @@ export {
   inhibitOnNull,
   inputObjectFieldSpec,
   inspect,
+  isCurrentFieldStreamed,
   isDev,
   isExecutableStep,
   isListCapableStep,
@@ -506,6 +501,8 @@ export {
   isSafeError,
   isStep,
   isUnaryStep,
+  iterable,
+  IterableStep,
   lambda,
   LambdaStep,
   last,
@@ -579,8 +576,34 @@ export {
   variableValues,
 };
 export { defineBatchExecutor };
-
+export type {
+  AsyncExecutionResult,
+  CompletedResult,
+  IncrementalResult,
+  InitialIncrementalExecutionResult,
+  PendingResult,
+  SubsequentIncrementalExecutionResult,
+} from "./incrementalResult.ts";
+export type {
+  CollectionDataHint,
+  CollectionDataKey,
+  CollectionDataPhase,
+  CollectionFirstPageDemand,
+  CollectionMode,
+  CollectionPage,
+  CollectionPageDemand,
+  CollectionPageEntry,
+  CollectionPreparation,
+  MaterializableCollectionSpec,
+} from "./materializableCollection.ts";
+export { SinglePageCollection } from "./materializableCollection.ts";
 export type { PromiseWithResolve } from "./promiseWithResolve.ts";
+export {
+  __DataStep,
+  __MetaStep,
+  __RowsStep,
+  MaterializableCollectionStep,
+} from "./steps/collection.ts";
 
 exportAsMany("grafast", {
   defineBatchExecutor,
@@ -647,6 +670,8 @@ exportAsMany("grafast", {
   TRAP_INHIBITED,
   debugPlans,
   each,
+  iterable,
+  IterableStep,
   error,
   ErrorStep,
   groupBy,
@@ -725,7 +750,7 @@ exportAsMany("grafast", {
   flagError,
   SafeError,
   isUnaryStep,
-  currentFieldStreamDetails,
+  isCurrentFieldStreamed,
   defaultPlanResolver,
   multistep,
 });
@@ -990,47 +1015,6 @@ declare global {
        * limit should be set quite high - e.g. 6x the selection set depth.
        */
       maxPlanningDepth?: number;
-
-      /**
-       * This supports the `$step.cloneStreams = true` option, allowing
-       * multiple consumers to consume the same underlying stream, but tries to
-       * avoid any one consumer getting more than `distributorTargetBufferSize`
-       * items ahead of any other. When a fast consumer gets this far ahead of
-       * the slowest consumer, it will be paused for `distributorPauseDuration`
-       * milliseconds to allow the slowest consumer to advance. Should the
-       * slowest consumer not advance in time, the fast consumer will be
-       * allowed to continue and all intermediary results will be cached - so
-       * beware of memory exhaustion and be sure to place sensible limits on
-       * your queries (and construct them wisely).
-       *
-       * This must be set higher than the largest `@stream(initialCount:)`
-       * argument you want to support.
-       *
-       * @advanced
-       */
-      distributorTargetBufferSize?: number;
-
-      /**
-       * When the `distributorTargetBufferSize` is exceeded, every time we get
-       * `distributorTargetBufferSizeIncrement` items further ahead, we'll
-       * pause again.
-       *
-       * Must be at least 1. Recommend you set this fairly large.
-       *
-       * @advanced
-       */
-      distributorTargetBufferSizeIncrement?: number;
-
-      /**
-       * Duration (in milliseconds) for the distributor to pause whilst waiting
-       * for the slowest consumer to advance once the
-       * `distributorTargetBufferSize` has been reached.
-       *
-       * Must be at least 0.
-       *
-       * @advanced
-       */
-      distributorPauseDuration?: number;
     }
     interface Preset {
       /**
@@ -1125,31 +1109,5 @@ declare module "graphql/execution/execute.js" {
   > {
     hasNext?: never;
   }
-  interface ExecutionPatchResult<
-    TData = ObjMap<unknown> | unknown,
-    TExtensions = ObjMap<unknown>,
-  > {
-    errors?: ReadonlyArray<GraphQLError>;
-    data?: TData | null;
-    path?: ReadonlyArray<string | number>;
-    label?: string;
-    hasNext: boolean;
-    extensions?: TExtensions;
-  }
-  type AsyncExecutionResult = ExecutionResult | ExecutionPatchResult;
 }
-
-declare module "graphql" {
-  interface ExecutionPatchResult<
-    TData = ObjMap<unknown> | unknown,
-    TExtensions = ObjMap<unknown>,
-  > {
-    errors?: ReadonlyArray<GraphQLError>;
-    data?: TData | null;
-    path?: ReadonlyArray<string | number>;
-    label?: string;
-    hasNext: boolean;
-    extensions?: TExtensions;
-  }
-  type AsyncExecutionResult = ExecutionResult | ExecutionPatchResult;
-}
+export { __ListDeliveryStep } from "./steps/__listDelivery.ts";
