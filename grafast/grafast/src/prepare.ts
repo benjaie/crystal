@@ -134,10 +134,11 @@ function retainStreamInputs(streams: readonly SubsequentStreamSpec[]): void {
           }
         }
       }
+      const store: Bucket["store"] = new Map();
       const inputs: BucketInputs = {
         size: indexes?.length ?? parent.size,
-        store: copyBucketInputs(parent.store, layer.copyStepIds, indexes),
-        flagUnion: parent.flagUnion,
+        store,
+        flagUnion: copyBucketInputs(store, parent, layer.copyStepIds, indexes),
         polymorphicPathList:
           indexes === undefined
             ? parent.polymorphicPathList
@@ -1391,7 +1392,7 @@ async function processStream(
         const parentIndexes: number[] = [];
         const values: any[] = [];
         const flags: number[] = [];
-        let union = inputs.flagUnion;
+        let union = NO_FLAGS;
         const positions =
           layer.sharedStreamItems === undefined
             ? undefined
@@ -1426,10 +1427,16 @@ async function processStream(
         }
         let bucket: Bucket | undefined;
         if (values.length > 0) {
-          const store = copyBucketInputs(
-            inputs.store,
+          const store: Bucket["store"] = new Map();
+          // A replay can combine these positions with other parents later.
+          // Otherwise a single parent's values can stay unary for this batch.
+          union |= copyBucketInputs(
+            store,
+            inputs,
             layer.copyStepIds,
-            parentIndexes,
+            starts.size === 1 && ranges === undefined
+              ? parentIndexes[0]
+              : parentIndexes,
           );
           store.set(layer.rootStep!.id, batchExecutionValue(values, flags));
           bucket = newBucket(
@@ -1631,8 +1638,10 @@ function newDeferredBucket(
 ): Bucket {
   const size = specs.length;
   const indexes = specs.map((spec) => spec.bucketIndex);
-  const store = copyBucketInputs(
-    parent.store,
+  const store: Bucket["store"] = new Map();
+  const flagUnion = copyBucketInputs(
+    store,
+    parent,
     outputPlan.layerPlan.copyStepIds,
     indexes,
   );
@@ -1645,7 +1654,7 @@ function newDeferredBucket(
       layerPlan: outputPlan.layerPlan,
       size,
       store,
-      flagUnion: parent.flagUnion,
+      flagUnion,
       polymorphicPathList,
       polymorphicType: null,
     },

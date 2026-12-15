@@ -44,12 +44,17 @@ class StreamBatchInputs {
   ) {
     const capture = (): BucketInputs => {
       const saved: Bucket["store"] = new Map();
+      let flagUnion = NO_FLAGS;
       for (const id of ids) {
         const value = work.store.get(id)!;
         let ev = value;
         if (value.isBatch && length !== work.size) {
           ev = batchExecutionValue([]);
-          for (let i = 0; i < length; i++) ev._copyResult(i, value, offset + i);
+          for (let i = 0; i < length; i++) {
+            flagUnion |= ev._copyResult(i, value, offset + i);
+          }
+        } else if (work.flagUnion !== NO_FLAGS) {
+          flagUnion |= ev._getStateUnion();
         }
         saved.set(id, ev);
         if (
@@ -71,7 +76,7 @@ class StreamBatchInputs {
       return {
         size: length,
         store: saved,
-        flagUnion: work.flagUnion,
+        flagUnion,
         polymorphicPathList:
           length === work.size
             ? work.polymorphicPathList
@@ -201,12 +206,12 @@ export function replayStreamItems(
   }
   if (missing.length > 0) {
     const indexes = missing.length === host.size ? undefined : missing;
-    const store = copyBucketInputs(host.store, copyStepIds, indexes);
+    const store: Bucket["store"] = new Map();
     const work = newBucket(host, {
       layerPlan: source,
       size: missing.length,
       store,
-      flagUnion: host.flagUnion,
+      flagUnion: copyBucketInputs(store, host, copyStepIds, indexes),
       polymorphicPathList:
         indexes === undefined
           ? host.polymorphicPathList
@@ -237,16 +242,19 @@ export function replayStreamItems(
   const waits: PromiseLike<void>[] = [];
   for (const { range, dest, length } of reads) {
     const apply = (inputs: BucketInputs) => {
-      host.flagUnion |= inputs.flagUnion;
       for (const [id, ev] of inputs.store) {
         if (!ev.isBatch || (length === host.size && inputs.size === length)) {
           host.store.set(id, ev);
+          if (inputs.flagUnion !== NO_FLAGS) {
+            host.flagUnion |= ev._getStateUnion();
+          }
         } else {
           let copy = host.store.get(id);
           if (copy === undefined)
             host.store.set(id, (copy = batchExecutionValue([])));
-          for (let i = 0; i < length; i++)
-            copy._copyResult(dest + i, ev, range.offset + i);
+          for (let i = 0; i < length; i++) {
+            host.flagUnion |= copy._copyResult(dest + i, ev, range.offset + i);
+          }
         }
       }
       range.snapshot.transfer(
