@@ -1390,7 +1390,7 @@ async function processStream(
         variables: requestContext.variableValues,
       };
       const finished: SubsequentStreamSpec[] = [];
-      const layerWork: Promise<void>[] = [];
+      let layerWork: PromiseLike<void>[] | undefined;
       let announcedStreams = 0;
       let announcedQueue = 0;
       const flush = () => {
@@ -1580,7 +1580,7 @@ async function processStream(
         const execution = executeBucket(bucket, requestContext);
         if (isPromiseLike(execution)) {
           waiting = true;
-          layerWork.push(Promise.resolve(execution).then(finish));
+          (layerWork ??= []).push(execution.then(finish));
         } else {
           finish();
         }
@@ -1589,11 +1589,13 @@ async function processStream(
           for (const group of projections.values()) {
             for (const spec of group) project(spec);
           }
-          if (layerWork.length > 0) flush();
+          if (layerWork !== undefined) flush();
         }
       }
       flush();
-      if (layerWork.length > 0) await Promise.all(layerWork);
+      if (layerWork !== undefined) {
+        await (layerWork.length === 1 ? layerWork[0] : Promise.all(layerWork));
+      }
       flush();
       for (const spec of finished) publisher.release(spec);
       for (const scope of scopes) scope.finish();
@@ -1635,7 +1637,9 @@ function waitForDeferredCollections(bucket: Bucket) {
       if (wait !== undefined) (waits ??= new Set()).add(wait);
     }
   }
-  if (waits !== undefined) return Promise.all(waits);
+  if (waits !== undefined) {
+    return waits.size === 1 ? waits.values().next().value : Promise.all(waits);
+  }
 }
 
 /** The full-list consumer can start fetching before it has room to project
