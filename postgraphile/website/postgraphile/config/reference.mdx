@@ -362,8 +362,6 @@ Type: `boolean | undefined`
   explain?: boolean | string[];
   maxPlanningDepth?: number;
   timeouts?: GrafastTimeouts;
-
-  // Advanced
 }
 ```
 
@@ -424,10 +422,6 @@ every step, or that a synchronous step will run once the deadline passes.
 
 Steps are responsible for stopping their own work when the budget runs
 out. Use `ExecutionExtra.stopTime` to check the deadline.
-
-### Advanced
-
-Only use these settings if you know what you are doing!
 
 <!-- END:OPTIONS:postgraphile_grafast -->
 
