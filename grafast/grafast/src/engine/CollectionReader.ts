@@ -46,6 +46,9 @@ export class CollectionReader<TItem> {
   private started = false;
   // A stream can deliver something without waiting for the next source page.
   private buffered = false;
+  batchStart = 0;
+  // Resume within a large page. A fresh page can supply earlier lists again.
+  private resumeAt = 0;
   private collecting = false;
   private shared = false;
   private full:
@@ -232,6 +235,7 @@ export class CollectionReader<TItem> {
       throw new Error("Collection page made no progress");
     }
     this.continuation = next;
+    this.resumeAt = 0;
     this.buffered = this.started = true;
     if (this.open === 0) this.closeSource();
     if (prefix === null) this.acceptedTail?.(page);
@@ -244,6 +248,7 @@ export class CollectionReader<TItem> {
       if (this.states[i] === OPEN) this.states[i] = failure;
     }
     this.open = 0;
+    this.resumeAt = 0;
     this.buffered = true;
     this.closeSource();
   }
@@ -392,13 +397,13 @@ export class CollectionReader<TItem> {
   }
 
   private deliver(limit: number | null) {
-    const result: CollectionPageEntry<TItem>[] = arrayOfLength(
-      this.states.length,
-      EMPTY_ROWS,
-    );
+    const result: CollectionPageEntry<TItem>[] = [];
+    this.batchStart = this.resumeAt;
     this.buffered = false;
     let capacity = limit === null ? STREAM_BATCH_TARGET : Infinity;
-    for (let i = 0; i < result.length; i++) {
+    for (let i = this.batchStart; i < this.states.length; i++) {
+      const index = result.length;
+      result.push(EMPTY_ROWS);
       const offset = this.offsets[i];
       if (offset < 0) continue;
       const rows = this.rows[i];
@@ -409,7 +414,7 @@ export class CollectionReader<TItem> {
           offset + Math.min(limit ?? Infinity, capacity),
         );
         if (end > offset) {
-          result[i] =
+          result[index] =
             offset === 0 &&
             end === rows.length &&
             (!this.collecting || this.open === 0)
@@ -423,10 +428,12 @@ export class CollectionReader<TItem> {
           this.offsets[i] = 0;
         }
         if (end < rows.length || typeof state !== "number") {
+          if (!this.buffered) this.resumeAt = i;
           this.buffered = true;
+          if (limit === null) break;
         }
       } else if (typeof state !== "number") {
-        result[i] = state;
+        result[index] = state;
         this.offsets[i] = -1;
       }
     }

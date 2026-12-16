@@ -1131,6 +1131,7 @@ class IncrementalPublisher {
     errors?: readonly graphql.GraphQLError[],
   ): CompletedResult {
     const id = spec.id!;
+    spec.id = undefined;
     return errors?.length ? { id, errors } : { id };
   }
 
@@ -1312,7 +1313,13 @@ async function processStream(
       spec.replayAncestors = branch;
     }
   }
-  let active = specs;
+  // A single page can feed many execution batches. Visit just the lists
+  // represented in each batch, including any aliases at the same index.
+  const byIndex =
+    specs.length === 1
+      ? undefined
+      : Map.groupBy(specs, (spec) => spec.continuation.index);
+  let remaining = specs.length;
   let admitted = false;
   try {
     if (prefixWork !== undefined) {
@@ -1323,7 +1330,7 @@ async function processStream(
       );
       if (requestContext.abortSignal.aborted) return;
     }
-    while (active.length > 0 && (await publisher.iterator.ready())) {
+    while (remaining > 0 && (await publisher.iterator.ready())) {
       const turn = delivery.waitForBatch?.();
       if (turn !== undefined) {
         await abortable(requestContext.abortSignal, undefined, turn);
@@ -1337,6 +1344,23 @@ async function processStream(
         ? await abortable(requestContext.abortSignal, undefined, batch)
         : batch;
       if (entries === undefined || requestContext.abortSignal.aborted) break;
+      const startIndex = delivery.batchStart;
+      const endIndex = startIndex + entries.length;
+      let active: SubsequentStreamSpec[];
+      if (byIndex === undefined) {
+        const index = specs[0].continuation.index;
+        active = index >= startIndex && index < endIndex ? specs : [];
+      } else {
+        active = [];
+        for (let i = startIndex; i < endIndex; i++) {
+          const group = byIndex.get(i);
+          if (group === undefined) continue;
+          for (const spec of group) {
+            if (spec.id !== undefined) active.push(spec);
+          }
+          if (!delivery.hasMore(i)) byIndex.delete(i);
+        }
+      }
       const scopes: CollectionScope[] = [];
       let completed: CompletedResult[] = [];
       let incremental: IncrementalResult[] = [];
@@ -1349,7 +1373,6 @@ async function processStream(
         variables: requestContext.variableValues,
       };
       const finished: SubsequentStreamSpec[] = [];
-      const next: SubsequentStreamSpec[] = [];
       const layerWork: Promise<void>[] = [];
       let announcedStreams = 0;
       let announcedQueue = 0;
@@ -1387,7 +1410,7 @@ async function processStream(
           positions === undefined ? undefined : [];
         const starts = new Map<number, number>();
         for (const spec of layerSpecs) {
-          const rows = entries[spec.continuation.index];
+          const rows = entries[spec.continuation.index - startIndex];
           if (
             !Array.isArray(rows) ||
             rows.length === 0 ||
@@ -1449,7 +1472,7 @@ async function processStream(
           scopes.push(bucket.sharedState.collectionScope);
         }
         const project = (spec: SubsequentStreamSpec) => {
-          const rows = entries[spec.continuation.index];
+          const rows = entries[spec.continuation.index - startIndex];
           if (!Array.isArray(rows)) {
             const errors =
               rows == null
@@ -1466,7 +1489,6 @@ async function processStream(
             return;
           }
           if (rows.length === 0 && delivery.hasMore(spec.continuation.index)) {
-            next.push(spec);
             return;
           }
           const start = starts.get(spec.bucketIndex)!;
@@ -1510,8 +1532,7 @@ async function processStream(
           }
           if (failed) return;
           spec.startIndex += rows.length;
-          if (delivery.hasMore(spec.continuation.index)) next.push(spec);
-          else {
+          if (!delivery.hasMore(spec.continuation.index)) {
             finished.push(spec);
             completed.push(publisher.complete(spec));
           }
@@ -1568,7 +1589,7 @@ async function processStream(
       );
       if (isPromiseLike(work))
         await abortable(requestContext.abortSignal, undefined, work);
-      active = next;
+      remaining -= finished.length;
     }
   } finally {
     if (admitted) publisher.releaseBatch();

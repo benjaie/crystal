@@ -24,6 +24,8 @@ export interface ListDelivery {
   claim?(): void;
   /** A replay target waits for its peers before reserving execution capacity. */
   waitForBatch?(): Promise<void> | undefined;
+  /** First parent index represented in the most recent execution batch. */
+  readonly batchStart: number;
   nextBatch(): PromiseOrDirect<readonly CollectionPageEntry<any>[]>;
   hasMore(index: number): boolean;
   close(): void;
@@ -38,34 +40,47 @@ export type InitialList = any[] & { [$$listContinuation]?: ListContinuation };
 
 /** Arrays already owned by the executor need only an offset for later pulls. */
 export class ArrayDelivery implements ListDelivery {
-  private readonly lists: any[][] = [];
-  private readonly offsets: number[] = [];
+  private readonly lists: (any[] | undefined)[] = [];
+  batchStart = 0;
+  private index = 0;
+  private offset: number;
   private readonly initialCount: number;
   constructor(initialCount: number) {
-    this.initialCount = initialCount;
+    this.offset = this.initialCount = initialCount;
   }
   prefix(items: any[], index: number): InitialList {
     this.lists[index] = items;
-    this.offsets[index] = this.initialCount;
     const prefix: InitialList = items.slice(0, this.initialCount);
     prefix[$$listContinuation] = { delivery: this, index };
     return prefix;
   }
   nextBatch() {
+    this.batchStart = this.index;
     let capacity = STREAM_BATCH_TARGET;
-    return this.lists.map((list, i) => {
-      const offset = this.offsets[i];
-      if (capacity === 0 || offset === list.length) return EMPTY_ROWS;
-      const end = Math.min(list.length, offset + capacity);
-      this.offsets[i] = end;
-      capacity -= end - offset;
-      return list.slice(offset, end);
-    });
+    const entries: (readonly any[])[] = [];
+    while (this.index < this.lists.length && capacity > 0) {
+      const list = this.lists[this.index];
+      if (list !== undefined) {
+        const end = Math.min(list.length, this.offset + capacity);
+        entries.push(list.slice(this.offset, end));
+        capacity -= end - this.offset;
+        if (end < list.length) {
+          this.offset = end;
+          break;
+        }
+        this.lists[this.index] = undefined;
+      } else {
+        entries.push(EMPTY_ROWS);
+      }
+      this.index++;
+      this.offset = this.initialCount;
+    }
+    return entries;
   }
   hasMore(index: number) {
-    return this.offsets[index] < this.lists[index].length;
+    return index >= this.index;
   }
   close() {
-    this.lists.length = this.offsets.length = 0;
+    this.lists.length = 0;
   }
 }
