@@ -413,40 +413,43 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
     details: ExecutionDetails,
   ): PromiseOrDirect<readonly ExecutionResultValue<TValue>[]>;
 
+  private read(execution: SelectionSource, details: ExecutionDetails) {
+    const producer = this.dependencies[0];
+    if (execution instanceof SinglePageCollection) {
+      details.extra._requestContext.throwIfAborted();
+      const values = this.select(execution, details);
+      if (producer.isSyncAndSafe && isPromiseLike(values)) {
+        consume(values);
+        throw new Error(
+          `${producer} must supply its collection values synchronously`,
+        );
+      }
+      return values;
+    }
+    if (details.extra._bucket.layerPlan !== producer.layerPlan) {
+      return this.select(execution, details);
+    }
+    try {
+      const values = this.select(execution, details);
+      if (isPromiseLike(values)) {
+        return Promise.resolve(values).finally(() => execution.finish(this.id));
+      }
+      execution.finish(this.id);
+      return values;
+    } catch (error) {
+      execution.finish(this.id);
+      throw error;
+    }
+  }
+
   execute(
     details: ExecutionDetails<[SelectionPosition]>,
   ): PromiseOrDirect<readonly ExecutionResultValue<TValue>[]> {
     const positions = details.values[0];
     const first = positions.at(0).execution;
-    const producer = this.dependencies[0];
-    const finishHere = details.extra._bucket.layerPlan === producer.layerPlan;
-    const read = (execution: SelectionSource) => {
-      if (execution instanceof SinglePageCollection) {
-        details.extra._requestContext.throwIfAborted();
-        const values = this.select(execution, details);
-        if (producer.isSyncAndSafe && isPromiseLike(values)) {
-          consume(values);
-          throw new Error(
-            `${producer} must supply its collection values synchronously`,
-          );
-        }
-        return values;
-      }
-      try {
-        const values = this.select(execution, details);
-        if (isPromiseLike(values)) {
-          return Promise.resolve(values).finally(() => {
-            if (finishHere) execution.finish(this.id);
-          });
-        }
-        if (finishHere) execution.finish(this.id);
-        return values;
-      } catch (error) {
-        if (finishHere) execution.finish(this.id);
-        throw error;
-      }
-    };
-    if (details.count === 1 && first.count === 1) return read(first);
+    if (details.count === 1 && first.count === 1) {
+      return this.read(first, details);
+    }
     // Normally all positions came from the same producer invocation.
     let direct = true;
     let homogeneous = true;
@@ -459,7 +462,7 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
       if (pos.index !== i) direct = false;
     }
     if (homogeneous) {
-      const values = read(first);
+      const values = this.read(first, details);
       if (direct && first.count === details.count) return values;
       const project = (rows: readonly ExecutionResultValue<TValue>[]) =>
         details.indexMap((i) => rows[positions.at(i).index]);
@@ -467,20 +470,20 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
     }
     const reads = new Map<
       SelectionSource,
-      readonly ExecutionResultValue<TValue>[]
+      readonly ExecutionResultValue<TValue>[] | undefined
     >();
-    const pending: PromiseLike<void>[] = [];
-    details.indexForEach((i) => {
+    let pending: PromiseLike<void>[] | undefined;
+    for (let i = 0; i < details.count; i++) {
       const { execution } = positions.at(i);
-      if (reads.has(execution)) return;
+      if (reads.has(execution)) continue;
       const fail = (error: Error) => {
         reads.set(execution, arrayOfLength(execution.count, flagError(error)));
       };
       try {
-        const values = read(execution);
+        const values = this.read(execution, details);
         if (isPromiseLike(values)) {
-          reads.set(execution, []);
-          pending.push(
+          reads.set(execution, undefined);
+          (pending ??= []).push(
             values.then((rows) => {
               reads.set(execution, rows);
             }, fail),
@@ -491,13 +494,15 @@ abstract class CollectionSelectionStep<TValue> extends Step<TValue> {
       } catch (error) {
         fail(error);
       }
-    });
+    }
     const project = () =>
       details.indexMap((i) => {
         const pos = positions.at(i);
         return reads.get(pos.execution)![pos.index];
       });
-    return pending.length > 0 ? Promise.all(pending).then(project) : project();
+    return pending === undefined
+      ? project()
+      : Promise.all(pending).then(project);
   }
 }
 

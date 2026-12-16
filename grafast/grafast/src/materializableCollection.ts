@@ -134,11 +134,15 @@ export class SinglePageCollection<TEntry, TItem, TData, TMeta>
     }
   }
 
-  rows() {
+  private map<TResult>(project: (entry: TEntry) => TResult) {
     const entries = this.loadEntries();
     return isPromiseLike(entries)
-      ? entries.then((batch) => batch.map(this.project.items))
-      : entries.map(this.project.items);
+      ? entries.then((batch) => batch.map(project))
+      : entries.map(project);
+  }
+
+  rows() {
+    return this.map(this.project.items);
   }
 
   getFirstPage(): PromiseOrDirect<CollectionPage<TItem>> {
@@ -147,11 +151,7 @@ export class SinglePageCollection<TEntry, TItem, TData, TMeta>
   }
 
   getData<K extends CollectionDataKey<TData>>(key: K) {
-    const project = (entry: TEntry) => this.project.data(entry, key);
-    const entries = this.loadEntries();
-    return isPromiseLike(entries)
-      ? entries.then((batch) => batch.map(project))
-      : entries.map(project);
+    return this.map((entry) => this.project.data(entry, key));
   }
 }
 

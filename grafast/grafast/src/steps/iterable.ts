@@ -84,7 +84,7 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
     values: [inputs],
     abortSignal,
   }: ExecutionDetails<[IterableInput<T>]>): MaterializableCollectionSpec<T> {
-    const active = new Map<SourceIterator<T>, Positions>();
+    let active: Map<SourceIterator<T>, Positions> | undefined;
     let sources: typeof inputs | undefined = inputs;
     let closed = false;
     let stream: ReturnType<typeof streamIterators<T>> | undefined;
@@ -99,7 +99,7 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         const entry = iterator.next();
         if (isPromiseLike(entry)) return readAsync(entry);
         if (entry.done) {
-          active.delete(iterator);
+          active!.delete(iterator);
           break;
         }
         promises = appendListItem(items, entry.value, promises);
@@ -114,7 +114,7 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         let entry = await pending;
         for (;;) {
           if (entry.done) {
-            active.delete(iterator);
+            active!.delete(iterator);
             break;
           }
           promises = appendListItem(items, entry.value, promises);
@@ -151,13 +151,14 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
               results[i] = items;
             }
           } else {
-            if (typeof value !== "object") {
-              throw new Error("Expected an array for list completion.");
-            }
-            const iterator = getAsyncIterator(value) ?? getIterator(value);
+            const iterator =
+              typeof value === "object"
+                ? (getAsyncIterator(value) ?? getIterator(value))
+                : undefined;
             if (iterator == null) {
               throw new Error("Expected an array for list completion.");
             }
+            active ??= new Map();
             const positions = active.get(iterator);
             if (positions === undefined) {
               active.set(iterator, i);
@@ -173,29 +174,36 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         }
       }
       sources = undefined;
-      if (size > 0) {
+      if (size > 0 && active !== undefined) {
+        const fail = (
+          iterator: SourceIterator<T>,
+          positions: Positions,
+          error: Error,
+        ) => {
+          if (active!.delete(iterator)) closeIterator(iterator);
+          storeEntry(results, positions, flagError(error));
+        };
         for (const [iterator, positions] of active) {
-          const store = (entry: CollectionPageEntry<T>) =>
-            storeEntry(results, positions, entry);
-          const fail = (error: Error) => {
-            if (active.delete(iterator)) closeIterator(iterator);
-            store(flagError(error));
-          };
           try {
             const items = read(iterator, size);
             if (isPromiseLike(items)) {
-              (pending ??= []).push(items.then(store, fail));
+              (pending ??= []).push(
+                items.then(
+                  (rows) => storeEntry(results, positions, rows),
+                  (error) => fail(iterator, positions, error),
+                ),
+              );
             } else {
-              store(items);
+              storeEntry(results, positions, items);
             }
           } catch (error) {
-            fail(error as Error);
+            fail(iterator, positions, error as Error);
           }
         }
       }
       const finish = (): CollectionPage<T> => ({
         results,
-        next: active.size === 0 ? false : next,
+        next: active === undefined || active.size === 0 ? false : next,
       });
       return pending === undefined
         ? finish()
@@ -203,8 +211,8 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
     }
 
     function next(demand: CollectionPageDemand) {
-      stream = streamIterators(count, active);
-      active.clear();
+      stream = streamIterators(count, active!);
+      active = undefined;
       return stream.next(demand);
     }
 
@@ -214,8 +222,10 @@ export class IterableStep<T> extends MaterializableCollectionStep<T> {
         closed = true;
         sources = undefined;
         stream?.destroy();
-        for (const iterator of active.keys()) closeIterator(iterator);
-        active.clear();
+        if (active !== undefined) {
+          for (const iterator of active.keys()) closeIterator(iterator);
+          active.clear();
+        }
       },
     };
   }
