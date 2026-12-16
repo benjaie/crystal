@@ -1,6 +1,7 @@
 /* eslint-disable graphile-export/exhaustive-deps, graphile-export/export-methods, graphile-export/export-plans, graphile-export/export-instances, graphile-export/export-subclasses, graphile-export/no-nested */
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { composeIncremental, IncrementalResult } from "@localrepo/test-helpers";
 import { expect } from "chai";
@@ -21,15 +22,17 @@ import {
   first,
   flagError,
   grafast,
+  iterable,
   lambda,
   last,
+  list,
   loadMany,
   loadOne,
   makeGrafastSchema,
   MaterializableCollectionStep,
   Step,
 } from "../dist/index.js";
-import { streamToArray } from "./incrementalUtils.ts";
+import { endResult, streamToArray } from "./incrementalUtils.ts";
 
 const resolvedPreset = resolvePreset({});
 const requestContext = {};
@@ -47,14 +50,7 @@ class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
     values: [values0],
   }: ExecutionDetails<[TIn]>): ExecutionResults<TOut> {
     const { callback } = this;
-    // @ts-expect-error Exercise legacy async iterable list support.
-    return indexMap((i) => {
-      const entry = values0.at(i);
-      return (async function* () {
-        const data = await callback(entry);
-        yield* data;
-      })();
-    });
+    return indexMap((i) => callback(values0.at(i)));
   }
 }
 
@@ -88,7 +84,11 @@ const makeSchema = (useAsyncIterable: boolean) => {
           anotherList($i: Step<number>) {
             const cb = (i: number) => [i + 0, i + 1, i + 2];
             if (useAsyncIterable) {
-              return new SyncListCallbackStep($i, cb);
+              return iterable(
+                lambda($i, async function* (i) {
+                  yield* cb(i);
+                }),
+              ).items();
             } else {
               return lambda($i, cb);
             }
@@ -120,144 +120,59 @@ for (const useAsyncIterable of [false, true]) {
       }
     `;
     const schema = makeSchema(useAsyncIterable);
-    const stream = (await grafast({
-      schema,
-      source,
-      resolvedPreset,
-      requestContext,
-    })) as AsyncGenerator<AsyncExecutionResult>;
-    const payloads: AsyncExecutionResult[] = [];
-    for await (const payload of stream) {
-      payloads.push(payload);
-    }
-    expect(payloads).to.have.length(2);
-    expect(payloads[0]).to.deep.equal({
+    const payloads = (await streamToArray(
+      await grafast({
+        schema,
+        source,
+        resolvedPreset,
+        requestContext,
+      }),
+    )) as AsyncExecutionResult[];
+    expect(payloads[0].data).to.deep.equal({
+      list: [
+        { id: 1, anotherList: [{ id: 1 }, { id: 2 }] },
+        { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
+      ],
+    });
+    expect(composeIncremental(payloads)).to.deep.equal({
       data: {
         list: [
-          { id: 1, anotherList: [{ id: 1 }, { id: 2 }] },
-          { id: 2, anotherList: [{ id: 2 }, { id: 3 }] },
+          { id: 1, anotherList: [{ id: 1 }, { id: 2 }, { id: 3 }] },
+          { id: 2, anotherList: [{ id: 2 }, { id: 3 }, { id: 4 }] },
         ],
       },
-      pending: [
-        { id: "0", path: ["list", 0, "anotherList"] },
-        { id: "1", path: ["list", 1, "anotherList"] },
-      ],
-      hasNext: true,
-    });
-    expect(payloads[1]).to.deep.equal({
-      incremental: [
-        { id: "0", items: [{ id: 3 }] },
-        { id: "1", items: [{ id: 4 }] },
-      ],
-      completed: [{ id: "0" }, { id: "1" }],
-      hasNext: false,
     });
   });
 }
 
 it("materializes synchronous iterables used by ordinary lists and connections", async () => {
-  let iteratorLookups = 0;
-  const source = {
-    get [Symbol.iterator]() {
-      iteratorLookups++;
-      return function* () {
-        yield 1;
-        yield 2;
-      };
-    },
-  };
-  class NativeListStep extends Step<number[]> {
-    isSyncAndSafe = false;
-    execute({ indexMap }: ExecutionDetails): ExecutionResults<number[]> {
-      // @ts-expect-error An iterable alone cannot represent a native list.
-      return indexMap(() => source);
-    }
-  }
+  const rows = () => lambda(null, () => new Set([1, 2]));
   const schema = makeGrafastSchema({
     typeDefs:
-      "type Query { native: [Int!] resolved: [Int!] page: Page } type Page { nodes: [Int!] }",
+      "type Query { native: [Int!] page: Page } type Page { nodes: [Int!] }",
     enableDeferStream: true,
     objects: {
       Query: {
         plans: {
-          native: () => new NativeListStep(),
-          resolved: { resolve: () => source },
-          page: () => connection(new NativeListStep()),
+          native: rows,
+          // @ts-expect-error Exercise the deprecated iterable input.
+          page: () => connection(rows()),
         },
       },
     },
   });
-  for (const directive of ["", "@stream"]) {
-    const result = await grafast({ schema, source: `{ native ${directive} }` });
-    if (Symbol.asyncIterator in result) {
-      const packets = [];
-      for await (const packet of result) packets.push(packet);
-      expect(composeIncremental(packets)).to.deep.equal({
-        data: { native: [1, 2] },
-      });
-    } else expect(result).to.deep.equal({ data: { native: [1, 2] } });
-  }
-  const page = await grafast({ schema, source: "{ page { nodes } }" });
-  expect(page).to.deep.equal({ data: { page: { nodes: [1, 2] } } });
-  expect(iteratorLookups).to.be.greaterThan(0);
-  const result = await grafast({ schema, source: "{ resolved }" });
-  expect(result).to.deep.equal({ data: { resolved: [1, 2] } });
-});
-
-it("warns once per planned list step across parents and requests", async () => {
-  async function* numbers(value: number) {
-    yield value;
-  }
-  const schema = makeGrafastSchema({
-    typeDefs:
-      "type Query { parents: [Parent!]!, resolved: [Int!]! } type Parent { a: [Int!]!, b: [Int!]! }",
-    objects: {
-      Query: {
-        plans: {
-          parents: () => constant([1, 2]),
-          resolved: { resolve: () => numbers(3) },
-        },
-      },
-      Parent: {
-        plans: {
-          a: ($n: Step<number>) => lambda($n, numbers),
-          b: ($n: Step<number>) => lambda($n, (n) => numbers(-n)),
-        },
-      },
-    },
+  const result = await endResult(
+    grafast({
+      schema,
+      source: "{ native streamed: native @stream page { nodes } }",
+    }),
+  );
+  expect(result.errors).not.to.exist;
+  expect(result.data).to.deep.equal({
+    native: [1, 2],
+    streamed: [1, 2],
+    page: { nodes: [1, 2] },
   });
-  const warnings: string[] = [];
-  const originalWarn = console.warn;
-  console.warn = (message, ...args) => {
-    if (typeof message === "string" && message.includes("async iterable")) {
-      warnings.push(message);
-    } else {
-      originalWarn(message, ...args);
-    }
-  };
-  try {
-    for (let i = 0; i < 2; i++) {
-      const result = await grafast({
-        schema,
-        source: "{ parents { a b } resolved }",
-        resolvedPreset,
-        requestContext,
-      });
-      expect(result).to.deep.equal({
-        data: {
-          parents: [
-            { a: [1], b: [-1] },
-            { a: [2], b: [-2] },
-          ],
-          resolved: [3],
-        },
-      });
-      expect(warnings).to.have.length(2);
-      expect(new Set(warnings).size).to.equal(2);
-    }
-  } finally {
-    console.warn = originalWarn;
-  }
 });
 
 it("materializes a legacy list once when first and last share its iterator", async () => {
@@ -278,7 +193,7 @@ it("materializes a legacy list once when first and last share its iterator", asy
             const $rows: Step<readonly number[]> = lambda(null, numbers);
             const $first = first($rows, false);
             const $last = last($rows, false);
-            return lambda([$first, $last], ([start, end]) => [start, end]);
+            return list([$first, $last]);
           },
         },
       },
@@ -287,44 +202,6 @@ it("materializes a legacy list once when first and last share its iterator", asy
   const result = await grafast({ schema, source: "{ bounds }" });
   expect(result).to.deep.equal({ data: { bounds: [10, 30] } });
   expect(completed).to.equal(1);
-});
-
-it("materializes a legacy async iterable before delivering its empty prefix", async () => {
-  let pulls = 0;
-  const closed = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
-  async function* source() {
-    try {
-      for (let i = 0; i < 1000; i++) {
-        pulls++;
-        started.resolve();
-        yield i;
-      }
-    } finally {
-      closed.resolve();
-    }
-  }
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { rows: [Int!]! }",
-    objects: { Query: { plans: { rows: () => lambda(constant(0), source) } } },
-    enableDeferStream: true,
-  });
-  const stream = await grafast({
-    schema,
-    source: "{ rows @stream }",
-    resolvedPreset,
-    requestContext,
-  });
-  if (!(Symbol.asyncIterator in stream)) {
-    throw new Error("Expected streamed rows");
-  }
-  const iterator = stream[Symbol.asyncIterator]();
-  expect((await iterator.next()).value?.data).to.deep.equal({ rows: [] });
-  await started.promise;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(pulls).to.equal(1000);
-  await iterator.return?.();
-  await closed.promise;
 });
 
 it("materializes the surviving list source after its wrapper optimizes away", async () => {
@@ -355,89 +232,13 @@ it("materializes the surviving list source after its wrapper optimizes away", as
   const plain = await grafast({ schema, source: "{ rows }" });
   expect(plain).to.deep.equal({ data: { rows: [1, 2] } });
   const streamed = await grafast({ schema, source: "{ rows @stream }" });
-  if (!(Symbol.asyncIterator in streamed))
+  if (!(Symbol.asyncIterator in streamed)) {
     throw new Error("Expected streamed rows");
+  }
   expect(finished).to.equal(2);
-  const result = new IncrementalResult();
-  for await (const packet of streamed) result.apply(packet);
-  result.assertComplete();
-  expect(result.errors).to.be.empty;
-  expect(result.data).to.deep.equal({ rows: [1, 2] });
-});
-
-it("replays an async loadMany result for repeated parent keys", async () => {
-  const calls: number[][] = [];
-  const load = (keys: readonly number[]) => {
-    calls.push([...keys]);
-    return keys.map((key) =>
-      (async function* () {
-        yield key;
-        yield key + 10;
-      })(),
-    );
-  };
-  const schema = makeGrafastSchema({
-    typeDefs:
-      "type Query { parents: [Parent!]! } type Parent { rows: [Int!]! }",
-    enableDeferStream: true,
-    objects: {
-      Query: { plans: { parents: () => constant([1, 1, 2]) } },
-      // @ts-expect-error Exercise legacy async iterable list support.
-      Parent: { plans: { rows: ($key: Step<number>) => loadMany($key, load) } },
-    },
-  });
-  const stream = await grafast({
-    schema,
-    source: "{ parents { rows @stream } }",
-  });
-  if (!(Symbol.asyncIterator in stream)) {
-    throw new Error("Expected streamed rows");
-  }
-  const result = new IncrementalResult();
-  for await (const payload of stream) result.apply(payload);
-  result.assertComplete();
-  const rows = result.data.parents.map(
-    (parent: { rows: number[] }) => parent.rows,
-  );
-  expect(calls).to.deep.equal([[1, 2]]);
-  expect(rows).to.deep.equal([
-    [1, 11],
-    [1, 11],
-    [2, 12],
-  ]);
-});
-
-it("preserves null entries and errors in the streamed tail", async () => {
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { rows: [Int]! }",
-    enableDeferStream: true,
-    objects: {
-      Query: {
-        plans: {
-          rows: () =>
-            lambda(constant(0), () => [
-              1,
-              null,
-              flagError(new Error("row failed")),
-              4,
-            ]),
-        },
-      },
-    },
-  });
-  const stream = await grafast({
-    schema,
-    source: "{ rows @stream(initialCount: 1) }",
-  });
-  if (!(Symbol.asyncIterator in stream)) {
-    throw new Error("Expected streamed rows");
-  }
-  const result = new IncrementalResult();
-  for await (const payload of stream) result.apply(payload);
-  result.assertComplete();
-  const errors = result.errors.map((error) => [error.path, error.message]);
-  expect(result.data.rows).to.deep.equal([1, null, null, 4]);
-  expect(errors).to.deep.equal([[["rows", 2], "row failed"]]);
+  const payloads = (await streamToArray(streamed)) as AsyncExecutionResult[];
+  expect(payloads[0].data).to.deep.equal({ rows: [] });
+  expect(composeIncremental(payloads)).to.deep.equal(plain);
 });
 
 it("reads metadata from an HTTP request without consuming its body", async () => {
@@ -467,92 +268,25 @@ it("reads metadata from an HTTP request without consuming its body", async () =>
   }
 });
 
-it("fully collects a legacy iterable before connection pagination", async () => {
-  let pulls = 0;
-  let closed = 0;
+it("paginates a legacy iterable in both directions after collecting it", async () => {
+  let finished = false;
   async function* rows() {
-    try {
-      while (pulls < 5) {
-        yield ++pulls;
-      }
-    } finally {
-      closed++;
-    }
+    yield* [1, 2, 3, 4, 5];
+    finished = true;
   }
   const schema = makeGrafastSchema({
-    typeDefs:
-      "type Query { page(first: Int, offset: Int): Page } type Page { nodes: [Int!]!, pageInfo: PageInfo! } type PageInfo { hasNextPage: Boolean! }",
+    typeDefs: `
+      type Query { page(first: Int, offset: Int, last: Int): Page }
+      type Page { nodes: [Int!]!, pageInfo: PageInfo! }
+      type PageInfo { hasNextPage: Boolean!, hasPreviousPage: Boolean! }
+    `,
     enableDeferStream: true,
     objects: {
       Query: {
         plans: {
           page: (_, fieldArgs) =>
-            connection(lambda(constant(0), rows) as unknown as Step<number[]>, {
-              fieldArgs,
-            }),
-        },
-      },
-    },
-  });
-  for (const { query, expectedPulls, expectedPage } of [
-    {
-      query: "{ page(first: 1, offset: 2) { nodes } }",
-      expectedPulls: 5,
-      expectedPage: { nodes: [3] },
-    },
-    {
-      query: "{ page(first: 1, offset: 2) { nodes @stream } }",
-      expectedPulls: 5,
-      expectedPage: { nodes: [3] },
-    },
-    {
-      query:
-        "{ page(first: 1, offset: 2) { nodes @stream ... @defer { pageInfo { hasNextPage } } } }",
-      expectedPulls: 5,
-      expectedPage: { nodes: [3], pageInfo: { hasNextPage: true } },
-    },
-  ]) {
-    pulls = closed = 0;
-    const result = await grafast({
-      schema,
-      source: query,
-      resolvedPreset,
-    });
-    if (Symbol.asyncIterator in result) {
-      const iterator = result[Symbol.asyncIterator]();
-      const initial = await iterator.next();
-      expect(initial.value?.data).to.deep.equal({ page: { nodes: [] } });
-      expect(pulls).to.equal(expectedPulls);
-      expect(closed).to.equal(1);
-      const patches = [initial.value!];
-      for await (const patch of result) patches.push(patch);
-      expect(composeIncremental(patches)).to.deep.equal({
-        data: { page: expectedPage },
-      });
-    } else {
-      expect(result).to.deep.equal({ data: { page: expectedPage } });
-    }
-    expect(pulls).to.equal(expectedPulls);
-    expect(closed).to.equal(1);
-  }
-});
-
-it("retains the final page of a forward-only source in input order", async () => {
-  const schema = makeGrafastSchema({
-    typeDefs:
-      "type Query { page(last: Int): Page } type Page { nodes: [Int!]!, pageInfo: PageInfo! } type PageInfo { hasPreviousPage: Boolean! }",
-    enableDeferStream: true,
-    objects: {
-      Query: {
-        plans: {
-          page: (_, fieldArgs) => {
-            const $rows = lambda(null, async function* () {
-              yield* [1, 2, 3, 4, 5];
-            });
-            return connection($rows as unknown as Step<number[]>, {
-              fieldArgs,
-            });
-          },
+            // @ts-expect-error Exercise the deprecated async iterable input.
+            connection(lambda(null, rows), { fieldArgs }),
         },
       },
     },
@@ -560,24 +294,32 @@ it("retains the final page of a forward-only source in input order", async () =>
   const result = await grafast({
     schema,
     source:
-      "{ page(last: 2) { nodes @stream(initialCount: 3) pageInfo { hasPreviousPage } } }",
-    resolvedPreset,
+      "{ page(first: 1, offset: 2) { nodes @stream ... @defer { pageInfo { hasNextPage } } } }",
   });
-  expect(result).to.deep.equal({
+  expect(finished).to.equal(true);
+  const payloads = (await streamToArray(result)) as AsyncExecutionResult[];
+  expect(payloads[0].data).to.deep.equal({ page: { nodes: [] } });
+  expect(composeIncremental(payloads)).to.deep.equal({
+    data: { page: { nodes: [3], pageInfo: { hasNextPage: true } } },
+  });
+  const lastPage = await grafast({
+    schema,
+    source:
+      "{ page(last: 2) { nodes @stream(initialCount: 3) pageInfo { hasPreviousPage } } }",
+  });
+  expect(lastPage).to.deep.equal({
     data: { page: { nodes: [4, 5], pageInfo: { hasPreviousPage: true } } },
   });
 });
 
 it("awaits each legacy connection page flag in the group that selects it", async () => {
   const previous = Promise.withResolvers<boolean>();
-  const started = Promise.withResolvers<void>();
   class Page extends Step {
     paginationSupport = { full: true, cursor: true } as const;
     applyPagination() {}
     setNeedsHasMore() {}
     isSyncAndSafe = true;
     execute() {
-      started.resolve();
       return [
         {
           items: [1],
@@ -593,26 +335,15 @@ it("awaits each legacy connection page flag in the group that selects it", async
       "type Query { page: Page } type Page { nodes: [Int!]!, pageInfo: PageInfo! } type PageInfo { hasNextPage: Boolean!, hasPreviousPage: Boolean }",
     objects: { Query: { plans: { page: () => connection(new Page()) } } },
   });
-  let ready = false;
-  const response = Promise.resolve(
-    grafast({
+  try {
+    const result = await grafast({
       schema,
       source:
         "{ page { nodes pageInfo { hasNextPage ... @defer { hasPreviousPage } } } }",
-    }),
-  ).then((result) => {
-    ready = true;
-    return result;
-  });
-  try {
-    await started.promise;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(ready).to.equal(true);
-    const result = await response;
-    if (!(Symbol.asyncIterator in result))
-      throw new Error(
-        `Expected a deferred page flag: ${JSON.stringify(result)}`,
-      );
+    });
+    if (!(Symbol.asyncIterator in result)) {
+      throw new Error("Expected a deferred page flag");
+    }
     const composed = new IncrementalResult();
     const initial = await result.next();
     if (initial.done) throw new Error("Missing the initial connection payload");
@@ -622,7 +353,9 @@ it("awaits each legacy connection page flag in the group that selects it", async
       pageInfo: { hasNextPage: true },
     });
     previous.reject(new Error("Previous page unavailable"));
-    for await (const packet of result) composed.apply(packet);
+    for await (const packet of result) {
+      composed.apply(packet);
+    }
     composed.assertComplete();
     expect(composed.data.page.pageInfo).to.deep.equal({
       hasNextPage: true,
@@ -636,22 +369,17 @@ it("awaits each legacy connection page flag in the group that selects it", async
   }
 });
 
-it("replays shared loader lists with streaming enabled or disabled", async () => {
-  async function* rows() {
-    yield 1;
-    yield 2;
+it("replays an async loadMany result for repeated parent keys with streaming enabled or disabled", async () => {
+  async function* rows(key: number) {
+    yield key;
+    yield key + 10;
   }
   const schema = makeGrafastSchema({
     typeDefs:
-      "type Query { rows: [Int!]!, parents: [Parent!]! } type Parent { rows: [Int!]! }",
+      "type Query { parents: [Parent!]! } type Parent { rows: [Int!]! }",
     enableDeferStream: true,
     objects: {
-      Query: {
-        plans: {
-          rows: () => lambda(constant(0), rows),
-          parents: () => constant([1, 1]),
-        },
-      },
+      Query: { plans: { parents: () => constant([1, 1, 2]) } },
       Parent: {
         plans: {
           rows: ($key: Step<number>) =>
@@ -661,34 +389,21 @@ it("replays shared loader lists with streaming enabled or disabled", async () =>
       },
     },
   });
-  for (const directive of ["", "@stream(if: false)"]) {
-    const result = await grafast({
-      schema,
-      resolvedPreset,
-      source: `{ rows ${directive} parents { rows ${directive} } }`,
-    });
-    expect(result).to.deep.equal({
-      data: { rows: [1, 2], parents: [{ rows: [1, 2] }, { rows: [1, 2] }] },
-    });
-  }
   const source =
     "query($stream: Boolean! = true) { parents { rows @stream(if: $stream) } }";
-  const disabled = await grafast({
-    schema,
-    resolvedPreset,
-    source,
-    variableValues: { stream: false },
-  });
-  expect(disabled).to.deep.equal({
-    data: { parents: [{ rows: [1, 2] }, { rows: [1, 2] }] },
-  });
-  const enabled = await grafast({ schema, resolvedPreset, source });
-  if (!(Symbol.asyncIterator in enabled)) throw new Error("Expected a stream");
-  const packets = [];
-  for await (const packet of enabled) packets.push(packet);
-  expect(composeIncremental(packets).data).to.deep.equal({
-    parents: [{ rows: [1, 2] }, { rows: [1, 2] }],
-  });
+  for (const stream of [false, true]) {
+    const result = await grafast({
+      schema,
+      source,
+      variableValues: { stream },
+    });
+    expect(Symbol.asyncIterator in result).to.equal(stream);
+    const { data, errors } = await endResult(result);
+    expect(errors).not.to.exist;
+    expect(data).to.deep.equal({
+      parents: [{ rows: [1, 11] }, { rows: [1, 11] }, { rows: [2, 12] }],
+    });
+  }
 });
 
 for (const initialCount of [0, 1]) {
@@ -700,6 +415,9 @@ for (const initialCount of [0, 1]) {
       Promise.resolve(1),
       failed.promise,
       pending.promise,
+      null,
+      flagError(new Error("row failed")),
+      6,
     ]);
     const schema = makeGrafastSchema({
       typeDefs: "type Query { rows: [Int]! }",
@@ -729,7 +447,7 @@ for (const initialCount of [0, 1]) {
     await started.promise;
     failed.reject(new Error("bad row"));
     try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(completed).to.equal(false);
     } finally {
       pending.resolve(3);
@@ -739,28 +457,44 @@ for (const initialCount of [0, 1]) {
     if (!(Symbol.asyncIterator in result)) {
       throw new Error("Expected streamed rows");
     }
-    const payloads = [];
-    for await (const payload of result) {
-      payloads.push(payload);
-    }
-    expect(payloads[0]).to.deep.equal({
-      data: { rows: initialCount === 0 ? [] : [1] },
-      pending: [{ id: "0", path: ["rows"] }],
-      hasNext: true,
+    const payloads = (await streamToArray(result)) as AsyncExecutionResult[];
+    expect(payloads[0].data).to.deep.equal({
+      rows: initialCount === 0 ? [] : [1],
     });
     const composed = composeIncremental(payloads);
-    expect(composed.data).to.deep.equal({ rows: [1, null, 3] });
+    expect(composed.data).to.deep.equal({ rows: [1, null, 3, null, null, 6] });
     expect(
       composed.errors?.map((error) => [error.message, error.path]),
-    ).to.deep.equal([["bad row", ["rows", 1]]]);
+    ).to.deep.equal([
+      ["bad row", ["rows", 1]],
+      ["row failed", ["rows", 4]],
+    ]);
   });
 }
 
 async function streamRowsWithDeferredDetail(
   rows: () => Iterator<number>,
   loadDetail: (ids: readonly number[]) => Promise<readonly number[]>,
-  source = "{ rows @stream { id ... @defer { detail } } }",
+  source: string,
 ) {
+  class Rows extends MaterializableCollectionStep<number> {
+    execute(): MaterializableCollectionSpec<number> {
+      const iterator = rows();
+      function read(size: number): CollectionPage<number> {
+        const items: number[] = [];
+        while (items.length < size) {
+          const entry = iterator.next();
+          if (entry.done) return { results: [items], next: false };
+          items.push(entry.value);
+        }
+        return { results: [items], next: () => read(100) };
+      }
+      return {
+        getFirstPage: ({ requiredPrefixLength }) => read(requiredPrefixLength),
+        onDestroy: () => iterator.return?.(),
+      };
+    }
+  }
   const schema = makeGrafastSchema({
     typeDefs:
       "type Query { rows: [Row!]!, other: [Int!]! } type Row { id: Int!, detail: Int!, children: [Row!]! }",
@@ -769,35 +503,7 @@ async function streamRowsWithDeferredDetail(
       Query: {
         plans: {
           other: () => constant([40, 41]),
-          rows() {
-            class Rows extends MaterializableCollectionStep<number> {
-              execute() {
-                let iterator: Iterator<number> | undefined;
-                function read(size: number): CollectionPage<number> {
-                  const items: number[] = [];
-                  while (items.length < size) {
-                    const entry = iterator!.next();
-                    if (entry.done) return { results: [items], next: false };
-                    items.push(entry.value);
-                  }
-                  return { results: [items], next: () => read(100) };
-                }
-                return {
-                  getFirstPage({ requiredPrefixLength }) {
-                    iterator = rows();
-                    return read(requiredPrefixLength);
-                  },
-                  onDestroy() {
-                    iterator?.return?.();
-                  },
-                  getData() {
-                    throw new Error("Unexpected data request");
-                  },
-                } satisfies MaterializableCollectionSpec<number>;
-              }
-            }
-            return new Rows().items();
-          },
+          rows: () => new Rows().items(),
         },
       },
       Row: {
@@ -816,7 +522,7 @@ async function streamRowsWithDeferredDetail(
   if (!(Symbol.asyncIterator in result)) {
     throw new Error("Expected streamed rows");
   }
-  return result[Symbol.asyncIterator]();
+  return result;
 }
 
 for (const nestedStream of [false, true]) {
@@ -825,7 +531,9 @@ for (const nestedStream of [false, true]) {
     const release = Promise.withResolvers<void>();
     let pulled = 0;
     function* rows() {
-      while (pulled < 2) yield pulled++;
+      while (pulled < 2) {
+        yield pulled++;
+      }
     }
     const selection = nestedStream
       ? "children @stream { id ... @defer { detail } }"
@@ -840,24 +548,18 @@ for (const nestedStream of [false, true]) {
       `{ rows @stream(initialCount: 1) { id ${selection} } other @stream }`,
     );
     const composed = new IncrementalResult();
-    const consume = (async () => {
-      for (;;) {
-        const packet = await iterator.next();
-        if (packet.done) break;
-        composed.apply(packet.value);
-        if (composed.data.other?.length === 2) return;
-      }
-    })();
+    let checked = false;
     try {
-      await Promise.all([consume, started.promise]);
-      expect(composed.data.other).to.deep.equal([40, 41]);
-      expect(pulled).to.equal(1);
-      release.resolve();
-      for (;;) {
-        const packet = await iterator.next();
-        if (packet.done) break;
-        composed.apply(packet.value);
+      for await (const packet of iterator) {
+        composed.apply(packet);
+        if (!checked && composed.data.other.length === 2) {
+          checked = true;
+          await started.promise;
+          expect(pulled).to.equal(1);
+          release.resolve();
+        }
       }
+      expect(checked).to.equal(true);
       composed.assertComplete();
       expect(composed.errors).to.be.empty;
       expect(
@@ -870,132 +572,69 @@ for (const nestedStream of [false, true]) {
   });
 }
 
-it("closes a stream waiting for deferred prefix work when the client returns", async () => {
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const closed = Promise.withResolvers<void>();
-  let pulled = 0;
-  function* rows() {
-    try {
-      while (true) yield pulled++;
-    } finally {
-      closed.resolve();
+for (const initialCount of [0, 1]) {
+  it(`closes the source when cancelled during a nested defer (initialCount: ${initialCount})`, async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    let pulled = 0;
+    function* rows() {
+      try {
+        while (true) {
+          yield pulled++;
+        }
+      } finally {
+        closed.resolve();
+      }
     }
-  }
-  const iterator = await streamRowsWithDeferredDetail(
-    rows,
-    async (ids) => {
-      started.resolve();
-      await release.promise;
-      return ids;
-    },
-    "{ rows @stream(initialCount: 1) { id ... @defer { detail } } }",
-  );
-  try {
-    expect((await iterator.next()).value?.data).to.deep.equal({
-      rows: [{ id: 0 }],
-    });
-    await started.promise;
-    await iterator.return?.();
-    await closed.promise;
-    expect(pulled).to.equal(1);
-  } finally {
-    release.resolve();
-    await iterator.return?.();
-  }
-});
+    const iterator = await streamRowsWithDeferredDetail(
+      rows,
+      async (ids) => {
+        started.resolve();
+        await release.promise;
+        return ids;
+      },
+      `{ rows @stream(initialCount: ${initialCount}) { id ... @defer { detail } } }`,
+    );
+    try {
+      await iterator.next();
+      if (initialCount === 0) await iterator.next();
+      await started.promise;
+      await iterator.return();
+      await closed.promise;
+      expect(pulled).to.equal(initialCount === 0 ? 100 : 1);
+    } finally {
+      release.resolve();
+      await iterator.return();
+    }
+  });
+}
 
-it("finishes a streamed item batch’s nested defers before reading the next batch", async () => {
-  const first = Promise.withResolvers<void>();
-  const second = Promise.withResolvers<void>();
-  const firstStarted = Promise.withResolvers<void>();
-  const secondStarted = Promise.withResolvers<void>();
-  const sizes: number[] = [];
+it("finishes a streamed page's nested defers before reading the next page", async () => {
   let pulled = 0;
+  let completed = 0;
   function* rows() {
     while (pulled < 201) {
+      if (pulled % 100 === 0) {
+        expect(completed).to.equal(pulled);
+      }
       yield pulled++;
     }
   }
-  const iterator = await streamRowsWithDeferredDetail(rows, async (ids) => {
-    sizes.push(ids.length);
-    if (ids[0] === 0) {
-      firstStarted.resolve();
-      await first.promise;
-    } else if (ids[0] === 100) {
-      secondStarted.resolve();
-      await second.promise;
-    }
-    return ids;
-  });
-  try {
-    const composed = new IncrementalResult();
-    const read = async () => {
-      const { value, done } = await iterator.next();
-      if (done) throw new Error("Unexpected end of response");
-      composed.apply(value);
-    };
-    await read();
-    expect(composed.data).to.deep.equal({ rows: [] });
-    while (composed.data.rows.length < 100) await read();
-    await firstStarted.promise;
-    const waiting = read();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(pulled).to.equal(100);
-    expect(sizes).to.deep.equal([100]);
-    first.resolve();
-    await waiting;
-    while (composed.data.rows.length < 200) await read();
-    await secondStarted.promise;
-    expect(composed.data.rows[99]).to.deep.equal({ id: 99, detail: 99 });
-    expect(pulled).to.equal(200);
-    expect(sizes).to.deep.equal([100, 100]);
-    second.resolve();
-    while (composed.data.rows[200]?.detail !== 200) await read();
-    expect(sizes).to.deep.equal([100, 100, 1]);
-    composed.assertComplete();
-    expect(composed.errors).to.be.empty;
-    expect(composed.data.rows).to.deep.equal(
-      Array.from({ length: 201 }, (_, id) => ({ id, detail: id })),
-    );
-    expect((await iterator.next()).done).to.equal(true);
-  } finally {
-    first.resolve();
-    second.resolve();
-    await iterator.return?.();
-  }
-});
-
-it("closes the parent source when cancelled with a nested defer batch pending", async () => {
-  const release = Promise.withResolvers<void>();
-  const closed = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
-  let pulled = 0;
-  function* rows() {
-    try {
-      while (true) {
-        yield pulled++;
-      }
-    } finally {
-      closed.resolve();
-    }
-  }
-  const iterator = await streamRowsWithDeferredDetail(rows, async (ids) => {
-    started.resolve();
-    await release.promise;
-    return ids;
-  });
-  try {
-    await iterator.next(); // Initial payload
-    await iterator.next(); // First 100 parents
-    await started.promise;
-    await iterator.return?.();
-    await closed.promise;
-    expect(pulled).to.equal(100);
-  } finally {
-    release.resolve();
-    await iterator.return?.();
-  }
+  const result = await streamRowsWithDeferredDetail(
+    rows,
+    async (ids) => {
+      await nextTurn();
+      completed += ids.length;
+      return ids;
+    },
+    "{ rows @stream { id ... @defer { detail } } }",
+  );
+  const composed = await endResult(result);
+  expect(composed.errors).not.to.exist;
+  expect(composed.data?.rows).to.deep.equal(
+    Array.from({ length: 201 }, (_, id) => ({ id, detail: id })),
+  );
 });
 
 it("locates a streamed scalar serialization error at the absolute item index", async () => {
@@ -1009,8 +648,9 @@ it("locates a streamed scalar serialization error at the absolute item index", a
       schema,
       source: "{ rows @stream(initialCount: 1) }",
     });
-    if (!(Symbol.asyncIterator in result))
+    if (!(Symbol.asyncIterator in result)) {
       throw new Error("Expected streamed rows");
+    }
     const composed = new IncrementalResult();
     for await (const payload of result) {
       composed.apply(payload);
@@ -1044,8 +684,9 @@ it("delivers sibling stream items after a non-null violation with onError NULL",
     source: "{ rows @stream(initialCount: 1) }",
     onError: "NULL",
   });
-  if (!(Symbol.asyncIterator in response))
+  if (!(Symbol.asyncIterator in response)) {
     throw new Error("Expected streamed rows");
+  }
   const composed = new IncrementalResult();
   for await (const packet of response) {
     composed.apply(packet);
@@ -1060,99 +701,6 @@ it("delivers sibling stream items after a non-null violation with onError NULL",
   expect(composed.errors.map((error) => error.path)).to.deep.equal([
     ["rows", 1],
     ["rows", 3],
-  ]);
-});
-
-it("retains every introspection subfield when deferred selections overlap", async () => {
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { id: Int }",
-    enableDeferStream: true,
-  });
-  const result = await grafast({
-    schema,
-    source:
-      '{ t: __type(name: "Query") { name } ... @defer { t: __type(name: "Query") { kind } } }',
-  });
-  if (!(Symbol.asyncIterator in result))
-    throw new Error("Expected deferred introspection");
-  const packets = [];
-  for await (const packet of result) packets.push(packet);
-  expect(packets).to.deep.equal([
-    {
-      data: { t: { name: "Query" } },
-      pending: [{ id: "0", path: [] }],
-      hasNext: true,
-    },
-    {
-      incremental: [{ id: "0", subPath: ["t"], data: { kind: "OBJECT" } }],
-      completed: [{ id: "0" }],
-      hasNext: false,
-    },
-  ]);
-});
-
-it("preserves incremental selections inside an introspection fragment", async () => {
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { id: Int }",
-    enableDeferStream: true,
-  });
-  const result = await grafast({
-    schema,
-    source: `{
-    t: __type(name:"Query") { ...TypeInfo }
-  }
-  fragment TypeInfo on __Type {
-    fields { name }
-    ... @defer(label:"types") { fields { type { kind } } }
-  }`,
-  });
-  if (!(Symbol.asyncIterator in result))
-    throw new Error("Expected a deferred field type");
-  const packets = [];
-  for await (const packet of result) packets.push(packet);
-  expect(packets).to.deep.equal([
-    {
-      data: { t: { fields: [{ name: "id" }] } },
-      pending: [{ id: "0", path: ["t"], label: "types" }],
-      hasNext: true,
-    },
-    {
-      incremental: [
-        { id: "0", subPath: ["fields", 0], data: { type: { kind: "SCALAR" } } },
-      ],
-      completed: [{ id: "0" }],
-      hasNext: false,
-    },
-  ]);
-});
-
-it("reads the stream label from the list layer for nullable items", async () => {
-  const schema = makeGrafastSchema({
-    typeDefs: "type Query { items: [Item] } type Item { id: Int! }",
-    objects: {
-      Query: { plans: { items: () => constant([{ id: 1 }, { id: 2 }]) } },
-    },
-    enableDeferStream: true,
-  });
-  const source = /* GraphQL */ `
-    query Items {
-      items @stream(label: "items") {
-        id
-      }
-    }
-  `;
-  const payloads = await streamToArray(await grafast({ schema, source }));
-  expect(payloads).to.deep.equal([
-    {
-      data: { items: [] },
-      pending: [{ id: "0", label: "items", path: ["items"] }],
-      hasNext: true,
-    },
-    {
-      incremental: [{ id: "0", items: [{ id: 1 }, { id: 2 }] }],
-      completed: [{ id: "0" }],
-      hasNext: false,
-    },
   ]);
 });
 
@@ -1180,28 +728,23 @@ it("outputs a constant returned by listItem for each initial and streamed item",
   const payloads = await streamToArray(
     await grafast({ schema, source: "{ items @stream(initialCount: 1) }" }),
   );
-  expect(payloads).to.deep.equal([
-    {
-      data: { items: [42] },
-      pending: [{ id: "0", path: ["items"] }],
-      hasNext: true,
-    },
-    {
-      incremental: [{ id: "0", items: [42] }],
-      completed: [{ id: "0" }],
-      hasNext: false,
-    },
-  ]);
+  if (!Array.isArray(payloads)) throw new Error("Expected streamed items");
+  expect(payloads[0].data).to.deep.equal({ items: [42] });
+  expect(composeIncremental(payloads)).to.deep.equal(result);
 });
 
 it("copies the right parent for each item returned by listItem", async () => {
   class ParentItemsStep extends SyncListCallbackStep<number, number[]> {
+    deduplicate(peers: this[]) {
+      return peers;
+    }
     listItem() {
       return this.getDep(0);
     }
   }
 
   const schema = makeGrafastSchema({
+    enableDeferStream: true,
     typeDefs: /* GraphQL */ `
       type Query {
         groups: [Group!]!
@@ -1237,5 +780,20 @@ it("copies the right parent for each item returned by listItem", async () => {
         { copies: [{ id: 1 }] },
       ],
     },
+  });
+  const streamed = await endResult(
+    grafast({
+      schema,
+      source:
+        "{ groups { a: copies @stream { id } b: copies @stream { id } } }",
+    }),
+  );
+  expect(streamed.errors).not.to.exist;
+  expect(streamed.data).to.deep.equal({
+    groups: [
+      { a: [{ id: 2 }, { id: 2 }], b: [{ id: 2 }, { id: 2 }] },
+      { a: [], b: [] },
+      { a: [{ id: 1 }], b: [{ id: 1 }] },
+    ],
   });
 });

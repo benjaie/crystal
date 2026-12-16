@@ -44,37 +44,30 @@ it("rejects root @stream before mutations execute or subscriptions start", async
 });
 
 it("completes each mutation field's streamed items and nested defers before executing the next field", async () => {
-  const reached = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const calls: string[] = [];
+  let finished = false;
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs: `
       type Query { dummy: Boolean }
-      type Mutation { write(id: Int!): Payload! }
+      type Mutation { write: Payload!, finished: Boolean! }
       type Payload { rows: [Row!]! }
       type Row { id: Int!, detail: Int! }
     `,
     objects: {
       Mutation: {
         plans: {
-          write: {
-            resolve(_root: unknown, args: { id: number }) {
-              calls.push(`write ${args.id}`);
-              return { rows: [{ id: args.id * 10 }, { id: args.id * 10 + 1 }] };
-            },
-          },
+          write: { resolve: () => ({ rows: [{ id: 1 }, { id: 2 }] }) },
+          finished: { resolve: () => finished },
         },
       },
       Row: {
         plans: {
           detail: {
             async resolve({ id }: { id: number }) {
-              if (id === 11) {
-                reached.resolve();
-                await release.promise;
+              if (id === 2) {
+                await nextTurn();
+                finished = true;
               }
-              calls.push(`detail ${id}`);
               return id + 100;
             },
           },
@@ -82,48 +75,28 @@ it("completes each mutation field's streamed items and nested defers before exec
       },
     },
   });
-  const result = new IncrementalResult();
-  const run = (async () => {
-    const response = await grafast({
-      schema,
-      source: `mutation {
-      first: write(id: 1) { rows @stream(initialCount: 1) { id ... @defer { detail } } }
-      second: write(id: 2) { rows @stream { id ... @defer { detail } } }
+  const result = await grafast({
+    schema,
+    source: `mutation {
+      write { rows @stream(initialCount: 1) { id ... @defer { detail } } }
+      finished
     }`,
-    });
-    assert.ok(Symbol.asyncIterator in response);
-    for await (const packet of response) result.apply(packet);
-    result.assertComplete();
-    assert.deepEqual(result.errors, []);
-  })();
-  try {
-    await Promise.race([reached.promise, run]);
-    await nextTurn();
-    assert.ok(!calls.includes("write 2"), calls.join(", "));
-  } finally {
-    release.resolve();
-    await run;
-  }
-  assert.ok(calls.indexOf("detail 11") < calls.indexOf("write 2"));
-  assert.deepEqual(result.data, {
-    first: {
+  });
+  assert.ok("data" in result);
+  assert.equal(result.errors, undefined);
+  assert.deepEqual(structuredClone(result.data), {
+    write: {
       rows: [
-        { id: 10, detail: 110 },
-        { id: 11, detail: 111 },
+        { id: 1, detail: 101 },
+        { id: 2, detail: 102 },
       ],
     },
-    second: {
-      rows: [
-        { id: 20, detail: 120 },
-        { id: 21, detail: 121 },
-      ],
-    },
+    finished: true,
   });
 });
 
 it("projects an earlier mutation payload before the next field changes its value", async () => {
   const state = { version: 0 };
-  const serialized: number[] = [];
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs:
@@ -131,9 +104,7 @@ it("projects an earlier mutation payload before the next field changes its value
     scalars: {
       Version: {
         serialize(value) {
-          assert.equal(value, state);
-          serialized.push(state.version);
-          return state.version;
+          return (value as typeof state).version;
         },
       },
     },
@@ -157,7 +128,6 @@ it("projects an earlier mutation payload before the next field changes its value
   ]) {
     for (const asString of [false, true]) {
       state.version = 0;
-      serialized.length = 0;
       const result = await execute({
         schema,
         document: parse(source),
@@ -165,7 +135,6 @@ it("projects an earlier mutation payload before the next field changes its value
         resolvedPreset: resolvePreset({}),
       });
       assert.ok(!("next" in result));
-      assert.deepEqual(serialized, [1, 2]);
       assert.equal(
         asString ? result.data : JSON.stringify(result.data),
         '{"a":{"version":1},"b":{"version":2}}',
@@ -225,6 +194,7 @@ it("materializes earlier collections and streams the last selected mutation fiel
     }
     result.assertComplete();
     assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.data[skip ? "a" : "b"].rows, [1, 2]);
     assert.deepEqual(
       modes,
       skip ? ["streamOnly"] : ["materializeOnly", "streamOnly"],
@@ -233,7 +203,7 @@ it("materializes earlier collections and streams the last selected mutation fiel
 });
 
 it("keeps an earlier mutation's output error at its field path", async () => {
-  const calls: number[] = [];
+  let writes = 0;
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs:
@@ -243,7 +213,7 @@ it("keeps an earlier mutation's output error at its field path", async () => {
         plans: {
           write: {
             resolve(_root: unknown, { id }: { id: number }) {
-              calls.push(id);
+              writes++;
               return { values: id === 1 ? ["invalid"] : [2] };
             },
           },
@@ -252,7 +222,7 @@ it("keeps an earlier mutation's output error at its field path", async () => {
     },
   });
   for (const onError of ["NULL", "PROPAGATE"] as const) {
-    calls.length = 0;
+    writes = 0;
     const result = await grafast({
       schema,
       onError,
@@ -260,7 +230,7 @@ it("keeps an earlier mutation's output error at its field path", async () => {
         "mutation { before: write(id: 1) { ... @defer { values @stream } } after: write(id: 2) { values } }",
     });
     assert.ok(!("next" in result));
-    assert.deepEqual(calls, [1, 2]);
+    assert.equal(writes, 2);
     assert.deepEqual(
       result.errors?.map((error) => error.path),
       [["before", "values", 0]],

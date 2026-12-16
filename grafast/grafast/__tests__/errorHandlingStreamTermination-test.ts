@@ -3,16 +3,12 @@ import { expect } from "chai";
 import { resolvePreset } from "graphile-config";
 import { it } from "mocha";
 
-import type {
-  AsyncExecutionResult,
-  ExecutionDetails,
-  ExecutionResults,
-  PromiseOrDirect,
-} from "../dist/index.js";
+import type { AsyncExecutionResult } from "../dist/index.js";
 import {
   constant,
   grafast,
   isAsyncIterable,
+  iterable,
   lambda,
   makeGrafastSchema,
   Step,
@@ -21,47 +17,20 @@ import {
 const resolvedPreset = resolvePreset({});
 const requestContext = {};
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-class SyncListCallbackStep<TIn, TOut extends any[]> extends Step<TOut> {
-  isSyncAndSafe = false;
-  private callback: (val: TIn) => PromiseOrDirect<TOut>;
-  private setStreaming: (isStreaming: boolean) => void;
-  constructor(
-    $dep: Step<TIn>,
-    callback: (val: TIn) => PromiseOrDirect<TOut>,
-    setStreaming: (isStreaming: boolean) => void,
-  ) {
-    super();
-    this.callback = callback;
-    this.setStreaming = setStreaming;
-    this.addDependency($dep);
-  }
-  execute({
-    indexMap,
-    values: [values0],
-  }: ExecutionDetails<[TIn]>): ExecutionResults<TOut> {
-    // @ts-expect-error Exercise legacy async iterable list support.
-    return (async () => {
-      await sleep(0);
-      const { callback, setStreaming } = this;
-      return indexMap((i) => {
-        const entry = values0.at(i);
-        setStreaming(true);
-
-        return (async function* () {
-          try {
-            const data = await callback(entry);
-            for (const item of data) {
-              yield item;
-            }
-          } finally {
-            setStreaming(false);
-          }
-        })();
-      });
-    })();
-  }
+function streamValues(
+  $i: Step<number>,
+  setStreaming: (active: boolean) => void,
+) {
+  return iterable(
+    lambda($i, async function* (i) {
+      setStreaming(true);
+      try {
+        yield* [i, i + 1, i + 2];
+      } finally {
+        setStreaming(false);
+      }
+    }),
+  ).items();
 }
 
 const makeSchema = (setStreaming: (isStreaming: boolean) => void) =>
@@ -93,11 +62,7 @@ const makeSchema = (setStreaming: (isStreaming: boolean) => void) =>
             return $i;
           },
           anotherList($i: Step<number>) {
-            return new SyncListCallbackStep(
-              $i,
-              (i) => [i + 0, i + 1, i + 2],
-              setStreaming,
-            );
+            return streamValues($i, setStreaming);
           },
           throw() {
             return lambda(null, () => Promise.reject(new Error("ERROR")));
@@ -219,11 +184,7 @@ it("releases registered streams when an initial error nulls the root", async () 
       Query: {
         plans: {
           values: () =>
-            new SyncListCallbackStep(
-              constant(1),
-              (i: number) => [i, i + 1],
-              (active) => streaming.push(active),
-            ),
+            streamValues(constant(1), (active) => streaming.push(active)),
           required: () => constant(null),
         },
       },

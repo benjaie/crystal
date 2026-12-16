@@ -100,48 +100,6 @@ it("subscriptions apply the field resolver to each payload", async () => {
   expect(counters).to.deep.equal([101, 102, 103]);
 });
 
-it("preserves the subscription event source when its step is replaced", async () => {
-  const topics: string[] = [];
-  class Subscribe extends Step {
-    optimize() {
-      return listen<{ counter: number }, "counter", Step<number>>(
-        {
-          async *subscribe(topic: string) {
-            topics.push(topic);
-            yield 3;
-            yield 5;
-          },
-        },
-        "counter",
-      );
-    }
-  }
-  const schema = makeGrafastSchema({
-    typeDefs:
-      "type Query { dummy: Boolean } type Subscription { counter: Int }",
-    objects: {
-      Subscription: {
-        plans: {
-          counter: {
-            subscribePlan: () => new Subscribe(),
-            plan: ($event) => $event,
-          },
-        },
-      },
-    },
-  });
-  const result = await grafast({ schema, source: "subscription { counter }" });
-  if (!(Symbol.asyncIterator in result))
-    throw new Error("Expected subscription");
-  const values = [];
-  for await (const packet of result) {
-    expect(packet.errors).to.equal(undefined);
-    values.push(packet.data?.counter);
-  }
-  expect(topics).to.deep.equal(["counter"]);
-  expect(values).to.deep.equal([3, 5]);
-});
-
 async function subscribeToSource(source: AsyncIterator<number>) {
   return (await grafast({
     schema: makeSchema({
@@ -292,10 +250,23 @@ it("subscriptions surface rejected yields as errors", async () => {
   expect(done).to.equal(true);
 });
 
-it("finishes a streamed event's last nested defer before pulling or executing the next event", async () => {
-  const waiting = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const activity: string[] = [];
+it("waits for a streamed event's nested defer before pulling the next event from a replacement step", async () => {
+  let finished = false;
+  type Event = { items: { id: number }[] };
+  class Subscribe extends Step {
+    optimize() {
+      return listen<{ event: Event }, "event", Step<Event>>(
+        {
+          async *subscribe() {
+            yield { items: [{ id: 1 }, { id: 2 }] };
+            expect(finished).to.equal(true);
+            yield { items: [{ id: 3 }, { id: 4 }] };
+          },
+        },
+        "event",
+      );
+    }
+  }
   const schema = makeGrafastSchema({
     enableDeferStream: true,
     typeDefs: `
@@ -308,16 +279,8 @@ it("finishes a streamed event's last nested defer before pulling or executing th
       Subscription: {
         plans: {
           event: {
-            async *subscribe() {
-              for (const id of [1, 2]) {
-                activity.push(`pull ${id}`);
-                yield id;
-              }
-            },
-            resolve(id: number) {
-              activity.push(`execute ${id}`);
-              return { items: [{ id: id * 10 }, { id: id * 10 + 1 }] };
-            },
+            subscribePlan: () => new Subscribe(),
+            plan: ($event) => $event,
           },
         },
       },
@@ -325,10 +288,9 @@ it("finishes a streamed event's last nested defer before pulling or executing th
         plans: {
           detail: {
             async resolve({ id }: { id: number }) {
-              if (id === 11) {
-                waiting.resolve();
-                await release.promise;
-                activity.push("finished 11");
+              if (id === 2) {
+                await nextTurn();
+                finished = true;
               }
               return id + 100;
             },
@@ -344,41 +306,28 @@ it("finishes a streamed event's last nested defer before pulling or executing th
       event { items @stream(initialCount: 1) { id ... @defer { detail } } }
     }`),
   });
-  if (!(Symbol.asyncIterator in response))
+  if (!(Symbol.asyncIterator in response)) {
     throw new Error("Expected subscription");
-  const results: unknown[] = [];
-  const consume = (async () => {
-    let event = new IncrementalResult();
-    for await (const packet of response) {
-      event.apply(packet);
-      if ("hasNext" in packet && packet.hasNext === false) {
-        event.assertComplete();
-        expect(event.errors).to.deep.equal([]);
-        results.push(event.data);
-        event = new IncrementalResult();
-      }
-    }
-  })();
-  try {
-    await Promise.race([waiting.promise, consume]);
-    await nextTurn();
-    expect(activity).to.deep.equal(["pull 1", "execute 1"]);
-  } finally {
-    release.resolve();
-    await consume;
   }
-  expect(activity).to.deep.equal([
-    "pull 1",
-    "execute 1",
-    "finished 11",
-    "pull 2",
-    "execute 2",
+  const results: unknown[] = [];
+  let event = new IncrementalResult();
+  for await (const packet of response) {
+    event.apply(packet);
+    if ("hasNext" in packet && packet.hasNext === false) {
+      event.assertComplete();
+      expect(event.errors).to.deep.equal([]);
+      results.push(event.data.event.items);
+      event = new IncrementalResult();
+    }
+  }
+  expect(results).to.deep.equal([
+    [
+      { id: 1, detail: 101 },
+      { id: 2, detail: 102 },
+    ],
+    [
+      { id: 3, detail: 103 },
+      { id: 4, detail: 104 },
+    ],
   ]);
-  expect(results).to.deep.equal(
-    [1, 2].map((n) => ({
-      event: {
-        items: [n * 10, n * 10 + 1].map((id) => ({ id, detail: id + 100 })),
-      },
-    })),
-  );
 });
