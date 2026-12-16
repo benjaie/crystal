@@ -492,12 +492,12 @@ export async function runTestQuery(
 
           if (isAsyncIterable(result)) {
             let errors: GraphQLError[] | undefined = undefined;
-            const originalPayloads: AsyncExecutionResult[] = [];
+            const payloads: AsyncExecutionResult[] = [];
 
             // Start collecting the payloads
             const promise = (async () => {
               for await (const entry of result) {
-                originalPayloads.push(entry);
+                payloads.push(entry);
                 if (entry.errors) {
                   if (!errors) {
                     errors = [];
@@ -508,7 +508,7 @@ export async function runTestQuery(
             })();
 
             // In parallel to collecting the payloads, run the callback
-            await runCallback(originalPayloads);
+            await runCallback(payloads);
 
             if (operationType === "subscription") {
               const iterator = result[Symbol.asyncIterator]();
@@ -520,12 +520,11 @@ export async function runTestQuery(
             await promise;
 
             // Pending IDs and nested paths are interpreted in delivery order.
-            const payloads = originalPayloads;
             return {
               payloads,
-              errors: originalPayloads.some((p) => "pending" in p)
-                ? composeIncremental(originalPayloads).errors
-                : errors,
+              ...(operationType === "subscription"
+                ? { errors }
+                : composeIncremental(payloads)),
               queries,
               extensions: payloads[0]?.extensions,
             };
@@ -567,6 +566,16 @@ export async function snapshot(actual: string, filePath: string) {
   } catch (e) {
     /* noop */
   }
+  if (actual === expected) return;
+  if (
+    !process.env.CI &&
+    ((expected == null && UPDATE_SNAPSHOTS === undefined) ||
+      shouldUpdateSnapshot(filePath))
+  ) {
+    console.warn(`Updated snapshot in '${filePath}'`);
+    await fsp.writeFile(filePath, actual);
+    return;
+  }
   if (
     expected !== null &&
     filePath.endsWith(".json5") &&
@@ -574,31 +583,18 @@ export async function snapshot(actual: string, filePath: string) {
   ) {
     const before = JSON5.parse(expected);
     const after = JSON5.parse(actual);
-    if (isIncrementalSnapshot(before) || isIncrementalSnapshot(after)) {
+    const incrementalBefore = isIncrementalSnapshot(before);
+    const incrementalAfter = isIncrementalSnapshot(after);
+    if (incrementalBefore || incrementalAfter) {
       expect(
-        isIncrementalSnapshot(after)
-          ? composeIncremental(after)
-          : { data: after },
+        incrementalAfter ? composeIncremental(after) : { data: after },
       ).toEqual(
-        isIncrementalSnapshot(before)
-          ? composeIncremental(before)
-          : { data: before },
+        incrementalBefore ? composeIncremental(before) : { data: before },
       );
       return;
     }
   }
-  if (
-    !process.env.CI &&
-    ((expected == null && UPDATE_SNAPSHOTS === undefined) ||
-      shouldUpdateSnapshot(filePath))
-  ) {
-    if (expected !== actual) {
-      console.warn(`Updated snapshot in '${filePath}'`);
-      await fsp.writeFile(filePath, actual);
-    }
-  } else {
-    expect(actual).toEqual(expected);
-  }
+  expect(actual).toEqual(expected);
 }
 
 const sqlSnapshotAliases = new Map();

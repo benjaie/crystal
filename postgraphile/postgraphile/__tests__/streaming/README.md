@@ -28,20 +28,11 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 - Set `POSTGRAPHILE_STREAM_SWEEP=all` when running the suite to exercise all
   65,536 combinations at `first: 2`. Failures report the variables and mask.
 
-The SQL assertions distinguish a page shared by two streamed lists from a page
-whose edges are needed upfront. They also check the fetch size, batching of
-small sibling pages, and which rows are read when only page metadata is needed.
-The
-[archived forum fixture](../../../../grafast/dataplan-pg/__tests__/queries/conditions/archived-forum-inherited-messages.stream-6.test.graphql)
-covers a deferred count independent of the streamed page.
-
-## Checking PostgreSQL page reads
-
 The [small-page export](../queries/v4/streamLoads.test.graphql) applies the
-user's offset on the first read and checks the resume keys on the next 3 reads.
-A metadata-only lookahead can independently skip to the boundary. For multiple
-parents the query applies that offset inside each parent's lateral select. In
-the single-parent case the ordered select can do it directly.
+user's offset on the first read. Its SQL snapshot shows the next three reads
+resuming from the previous page's final key. The connection tests use a pool
+with one client so that a paused stream holding the client would block other
+queries.
 
 ## Ordinary query benchmark
 
