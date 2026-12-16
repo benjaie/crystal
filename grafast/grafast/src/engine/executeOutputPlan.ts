@@ -73,9 +73,6 @@ export interface OutputPlanContext {
 }
 
 export interface SubsequentPayloadSpec {
-  // TODO: abort this stream if an error occurred in this path
-  // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
-
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
   replayAncestors: ReplayAncestors | undefined;
@@ -88,9 +85,8 @@ export interface SubsequentPayloadSpec {
 }
 
 export interface SubsequentStreamSpec {
-  // TODO: abort this stream if an error occurred in this path
-  // See: https://github.com/robrichard/defer-stream-wg/discussions/45#discussioncomment-3486994
-
+  /** Assigned when the stream is announced in a payload. */
+  id: string | undefined;
   /** Stream whose initial items scheduled this work. */
   prefixOwner: ListDelivery | undefined;
   replayAncestors: ReplayAncestors | undefined;
@@ -126,7 +122,7 @@ export function executeOutputPlan(
     assert.strictEqual(
       bucket.isComplete,
       true,
-      "Output requires a completed bucket",
+      "Can only process an output plan for a completed bucket",
     );
   }
   // PERF: feels like this path could be done more efficiently

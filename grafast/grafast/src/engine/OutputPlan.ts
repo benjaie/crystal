@@ -1308,6 +1308,7 @@ function makeArrayExecutor<TAsString extends boolean>(
         const plan = this.type.streamPlan!;
         const outputPlan = this.type.streamTail?.child ?? childOutputPlan;
         root.streams.push({
+          id: undefined,
           prefixOwner: undefined,
           replayAncestors: root.replayAncestors,
           path: mutablePath.slice(1),

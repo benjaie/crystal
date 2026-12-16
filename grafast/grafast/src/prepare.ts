@@ -161,7 +161,7 @@ function processRoot(
     requestContext: RequestTools;
     root: Pick<PayloadRoot, "queue" | "streams">;
   },
-  iterator: ResultIterator,
+  iterator: IncrementalPublisher,
   outputDataAsString: boolean,
 ): PromiseOrDirect<void> {
   const { streams, queue } = ctx.root;
@@ -760,8 +760,6 @@ interface PushableAsyncGenerator<T> extends AsyncGenerator<T, void, undefined> {
   finish(): void;
 }
 
-type ResultIterator = IncrementalPublisher;
-
 type IncrementalSpec = SubsequentPayloadSpec | SubsequentStreamSpec;
 function isStreamSpec(spec: IncrementalSpec): spec is SubsequentStreamSpec {
   return "continuation" in spec;
@@ -818,8 +816,8 @@ class IncrementalPublisher {
     Map<OutputPlan, DeferredBatch>
   >();
   private activeBatches = 0;
-  private waitingBatches: Set<(run: boolean) => void> | undefined;
-  private waitingDrains: Set<(run: boolean) => void> | undefined;
+  private waitingBatches: Queue<(run: boolean) => void> | undefined;
+  private waitingDrains: Queue<(run: boolean) => void> | undefined;
   private nextId = 0;
   private pendingCount = 0;
   private readonly holdings = new WeakMap<
@@ -831,7 +829,6 @@ class IncrementalPublisher {
     SubsequentPayloadSpec,
     PendingDefer[]
   >();
-  private readonly ids = new WeakMap<SubsequentStreamSpec, string>();
   readonly iterator: PushableAsyncGenerator<AsyncExecutionResult>;
 
   constructor() {
@@ -847,9 +844,9 @@ class IncrementalPublisher {
     }
     return new Promise((resolve) => {
       const waiting = drain
-        ? (this.waitingDrains ??= new Set())
-        : (this.waitingBatches ??= new Set());
-      waiting.add(resolve);
+        ? (this.waitingDrains ??= new Queue())
+        : (this.waitingBatches ??= new Queue());
+      waiting.push(resolve);
     });
   }
 
@@ -859,26 +856,23 @@ class IncrementalPublisher {
   }
 
   private admitWaitingBatches() {
-    if (this.waitingDrains !== undefined && this.admit(this.waitingDrains, 0))
-      this.waitingDrains = undefined;
-    if (
-      this.waitingBatches !== undefined &&
-      this.admit(this.waitingBatches, this.iterator.queued)
-    )
-      this.waitingBatches = undefined;
+    if (this.waitingDrains !== undefined) {
+      this.admit(this.waitingDrains, 0);
+    }
+    if (this.waitingBatches !== undefined) {
+      this.admit(this.waitingBatches, this.iterator.queued);
+    }
   }
 
-  private admit(waiting: Set<(run: boolean) => void>, queued: number) {
+  private admit(waiting: Queue<(run: boolean) => void>, queued: number) {
     const run = !this.iterator.closed;
-    for (const resolve of waiting) {
+    while (waiting.length > 0) {
       if (run) {
-        if (this.activeBatches + queued >= INCREMENTAL_CAPACITY) return false;
+        if (this.activeBatches + queued >= INCREMENTAL_CAPACITY) break;
         this.activeBatches++;
       }
-      waiting.delete(resolve);
-      resolve(run);
+      waiting.shift()(run);
     }
-    return true;
   }
 
   private retain(
@@ -899,9 +893,10 @@ class IncrementalPublisher {
     const created: PendingDefer[] = [];
     for (const specs of [root.streams, root.queue]) {
       for (const spec of specs) {
-        if (isStreamSpec(spec)) {
+        const stream = isStreamSpec(spec);
+        if (stream) {
           const id = String(this.nextId++);
-          this.ids.set(spec, id);
+          spec.id = id;
           this.pendingCount++;
           pending.push(
             spec.label == null
@@ -939,7 +934,6 @@ class IncrementalPublisher {
           }
           this.contributions.set(spec, states);
         }
-        const stream = isStreamSpec(spec);
         const layer = stream ? spec.plan.itemLayer : spec.outputPlan.layerPlan;
         const store = stream ? spec.inputs.store : spec.parentBucket!.store;
         if (stream) spec.continuation.delivery.claim?.();
@@ -994,10 +988,6 @@ class IncrementalPublisher {
       usage: { label },
     } = state;
     pending.push(label === undefined ? { id, path } : { id, path, label });
-  }
-
-  id(spec: SubsequentStreamSpec) {
-    return this.ids.get(spec)!;
   }
 
   private schedule(
@@ -1140,8 +1130,7 @@ class IncrementalPublisher {
     spec: SubsequentStreamSpec,
     errors?: readonly graphql.GraphQLError[],
   ): CompletedResult {
-    const id = this.id(spec);
-    this.ids.delete(spec);
+    const id = spec.id!;
     return errors?.length ? { id, errors } : { id };
   }
 
@@ -1165,19 +1154,43 @@ class IncrementalPublisher {
   }
 }
 
+// A producer or a consumer can get far ahead of its peer. Release entries
+// immediately, but only move the tail when at least half has been consumed.
+class Queue<T> {
+  private entries: (T | undefined)[] = [];
+  private head = 0;
+
+  get length() {
+    return this.entries.length - this.head;
+  }
+
+  push(value: T) {
+    this.entries.push(value);
+  }
+
+  shift(): T {
+    const value = this.entries[this.head]!;
+    this.entries[this.head++] = undefined;
+    if (this.head === this.entries.length) {
+      this.clear();
+    } else if (this.head >= 64 && this.head * 2 >= this.entries.length) {
+      this.entries = this.entries.slice(this.head);
+      this.head = 0;
+    }
+    return value;
+  }
+
+  clear() {
+    this.entries.length = this.head = 0;
+  }
+}
+
 function newIterator<T = any>(
   abort: (e?: any) => void,
   onCapacityChange?: () => void,
 ): PushableAsyncGenerator<T> {
-  const valueQueue: any[] = [];
-  const pullQueue: Array<
-    [
-      (
-        value: IteratorResult<T, any> | PromiseLike<IteratorResult<T, any>>,
-      ) => void,
-      (reason?: any) => void,
-    ]
-  > = [];
+  const valueQueue = new Queue<T>();
+  const pullQueue = new Queue<PromiseWithResolvers<IteratorResult<T, void>>>();
   let done = false;
   let drained: PromiseWithResolvers<boolean> | null = null;
   let failure: { error: unknown } | null = null;
@@ -1204,31 +1217,15 @@ function newIterator<T = any>(
     async [Symbol.asyncDispose]() {
       await this.return();
     },
-    push(v: T | PromiseLike<T>) {
+    push(value: T) {
       if (done) {
         // A projection already in flight can finish after the client returns.
-        consume(v);
         return;
       }
-      const cbs = pullQueue.shift();
-      if (cbs !== undefined) {
-        if (isPromiseLike(v)) {
-          v.then(
-            (v) => cbs[0]({ done: false, value: v }),
-            (e) => {
-              try {
-                consume(cbs[1](e));
-              } catch (e) {
-                // ignore
-              }
-              this.throw(e).then(null, noop);
-            },
-          );
-        } else {
-          cbs[0]({ done: false, value: v });
-        }
+      if (pullQueue.length > 0) {
+        pullQueue.shift().resolve({ done: false, value });
       } else {
-        valueQueue.push(v);
+        valueQueue.push(value);
       }
     },
     next() {
@@ -1239,10 +1236,7 @@ function newIterator<T = any>(
           drained?.resolve(true);
           drained = null;
         }
-        return Promise.resolve(next).then((value) => ({
-          done: false,
-          value,
-        }));
+        return Promise.resolve({ done: false, value: next });
       } else if (failure !== null) {
         return Promise.reject(failure.error);
       } else if (done) {
@@ -1251,9 +1245,9 @@ function newIterator<T = any>(
           value: undefined,
         });
       } else {
-        return new Promise((resolve, reject) => {
-          pullQueue.push([resolve, reject]);
-        });
+        const pull = Promise.withResolvers<IteratorResult<T, void>>();
+        pullQueue.push(pull);
+        return pull.promise;
       }
     },
     finish() {
@@ -1262,18 +1256,13 @@ function newIterator<T = any>(
         onCapacityChange?.();
         drained?.resolve(false);
         abort();
-        for (const entry of pullQueue) {
-          try {
-            entry[0]({ done: true, value: undefined });
-          } catch (e) {
-            // ignore
-          }
+        while (pullQueue.length > 0) {
+          pullQueue.shift().resolve({ done: true, value: undefined });
         }
-        pullQueue.length = 0;
       }
     },
     return() {
-      valueQueue.length = 0;
+      valueQueue.clear();
       failure = null;
       this.finish();
       return Promise.resolve({ done: true, value: undefined });
@@ -1283,17 +1272,12 @@ function newIterator<T = any>(
         done = true;
         onCapacityChange?.();
         drained?.resolve(false);
-        valueQueue.length = 0;
+        valueQueue.clear();
         failure = { error: e };
         abort(e);
-        for (const entry of pullQueue) {
-          try {
-            entry[1](e);
-          } catch (e) {
-            // ignore
-          }
+        while (pullQueue.length > 0) {
+          pullQueue.shift().reject(e);
         }
-        pullQueue.length = 0;
       }
       return Promise.reject(e);
     },
@@ -1302,7 +1286,7 @@ function newIterator<T = any>(
 
 async function processStream(
   requestContext: RequestTools,
-  publisher: ResultIterator,
+  publisher: IncrementalPublisher,
   specs: SubsequentStreamSpec[],
   asString: boolean,
   prefixWork: Set<PromiseLike<void>> | undefined,
@@ -1348,11 +1332,10 @@ async function processStream(
       const slot = publisher.acquireBatch();
       admitted = isPromiseLike(slot) ? await slot : slot;
       if (!admitted || requestContext.abortSignal.aborted) break;
-      const entries = await abortable(
-        requestContext.abortSignal,
-        undefined,
-        delivery.nextBatch(),
-      );
+      const batch = delivery.nextBatch();
+      const entries = isPromiseLike(batch)
+        ? await abortable(requestContext.abortSignal, undefined, batch)
+        : batch;
       if (entries === undefined || requestContext.abortSignal.aborted) break;
       const scopes: CollectionScope[] = [];
       let completed: CompletedResult[] = [];
@@ -1372,10 +1355,13 @@ async function processStream(
       let announcedQueue = 0;
       const flush = () => {
         if (incremental.length === 0 && completed.length === 0) return;
-        const pending = publisher.announce({
-          streams: nested.streams.slice(announcedStreams),
-          queue: nested.queue.slice(announcedQueue),
-        });
+        const pending =
+          announcedStreams === 0 && announcedQueue === 0
+            ? publisher.announce(nested)
+            : publisher.announce({
+                streams: nested.streams.slice(announcedStreams),
+                queue: nested.queue.slice(announcedQueue),
+              });
         announcedStreams = nested.streams.length;
         announcedQueue = nested.queue.length;
         publisher.publish(pending, incremental, completed);
@@ -1402,9 +1388,15 @@ async function processStream(
         const starts = new Map<number, number>();
         for (const spec of layerSpecs) {
           const rows = entries[spec.continuation.index];
-          if (!Array.isArray(rows) || starts.has(spec.bucketIndex)) continue;
+          if (
+            !Array.isArray(rows) ||
+            rows.length === 0 ||
+            starts.has(spec.bucketIndex)
+          ) {
+            continue;
+          }
           starts.set(spec.bucketIndex, values.length);
-          if (ranges !== undefined && rows.length > 0) {
+          if (ranges !== undefined) {
             ranges.push({
               position: positions!.at(spec.bucketIndex),
               first: spec.startIndex,
@@ -1473,16 +1465,21 @@ async function processStream(
             completed.push(publisher.complete(spec, errors));
             return;
           }
+          if (rows.length === 0 && delivery.hasMore(spec.continuation.index)) {
+            next.push(spec);
+            return;
+          }
+          const start = starts.get(spec.bucketIndex)!;
           const items: unknown[] = [];
           const errors: graphql.GraphQLError[] = [];
-          const id = publisher.id(spec);
+          const id = spec.id!;
           let failed = false;
           for (let i = 0; i < rows.length; i++) {
             const path = [...spec.path, spec.startIndex + i];
             const [ctx, result] = outputBucket(
               spec.outputPlan,
               bucket!,
-              starts.get(spec.bucketIndex)! + i,
+              start + i,
               requestContext,
               path,
               asString,
@@ -1502,14 +1499,15 @@ async function processStream(
               break;
             }
             items.push(result);
-            errors.push(...ctx.root.errors);
-            nested.streams.push(...ctx.root.streams);
-            nested.queue.push(...ctx.root.queue);
+            for (const error of ctx.root.errors) errors.push(error);
+            for (const stream of ctx.root.streams) nested.streams.push(stream);
+            for (const defer of ctx.root.queue) nested.queue.push(defer);
           }
-          if (items.length > 0)
+          if (items.length > 0) {
             incremental.push(
               errors.length > 0 ? { id, items, errors } : { id, items },
             );
+          }
           if (failed) return;
           spec.startIndex += rows.length;
           if (delivery.hasMore(spec.continuation.index)) next.push(spec);
@@ -1604,7 +1602,10 @@ function waitForDeferredCollections(bucket: Bucket) {
 
 /** The full-list consumer can start fetching before it has room to project
  * and publish its deferred payload. The stream uses the same reader. */
-function drainDeferredCollections(bucket: Bucket, publisher: ResultIterator) {
+function drainDeferredCollections(
+  bucket: Bucket,
+  publisher: IncrementalPublisher,
+) {
   const ids = bucket.layerPlan.materializeCollectionIds;
   if (ids === undefined) return;
   const executions = new Set<CollectionExecution>();
@@ -1664,7 +1665,7 @@ function newDeferredBucket(
 
 function processSingleDeferred(
   requestContext: RequestTools,
-  publisher: ResultIterator,
+  publisher: IncrementalPublisher,
   rootBucket: Bucket,
   specs: SubsequentPayloadSpec[],
   asString: boolean,
@@ -1750,7 +1751,7 @@ interface DeferredBatch {
 
 function processDeferred(
   requestContext: RequestTools,
-  iterator: ResultIterator,
+  iterator: IncrementalPublisher,
   spec: SubsequentPayloadSpec,
   outputDataAsString: boolean,
 ): PromiseLike<void> {
