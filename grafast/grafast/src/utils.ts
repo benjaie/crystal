@@ -862,7 +862,7 @@ export function findVariableNamesUsedInValueNode(
 export function introspectionCacheVariables(
   operationPlan: OperationPlan,
   field: FieldNode,
-): string[] | null {
+): ReadonlySet<string> | null {
   const variables = new Set<string>();
   const fragments = new Set<string>();
   let incremental = false;
@@ -892,7 +892,7 @@ export function introspectionCacheVariables(
     }
     graphql.visit(fragment, visitor);
   }
-  return incremental ? null : [...variables].sort();
+  return incremental ? null : variables;
 }
 
 export function isTypePlanned(

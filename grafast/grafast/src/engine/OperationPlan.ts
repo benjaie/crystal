@@ -1248,7 +1248,7 @@ export class OperationPlan {
                   mode: "introspection",
                   field: introspectionField,
                   variableNames,
-                  // PERF: if variableNames.length === 0 we should be able to optimize this!
+                  // PERF: if variableNames.size === 0 we should be able to optimize this!
                   introspectionCacheByVariableValues: new LRU({
                     maxLength: 3,
                   }),

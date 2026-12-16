@@ -58,7 +58,7 @@ export type OutputPlanTypeIntrospection = {
   /**
    * The names of the variables used in this document.
    */
-  variableNames: string[];
+  variableNames: ReadonlySet<string>;
   /**
    * No need to re-run the introspection each time, may as well cache it,
    * right?
@@ -1391,7 +1391,7 @@ function introspect<TAsString extends boolean>(
         },
         variableDefinitions:
           outputPlan.layerPlan.operationPlan.operation.variableDefinitions?.filter(
-            (d) => variableNames.includes(d.variable.name.value),
+            (d) => variableNames.has(d.variable.name.value),
           ),
       },
       ...Object.values(outputPlan.layerPlan.operationPlan.fragments),
@@ -1400,8 +1400,8 @@ function introspect<TAsString extends boolean>(
     kind: Kind.DOCUMENT,
   };
   const variableValues: Record<string, any> = Object.create(null);
-  const sortedVariableNames = [...variableNames].sort();
-  for (const variableName of sortedVariableNames) {
+  // The plan fixes the iteration order for this cache.
+  for (const variableName of variableNames) {
     variableValues[variableName] = root.variables[variableName];
   }
   // "canonical" only to one level, but given introspection doesn't really
