@@ -324,9 +324,6 @@ interface Indexed<TItem> {
   index: number;
   item: TItem;
 }
-function indexedItem<TItem>(item: TItem, index: number): Indexed<TItem> {
-  return { index, item };
-}
 type MaybeIndexed<TItem> = TItem | Indexed<TItem>;
 
 interface ConnectionResult<TItem> {
@@ -505,10 +502,7 @@ export class ConnectionStep<
     if (needsCollection) {
       this.neededCollection = true;
     }
-    return this.getSubplan() as TCollectionStep &
-      Partial<
-        ConnectionOptimizedStep<TItem, TNodeStep, TEdgeStep, TCursorValue>
-      >;
+    return this._getSubplan();
   }
 
   private getHandler(
@@ -526,11 +520,6 @@ export class ConnectionStep<
 
   public toStringMeta(): string {
     return String(this.getDepOptions(this.collectionDepId).step.id);
-  }
-
-  /** @internal */
-  public requireItems() {
-    this.setupSubplanWithPagination(true);
   }
 
   public setNeedsHasMore() {
@@ -774,7 +763,7 @@ export class ConnectionStep<
   }
 
   public cursorPlan($rawItem: Step<MaybeIndexed<TItem>>) {
-    const subplan = this._getSubplan();
+    const subplan = this.setupSubplanWithPagination(true);
     if (
       this.collectionPaginationSupport?.cursor ||
       this.collectionPaginationSupport?.full
@@ -888,33 +877,16 @@ export class ConnectionStep<
           ? collectionValue.items
           : collectionValue;
       if (collection == null) return null;
-      if (!Array.isArray(collection)) {
-        if (!isLegacyList(collection)) {
-          return flagError(
-            new Error("Expected an array for connection items."),
-          );
-        }
-        warnIterableList(this.dependencies[this.collectionDepId]);
-      }
       const wrapIndices = !this.collectionPaginationSupport?.cursor;
       if (Array.isArray(collection)) {
-        return connectionPage(
-          collection,
-          params,
-          wrapIndices,
-          params.__skipOver,
-          params.__limit,
-        );
+        return connectionPage(collection, params, wrapIndices);
       }
+      if (!isLegacyList(collection)) {
+        return flagError(new Error("Expected an array for connection items."));
+      }
+      warnIterableList(this.dependencies[this.collectionDepId]);
       return readCachedList<TItem>(collection, details.abortSignal).then(
-        (items) =>
-          connectionPage(
-            items,
-            params,
-            wrapIndices,
-            params.__skipOver,
-            params.__limit,
-          ),
+        (items) => connectionPage(items, params, wrapIndices),
       );
     });
   }
@@ -924,10 +896,13 @@ function connectionPage<TItem>(
   items: TItem[],
   params: PaginationParams<unknown>,
   wrapIndices: boolean,
-  skip: number,
-  limit: number | null,
 ): ConnectionResult<TItem> {
-  const { __isForwardPagination, __hasMore } = params;
+  const {
+    __isForwardPagination,
+    __hasMore,
+    __skipOver: skip,
+    __limit: limit,
+  } = params;
   let start = Math.min(Math.max(skip, 0), items.length);
   let end =
     limit === null
@@ -949,10 +924,18 @@ function connectionPage<TItem>(
       }
     }
   }
-  const page =
-    start === 0 && end === items.length ? items : items.slice(start, end);
+  let page: MaybeIndexed<TItem>[];
+  if (wrapIndices) {
+    page = [];
+    for (let i = start; i < end; i++) {
+      page.push({ index: i - start, item: items[i] });
+    }
+  } else {
+    page =
+      start === 0 && end === items.length ? items : items.slice(start, end);
+  }
   return {
-    items: wrapIndices ? page.map(indexedItem) : page,
+    items: page,
     hasNextPage: __isForwardPagination && hasMore,
     hasPreviousPage: !__isForwardPagination && hasMore,
   };
@@ -1456,27 +1439,22 @@ class PageInfoStep extends UnbatchedStep<object> {
       any,
       any
     >;
-    if (key === "hasNextPage" || key === "hasPreviousPage") {
-      return $connection.pageFlag(key);
-    }
-    const native = $connection._nativeCollection();
-    if (native !== null && (key === "startCursor" || key === "endCursor")) {
-      $connection.requireItems();
-      return $connection.cursorPlan(
-        native.get(key === "startCursor" ? "firstItem" : "lastItem"),
-      );
-    }
     switch (key) {
+      case "hasNextPage":
+      case "hasPreviousPage":
+        return $connection.pageFlag(key);
       case "startCursor": {
         // Get first node, get cursor for it
-        $connection.requireItems();
-        const $first = first($connection._items());
+        const $first =
+          $connection._nativeCollection()?.get("firstItem") ??
+          first($connection._items());
         return $connection.cursorPlan($first);
       }
       case "endCursor": {
         // Get last node, get cursor for it
-        $connection.requireItems();
-        const $last = last($connection._items());
+        const $last =
+          $connection._nativeCollection()?.get("lastItem") ??
+          last($connection._items());
         return $connection.cursorPlan($last);
       }
       default: {

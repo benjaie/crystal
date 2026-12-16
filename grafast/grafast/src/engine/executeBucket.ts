@@ -425,7 +425,9 @@ export function executeBucket(
         }
       }
 
-      return promises === undefined ? undefined : Promise.all(promises);
+      if (promises !== undefined) {
+        return promises.length === 1 ? promises[0] : Promise.all(promises);
+      }
     };
 
     const runSyncSteps = () => {
