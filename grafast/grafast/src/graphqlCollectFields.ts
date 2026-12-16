@@ -312,6 +312,8 @@ function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
     }
   }
   visit(root);
+  let groupIds: Map<SelectionSetDigest, number> | undefined;
+  let sharedGroups: Map<string, SelectionSetDigest> | undefined;
   for (const [key, groups] of occurrences) {
     if (groups.length === 1) continue;
     for (const group of groups) {
@@ -340,17 +342,32 @@ function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
       // deliver it. A descendant of another owner adds no earlier demand.
       const members = new Set(groups);
       const usages: DeferUsage[] = [];
+      // visit() records each field's groups in the same traversal order.
+      // Use that order to reuse a shared group without scanning its siblings.
+      const ids = (groupIds ??= new Map());
+      let groupKey = "";
       nextGroup: for (let i = 0; i < groups.length; i++) {
         const path = paths[i];
         for (let j = commonIndex + 1; j < path.length - 1; j++) {
           if (members.has(path[j])) continue nextGroup;
         }
-        usages.push(...groups[i].usages);
+        const group = groups[i];
+        let id = ids.get(group);
+        if (id === undefined) {
+          id = ids.size;
+          ids.set(group, id);
+        }
+        groupKey += "," + id;
+        usages.push(...group.usages);
       }
       if (!sameUsages(common.usages, usages)) {
-        owner =
-          common.deferred!.find((group) => sameUsages(group.usages, usages)) ??
-          deferredGroup(common, usages);
+        const shared = sharedGroups?.get(groupKey);
+        if (shared === undefined) {
+          owner = deferredGroup(common, usages);
+          (sharedGroups ??= new Map()).set(groupKey, owner);
+        } else {
+          owner = shared;
+        }
       }
     }
     const merged: FieldNode[] = [];
