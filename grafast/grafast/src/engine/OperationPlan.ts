@@ -144,7 +144,6 @@ import type {
   PolymorphicPlanObjectTypeDetails,
   PolymorphicResolveTypeDetails,
   ProcessGroupedFieldSetDetails,
-  StreamDetails,
 } from "./OperationPlanTypes.ts";
 import type {
   OutputPlanTypeArray,
@@ -476,6 +475,8 @@ export class OperationPlan {
 
     // Plan the operation
     this.planOperation();
+    this.streamTailItemSteps = undefined;
+    this.streamItemsByProducer = undefined;
 
     this.checkTimeout();
     this.lap("planOperation");
@@ -1116,8 +1117,9 @@ export class OperationPlan {
     });
   }
 
-  private readonly streamTailItemSteps: typeof this.itemStepIdByListStepIdByParentLayerPlanId =
-    Object.create(null);
+  private streamTailItemSteps:
+    | typeof this.itemStepIdByListStepIdByParentLayerPlanId
+    | undefined = undefined;
 
   /**
    * Gets the item plan for a given parent list plan - this ensures we only
@@ -1133,7 +1135,7 @@ export class OperationPlan {
     streamTail: boolean,
   ): __ItemStep<TData> {
     const cache = streamTail
-      ? this.streamTailItemSteps
+      ? (this.streamTailItemSteps ??= Object.create(null))
       : this.itemStepIdByListStepIdByParentLayerPlanId;
     const itemStepIdByListStepId = (cache[parentLayerPlan.id] ??=
       Object.create(null));
@@ -1411,7 +1413,7 @@ export class OperationPlan {
                 field,
               )
             : NO_ARGS;
-        let streamDetails: StreamDetails | null = null;
+        let streamDetails: LayerPlanReasonListItemStream | null = null;
         const isList = isListType(getNullableType(fieldType));
         if (isList) {
           // read the @stream directive, if present
@@ -1446,43 +1448,39 @@ export class OperationPlan {
             } else {
               checkIncrementalArgument(this, streamDirective, "if");
               checkIncrementalArgument(this, streamDirective, "initialCount");
-              if (
-                this.withRootLayerPlan(() =>
+              // The tracked condition constrains reuse of this plan. Only
+              // explicit count and label arguments need execution-time steps.
+              streamDetails = this.withRootLayerPlan(() => {
+                if (
                   evalDirectiveArgDirect<boolean>(
                     streamDirective,
                     "if",
                     this.trackedVariableValuesStep,
                     true,
+                  ) === false
+                ) {
+                  return null;
+                }
+                return {
+                  initialCountStepId: this.internalDependencyId(
+                    directiveArgument<number>(
+                      this,
+                      streamDirective,
+                      "initialCount",
+                      graphql.Kind.INT,
+                    ),
                   ),
-                ) === false
-              )
-                break;
-              streamDetails = this.withRootLayerPlan(() => ({
-                initialCount: this.internalDependency(
-                  directiveArgument<number>(
-                    this,
-                    streamDirective,
-                    "initialCount",
-                    graphql.Kind.INT,
-                  ) ?? constant(0),
-                ),
-                if: this.internalDependency(
-                  directiveArgument<boolean>(
-                    this,
-                    streamDirective,
-                    "if",
-                    graphql.Kind.BOOLEAN,
-                  ) ?? constant(true),
-                ),
-                label: this.internalDependency(
-                  directiveArgument<Maybe<string>>(
-                    this,
-                    streamDirective,
-                    "label",
-                    graphql.Kind.STRING,
-                  ) ?? constant(undefined),
-                ),
-              }));
+                  labelStepId: this.internalDependencyId(
+                    directiveArgument<Maybe<string>>(
+                      this,
+                      streamDirective,
+                      "label",
+                      graphql.Kind.STRING,
+                    ),
+                  ),
+                };
+              });
+              if (streamDetails === null) break;
             }
           }
         }
@@ -2307,9 +2305,10 @@ export class OperationPlan {
     }
   }
 
-  private internalDependency<TStep extends Step>($step: TStep): TStep {
+  private internalDependencyId($step: Step | undefined): number | undefined {
+    if ($step === undefined) return;
     this.stepTracker.internalDependencies.add($step);
-    return $step;
+    return $step.id;
   }
 
   private planFieldReturnType(details: PlanFieldReturnTypeDetails): void {
@@ -2341,7 +2340,7 @@ export class OperationPlan {
         planningPath +
         `[${
           streamDetails
-            ? `#${streamDetails.initialCount.id}|${streamDetails.if.id}|${streamDetails.label.id}`
+            ? `#${streamDetails.initialCountStepId}|${streamDetails.labelStepId}`
             : ""
         }]`;
       const emulateList =
@@ -2356,16 +2355,7 @@ export class OperationPlan {
         $step,
       );
       const $rows = isSkippableEach($list) ? $list.getListStep() : $list;
-      const requestedStream: LayerPlanReasonListItemStream | undefined =
-        streamDetails
-          ? {
-              // These are already marked as internal dependencies
-              initialCountStepId: streamDetails.initialCount.id,
-              ifStepId: streamDetails.if.id,
-              labelStepId: streamDetails.label.id,
-            }
-          : undefined;
-
+      const requestedStream = streamDetails ?? undefined;
       const stream = this.mustFinishBeforeNextMutation(path)
         ? undefined
         : requestedStream;
@@ -2681,9 +2671,9 @@ export class OperationPlan {
 
   private streamItemsByProducer:
     | Map<Step, Map<LayerPlan, __ItemStep<any>>>
-    | undefined;
+    | undefined = undefined;
 
-  private mightReplayItems: boolean | undefined;
+  private mightReplayItems: boolean | undefined = undefined;
 
   /** A later planning depth can introduce a second stream over this producer. */
   private needsReplayCandidate(): boolean {
@@ -3126,7 +3116,7 @@ export class OperationPlan {
           polymorphicPaths: ReadonlySet<string> | null;
           fieldNodes: readonly FieldNode[];
         }[];
-        streamDetails: boolean | StreamDetails | null;
+        streamDetails: boolean | LayerPlanReasonListItemStream | null;
         indexes: number[];
       }
     >();
@@ -4892,6 +4882,7 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
     // inputs will always be parent nodes of combined layer plans that are
     // descendents of the phase transition layer plan.
     for (const phaseTransitionNode of phaseTransitionLayerPlans) {
+      if (combinedLayerPlans.size === 0) break;
       const descendents = getDescendents(
         phaseTransitionNode,
         childrenByLayerPlan,
@@ -5279,30 +5270,6 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
           layerPlan.reason.parentLayerPlan,
           isDev ? () => `${layerPlan} listItem` : null,
         );
-        const stream = layerPlan.reason.stream;
-        if (stream != null) {
-          if (stream.initialCountStepId != null) {
-            ensurePlanAvailableInLayer(
-              this.stepTracker.getStepById(stream.initialCountStepId),
-              layerPlan.reason.parentLayerPlan,
-              isDev ? () => `${layerPlan} stream` : null,
-            );
-          }
-          if (stream.ifStepId != null) {
-            ensurePlanAvailableInLayer(
-              this.stepTracker.getStepById(stream.ifStepId),
-              layerPlan.reason.parentLayerPlan,
-              isDev ? () => `${layerPlan} stream 2` : null,
-            );
-          }
-          if (stream.labelStepId != null) {
-            ensurePlanAvailableInLayer(
-              this.stepTracker.getStepById(stream.labelStepId),
-              layerPlan.reason.parentLayerPlan,
-              isDev ? () => `${layerPlan} stream 3` : null,
-            );
-          }
-        }
       }
 
       if (layerPlan.reason.type === "combined") {
@@ -5329,46 +5296,34 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       }
     }
 
-    for (const step of this.stepTracker.activeSteps) {
-      if (!(step instanceof __ListDeliveryStep)) continue;
-      const source = sudo(step).dependencies[0];
-      for (const demand of step.demands) {
-        if (demand === null) continue;
-        for (const id of [
-          demand.ifStepId,
-          demand.initialCountStepId,
-          demand.labelStepId,
-        ]) {
-          if (id == null) continue;
-          const input = this.stepTracker.getStepById(id);
-          ensurePlanAvailableInLayer(input, step.layerPlan, null);
-          if (
-            source instanceof __RowsStep &&
-            source.dependents.length === 1 &&
-            input.layerPlan.depth <= source.layerPlan.depth
-          ) {
-            ensurePlanAvailableInLayer(input, source.layerPlan, null);
-          }
-        }
-      }
-    }
-
     // Populate copyPlanIds for output plans' rootStepId
     this.stepTracker.allOutputPlans.forEach((outputPlan) => {
       const stream =
         outputPlan.type.mode === "array" ? outputPlan.type.stream : undefined;
       if (stream !== undefined) {
-        for (const id of [
-          stream.ifStepId,
-          stream.initialCountStepId,
-          stream.labelStepId,
-        ]) {
-          if (id != null)
-            ensurePlanAvailableInLayer(
-              this.stepTracker.getStepById(id),
-              outputPlan.layerPlan,
-              null,
-            );
+        if (stream.labelStepId != null) {
+          ensurePlanAvailableInLayer(
+            this.stepTracker.getStepById(stream.labelStepId),
+            outputPlan.layerPlan,
+            null,
+          );
+        }
+        if (stream.initialCountStepId != null) {
+          const count = this.stepTracker.getStepById(stream.initialCountStepId);
+          ensurePlanAvailableInLayer(count, outputPlan.layerPlan, null);
+          // A collection can read the initial count before the list output,
+          // in the layer that fetches the rows.
+          const delivery = outputPlan.rootStep;
+          if (delivery instanceof __ListDeliveryStep) {
+            const source = sudo(delivery).dependencies[0];
+            if (
+              source instanceof __RowsStep &&
+              source.deliveryStep === delivery &&
+              source.layerPlan !== outputPlan.layerPlan
+            ) {
+              ensurePlanAvailableInLayer(count, source.layerPlan, null);
+            }
+          }
         }
       }
       ensurePlanAvailableInLayer(
@@ -5384,9 +5339,12 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
       const { itemLayer: source, parentStep } = shared;
       ensurePlanAvailableInLayer(parentStep, host, null);
       const targets = parentStep.streamItemTargets!;
-      for (const ancestor of host.ancestry.slice(
-        parentStep.layerPlan.depth + 1,
-      )) {
+      for (
+        let i = parentStep.layerPlan.depth + 1;
+        i < host.ancestry.length;
+        i++
+      ) {
+        const ancestor = host.ancestry[i];
         let list = targets.get(ancestor.id);
         if (list === undefined) targets.set(ancestor.id, (list = []));
         list.push(host);
@@ -5415,10 +5373,8 @@ But ${p} is not in ${winner.layerPlan}'s expected polymorphic paths:
             }
           }
         }
-      }
-      // The first host can itself be inside a defer. Copy its branch-local
-      // inputs only there; any host can supply the shared calculation.
-      if (source === host) {
+        // The first host can itself be inside a defer. Copy its branch-local
+        // inputs only there. Any host can supply the shared calculation.
         shared.copyStepIds.push(source.rootStep!.id);
         for (const id of source.copyStepIds) {
           if (
@@ -6015,7 +5971,7 @@ interface PlanFieldDetails {
   // If 'false' this is a list but it will never stream
   // If 'null' this is neither subscribe field nor list field
   // Otherwise, it's a list field that has the `@stream` directive applied
-  streamDetails: StreamDetails | true | false | null;
+  streamDetails: LayerPlanReasonListItemStream | true | false | null;
 }
 
 type PlanFieldBatchResult =

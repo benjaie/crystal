@@ -42,11 +42,6 @@ export class __ListDeliveryStep extends Step {
     let count = 0;
     for (const stream of this.demands) {
       if (stream === null) return Infinity;
-      if (
-        stream.ifStepId != null &&
-        bucket.store.get(stream.ifStepId)?.unaryValue() === false
-      )
-        return Infinity;
       if (stream.initialCountStepId != null) {
         const ev = bucket.store.get(stream.initialCountStepId);
         if (ev === undefined) return Infinity;

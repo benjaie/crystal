@@ -1184,8 +1184,6 @@ function makeArrayExecutor<TAsString extends boolean>(
       const stream = canStream ? this.type.stream : undefined;
       if (
         stream?.initialCountStepId != null &&
-        (stream.ifStepId == null ||
-          bucket.store.get(stream.ifStepId)?.unaryValue() !== false) &&
         bucket.store.get(stream.initialCountStepId)?.unaryValue() < 0
       ) {
         throw new GraphQLError("initialCount must be a positive integer");

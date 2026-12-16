@@ -11,16 +11,10 @@ import type {
   FieldSelections,
   SelectionSetDigest,
 } from "../graphqlCollectFields.ts";
-import type { LocationDetails, Maybe } from "../interfaces.ts";
+import type { LocationDetails } from "../interfaces.ts";
 import type { Step } from "../step.ts";
 import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
 import type { OutputPlan, OutputPlanTypeArray } from "./OutputPlan.ts";
-
-export type StreamDetails = {
-  if: Step<boolean>;
-  initialCount: Step<number>;
-  label: Step<Maybe<string>>;
-};
 
 export interface CommonPlanningDetails<
   TType extends
@@ -51,7 +45,7 @@ export interface PlanIntoOutputPlanDetails
   responseKey: string | null;
   locationDetails: LocationDetails;
   listDepth: number;
-  streamDetails: StreamDetails | null;
+  streamDetails: LayerPlanReasonListItemStream | null;
 }
 
 export interface PlanFieldReturnTypeDetails

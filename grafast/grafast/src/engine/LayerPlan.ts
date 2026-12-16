@@ -120,7 +120,6 @@ export interface LayerPlanReasonNullableField {
 
 export interface LayerPlanReasonListItemStream {
   initialCountStepId?: number;
-  ifStepId?: number;
   labelStepId?: number;
 }
 
@@ -170,8 +169,7 @@ export interface LayerPlanReasonDefer {
   type: "defer";
   usages: readonly DeferUsage[];
   parentLayerPlan: LayerPlan;
-  // TODO: change to labelStepId, also add ifStepId. See listItem.stream for
-  // examples.
+  // TODO: change to labelStepId. See listItem.stream for examples.
   label?: string;
 }
 

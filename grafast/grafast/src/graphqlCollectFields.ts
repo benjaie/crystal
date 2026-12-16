@@ -9,6 +9,7 @@ import * as graphql from "graphql";
 import type { OperationPlan } from "./engine/OperationPlan.ts";
 import { SafeError } from "./error.ts";
 import type { __TrackedValueStep } from "./steps/index.ts";
+import { arraysMatch } from "./utils.ts";
 
 const {
   GraphQLError,
@@ -204,13 +205,8 @@ export interface SelectionSetDigest {
 function deferredGroup(
   parent: SelectionSetDigest,
   usages: readonly DeferUsage[],
-  fresh = false,
 ) {
   const groups = (parent.deferred ??= []);
-  if (!fresh) {
-    const existing = groups.find((group) => sameUsages(group.usages, usages));
-    if (existing !== undefined) return existing;
-  }
   const group = newSelectionSetDigest(
     parent.resolverEmulation,
     parent.depth,
@@ -221,7 +217,12 @@ function deferredGroup(
 }
 
 function sameUsages(a: readonly DeferUsage[], b: readonly DeferUsage[]) {
-  return a.length === b.length && a.every((usage) => b.includes(usage));
+  // Usages normally arrive in document order.
+  if (a.length !== b.length) return false;
+  if (arraysMatch(a, b)) return true;
+  if (a.length === 1) return false;
+  const members = new Set(b);
+  return a.every((usage) => members.has(usage));
 }
 
 const processFragment = (
@@ -255,18 +256,14 @@ const processFragment = (
     : undefined;
   const deferredDigest =
     !eager && deferIf === true
-      ? deferredGroup(
-          selectionSetDigest,
-          [
-            {
-              ragged: false,
-              parent: selectionSetDigest.usages[0],
-              label,
-              depth: selectionSetDigest.depth,
-            },
-          ],
-          true,
-        )
+      ? deferredGroup(selectionSetDigest, [
+          {
+            ragged: false,
+            parent: selectionSetDigest.usages[0],
+            label,
+            depth: selectionSetDigest.depth,
+          },
+        ])
       : selectionSetDigest;
   graphqlCollectFields(
     operationPlan,
@@ -307,9 +304,11 @@ function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
       if (groups === undefined) occurrences.set(key, [group]);
       else groups.push(group);
     }
-    for (const child of group.deferred ?? []) {
-      parents.set(child, group);
-      visit(child);
+    if (group.deferred !== undefined) {
+      for (const child of group.deferred) {
+        parents.set(child, group);
+        visit(child);
+      }
     }
   }
   visit(root);
@@ -322,10 +321,10 @@ function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
       const path = [group];
       let parent = parents.get(group);
       while (parent !== undefined) {
-        path.unshift(parent);
+        path.push(parent);
         parent = parents.get(parent);
       }
-      return path;
+      return path.reverse();
     });
     let commonIndex = 0;
     while (
@@ -340,13 +339,19 @@ function mergeOverlappingDeferredFields(root: SelectionSetDigest) {
       // If a field is selected only by sibling fragments, any of them can
       // deliver it. A descendant of another owner adds no earlier demand.
       const members = new Set(groups);
-      const usages = groups.flatMap((group, i) =>
-        paths[i].slice(0, -1).some((ancestor) => members.has(ancestor))
-          ? []
-          : group.usages,
-      );
-      if (!sameUsages(common.usages, usages))
-        owner = deferredGroup(common, usages);
+      const usages: DeferUsage[] = [];
+      nextGroup: for (let i = 0; i < groups.length; i++) {
+        const path = paths[i];
+        for (let j = commonIndex + 1; j < path.length - 1; j++) {
+          if (members.has(path[j])) continue nextGroup;
+        }
+        usages.push(...groups[i].usages);
+      }
+      if (!sameUsages(common.usages, usages)) {
+        owner =
+          common.deferred!.find((group) => sameUsages(group.usages, usages)) ??
+          deferredGroup(common, usages);
+      }
     }
     const merged: FieldNode[] = [];
     const sources: ScopedSelections["sources"][number][] = [];
@@ -401,9 +406,20 @@ export function collectSubfields(
     "sources" in selections ? selections.active : undefined,
   );
   if ("sources" in selections) {
+    // Each inherited scope has one parent. Reuse it when several sources
+    // share that ancestry without searching all its siblings every time.
+    const scopes = new Map<DeferUsage, SelectionSetDigest>();
     for (const source of selections.sources) {
       let group = root;
-      for (const scope of source.scopes) group = deferredGroup(group, [scope]);
+      for (const scope of source.scopes) {
+        const existing = scopes.get(scope);
+        if (existing !== undefined) {
+          group = existing;
+        } else {
+          group = deferredGroup(group, [scope]);
+          scopes.set(scope, group);
+        }
+      }
       graphqlCollectFields(
         operationPlan,
         parentStepId,
