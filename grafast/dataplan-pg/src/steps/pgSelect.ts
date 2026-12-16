@@ -2743,6 +2743,7 @@ function joinMatches(
   j2: PgSelectPlanJoin,
   sqlIsEquivalent: (a: SQL, b: SQL) => boolean,
 ): boolean {
+  if (j1.single !== j2.single) return false;
   if (j1.type === "cross") {
     if (j2.type !== j1.type) {
       return false;
@@ -3593,12 +3594,17 @@ function buildTheQueryCore<
 
   if (info.needsCursor || after != null || before != null) {
     const digest = getOrderByDigest(info);
-    info.cursorDigest =
+    if (
       info.orders.length > 0 &&
       !info.isOrderUnique &&
       info.resource.uniques.length > 0
-        ? `position-${digest}`
-        : digest;
+    ) {
+      info.cursorDigest = `position-${digest}`;
+      // Keep tied rows in forward cursor order even when taking the last rows.
+      if (info.lastStepId !== null) info.cursorLower = 0;
+    } else {
+      info.cursorDigest = digest;
+    }
   }
 
   if (info.cursorIndicies) {
@@ -4683,11 +4689,12 @@ function createSelectResult(
   const firstAndLast = first != null && last != null && last < first;
   const hasMore = fetchOneExtra && limit != null && allVals.length > limit;
   const trimFromStart = !shouldReverseOrder && last != null && first == null;
-  const limitedRows = hasMore
-    ? trimFromStart
-      ? allVals.slice(Math.max(0, allVals.length - limit!))
-      : allVals.slice(0, limit!)
-    : allVals;
+  const limitedRows =
+    trimFromStart && allVals.length > last
+      ? allVals.slice(allVals.length - last)
+      : hasMore
+        ? allVals.slice(0, limit!)
+        : allVals;
   const slicedRows =
     firstAndLast && limitedRows.length > last
       ? limitedRows.slice(-last)

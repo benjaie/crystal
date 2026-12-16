@@ -457,9 +457,10 @@ export function calculateLimitAndOffsetSQL(
       upper = Math.min(upper, lower + first + 1);
     }
 
-    // Apply 'last', if present
-    if (last != null) {
-      lower = Math.max(0, lower, upper - last - 1);
+    // Without an upper cursor, only the database knows where the list ends.
+    // When 'first' is present, trim its result to 'last' after fetching.
+    if (last != null && first == null && cursorUpper != null) {
+      lower = Math.max(lower, upper - last - 1);
     }
 
     // Apply 'offset', if present
@@ -471,9 +472,9 @@ export function calculateLimitAndOffsetSQL(
     // If 'fetch one extra', adjust:
     if (fetchOneExtra) {
       if (first != null) {
-        upper = upper + 1;
-      } else if (last != null) {
-        lower = Math.max(0, lower - 1);
+        upper = Math.min(maxUpper, upper + 1);
+      } else if (last != null && cursorUpper != null) {
+        lower = Math.max(cursorLower ?? 0, lower - 1);
       }
     }
 
