@@ -81,7 +81,7 @@ export interface SubsequentPayloadSpec {
   parentBucket: Bucket | null;
   bucketIndex: number;
   outputPlan: OutputPlan;
-  usages: readonly DeferUsage[];
+  usages: ReadonlySet<DeferUsage>;
 }
 
 export interface SubsequentStreamSpec {

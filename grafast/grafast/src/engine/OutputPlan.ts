@@ -13,7 +13,6 @@ import * as assert from "../assert.ts";
 import type { Bucket, RequestTools } from "../bucket.ts";
 import { FLAG_ERROR } from "../constants.ts";
 import { isDev } from "../dev.ts";
-import type { DeferUsage } from "../graphqlCollectFields.ts";
 import { stepADependsOnStepB, stripAnsi } from "../index.ts";
 import { inspect } from "../inspect.ts";
 import type {
@@ -25,7 +24,11 @@ import type { Step } from "../step.ts";
 import { stringifyJSON, stringifyString } from "../tamedevilUtils.ts";
 import { pathsFromAncestorToTargetLayerPlan } from "../utils.ts";
 import type { PayloadRoot, SubsequentStreamSpec } from "./executeOutputPlan.ts";
-import type { LayerPlan, LayerPlanReasonListItemStream } from "./LayerPlan.ts";
+import type {
+  LayerPlan,
+  LayerPlanReasonDefer,
+  LayerPlanReasonListItemStream,
+} from "./LayerPlan.ts";
 import { $$listContinuation, type InitialList } from "./ListDelivery.ts";
 
 const debug = debugFactory("grafast:OutputPlan");
@@ -78,7 +81,6 @@ export type OutputPlanTypeObject = {
    */
   mode: "object";
   typeName: string;
-  deferUsages: readonly DeferUsage[] | undefined;
   /**
    * If we represent a defer then, though we aren't technically the root, we
    * will have a non-null result (unless there are errors). We do not need to
@@ -92,7 +94,6 @@ export type OutputPlanTypePolymorphicObject = {
    */
   mode: "polymorphic";
   typeNames: string[];
-  deferUsages: readonly DeferUsage[] | undefined;
 };
 export type OutputPlanTypeArray = {
   /**
@@ -1719,7 +1720,7 @@ function makeObjectExecutor<TAsString extends boolean>(
             parentBucket: bucket,
             bucketIndex,
             outputPlan: defer,
-            usages: defer.type.deferUsages!,
+            usages: (defer.layerPlan.reason as LayerPlanReasonDefer).usages,
           });
         }
       }

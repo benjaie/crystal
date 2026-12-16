@@ -167,7 +167,7 @@ export interface LayerPlanReasonMutationField {
 /** Non-branching, deferred */
 export interface LayerPlanReasonDefer {
   type: "defer";
-  usages: readonly DeferUsage[];
+  usages: ReadonlySet<DeferUsage>;
   parentLayerPlan: LayerPlan;
   // TODO: change to labelStepId. See listItem.stream for examples.
   label?: string;

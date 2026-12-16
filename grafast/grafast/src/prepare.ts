@@ -1016,7 +1016,7 @@ class IncrementalPublisher {
       const continued: SubsequentPayloadSpec[] = [];
       const nested: SubsequentPayloadSpec[] = [];
       for (const child of root.queue) {
-        if (child.usages.some((usage) => spec.usages.includes(usage))) {
+        if (!child.usages.isDisjointFrom(spec.usages)) {
           continued.push(child);
         } else {
           nested.push(child);

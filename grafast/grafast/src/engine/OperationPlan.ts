@@ -1600,7 +1600,7 @@ export class OperationPlan {
       for (const deferred of groupedFieldSet.deferred) {
         const deferredLayerPlan = new LayerPlan(this, {
           type: "defer",
-          usages: deferred.usages,
+          usages: new Set(deferred.usages),
           parentLayerPlan: outputPlan.layerPlan,
           label: deferred.usages[0].label,
         });
@@ -1609,7 +1609,6 @@ export class OperationPlan {
           outputPlan.rootStep,
           {
             mode: "object",
-            deferUsages: deferred.usages,
             typeName: objectType.name,
             hasRootBehavior:
               outputPlan.type.mode === "root" ||
@@ -2230,7 +2229,6 @@ export class OperationPlan {
             polymorphicTypePlanner.$__typename,
             {
               mode: "polymorphic",
-              deferUsages: undefined,
               typeNames: allPossibleObjectTypes.map((t) => t.name),
             },
             locationDetails,
@@ -2575,7 +2573,6 @@ export class OperationPlan {
           $step,
           {
             mode: "object",
-            deferUsages: undefined,
             typeName: nullableFieldType.name,
             hasRootBehavior: false,
           },
@@ -3046,7 +3043,6 @@ export class OperationPlan {
         $root,
         {
           mode: "object",
-          deferUsages: undefined,
           typeName: type.name,
           hasRootBehavior: false,
         },
@@ -4006,11 +4002,11 @@ export class OperationPlan {
         // In a ragged defer the common field is already planned. Moving its
         // exclusive subfield computation up would undo that partition, even
         // when the step happens to be synchronous.
-        if (
-          step.layerPlan.reason.type === "defer" &&
-          step.layerPlan.reason.usages.some((usage) => usage.ragged)
-        )
-          return;
+        if (step.layerPlan.reason.type === "defer") {
+          for (const usage of step.layerPlan.reason.usages) {
+            if (usage.ragged) return;
+          }
+        }
         if (step.isSyncAndSafe) {
           // It's cheap, try and hoist it
           break;
