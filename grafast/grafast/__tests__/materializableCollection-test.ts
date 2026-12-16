@@ -30,7 +30,7 @@ import {
   SinglePageCollection,
   Step,
 } from "../dist/index.js";
-import { endResult } from "./incrementalUtils.js";
+import { endResult } from "./incrementalUtils.ts";
 
 type Data = { first: number; last: number };
 type RowsSpec = MaterializableCollectionSpec<number, Data, string>;
