@@ -769,7 +769,8 @@ interface DeferredValue {
   path: readonly (string | number)[];
   data: JSONValue | null;
   errors: readonly graphql.GraphQLError[];
-  owners: number;
+  owners: PendingDefer[] | undefined;
+  remaining: number;
   children: PayloadRoot | null;
   release: (() => void) | undefined;
 }
@@ -1042,7 +1043,8 @@ class IncrementalPublisher {
       path: spec.path,
       data: result,
       errors: root.errors,
-      owners: states.length,
+      owners: states.length > 1 ? states : undefined,
+      remaining: states.length,
       children,
       release,
     };
@@ -1071,23 +1073,38 @@ class IncrementalPublisher {
     }
     state.discarded = discarded || errors !== undefined;
     for (const value of state.values) {
-      if (value.owners === 0) continue;
+      if (value.remaining === 0) continue;
       if (!discarded && errors === undefined) {
+        // The first fragment to finish publishes the shared field, using
+        // the longest announced path even if that fragment is still busy.
+        let owner = state;
+        if (value.owners !== undefined) {
+          for (const other of value.owners) {
+            if (
+              other.id !== undefined &&
+              !other.discarded &&
+              other.path.length > owner.path.length
+            ) {
+              owner = other;
+            }
+          }
+        }
         delivery.incremental.push({
-          id,
+          id: owner.id!,
           data: value.data,
-          ...(state.path.length < value.path.length
-            ? { subPath: value.path.slice(state.path.length) }
+          ...(owner.path.length < value.path.length
+            ? { subPath: value.path.slice(owner.path.length) }
             : undefined),
           ...(value.errors.length > 0 ? { errors: value.errors } : undefined),
         });
         if (value.children !== null) this.schedule(value.children, delivery);
         // Another fragment can share this field, but it has already been sent.
-        value.owners = 0;
+        value.remaining = 0;
       } else {
-        value.owners--;
+        value.remaining--;
       }
-      if (value.owners === 0) {
+      if (value.remaining === 0) {
+        value.owners = undefined;
         value.release?.();
         value.children = null;
         value.release = undefined;

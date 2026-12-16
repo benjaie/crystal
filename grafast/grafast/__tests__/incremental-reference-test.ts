@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { IncrementalResult } from "@localrepo/test-helpers";
 import {
@@ -303,6 +304,42 @@ for (const [name, source] of [
     });
   }
 }
+
+it("uses the most specific pending path for a field shared by defers", async () => {
+  const schema = makeGrafastSchema({
+    typeDefs,
+    enableDeferStream: true,
+    objects: {
+      Query: { plans: { posts: () => constant(posts) } },
+      Post: {
+        plans: {
+          // Let the outer fragment finish while the inner still needs count.
+          count: { resolve: (post) => nextTurn(post.count) },
+        },
+      },
+    },
+  });
+  await compare(
+    schema,
+    /* GraphQL */ `
+      {
+        posts {
+          __typename
+          ... @defer(label: "inner") {
+            id
+            count
+          }
+        }
+        ... @defer(label: "outer") {
+          posts {
+            id
+          }
+        }
+      }
+    `,
+    root,
+  );
+});
 
 for (const asyncSource of [false, true]) {
   for (const failRead of [false, true]) {
