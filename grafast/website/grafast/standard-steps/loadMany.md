@@ -469,11 +469,11 @@ interface LoadManyInfo {
 }
 ```
 
-The `load` callback receives `lookups` and `info` and returns one array per
-lookup, in lookup order. Both the array and its items can be `null`. The batch
-and individual lookup results can each be returned directly or via a promise.
-Returning a synchronous or async iterable for a lookup is deprecated. Gra*fast* warns once
-per step and will report an execution error in the next release.
+Whether passed directly or specified in a loader object, the `load` callback
+will be passed two arguments: `lookups` and `info`, and it must return
+an array per lookup value, in order. Both the array and its items can be
+`null`. The batch and individual lookup results can each be returned directly
+or via a promise. Returning an iterable for a lookup is deprecated.
 
 The `lookups` argument is a readonly array of the lookup values yielded by the
 `$lookup` step/multistep.

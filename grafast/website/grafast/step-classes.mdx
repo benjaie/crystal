@@ -147,30 +147,17 @@ loop yourself, the `details.indexMap` helper will call the given callback with
 each index in the batch in turn; this is commonly used when returning the result
 of the execute method.
 
-For a GraphQL list field, an ordinary step yields an array for each present
-list. If your source supplies a synchronous iterable, convert it to an array
-in the step, for example with `Array.from(source)`. <Grafast /> accesses the
-items by index. The array can contain promises for individual items.
-For compatibility, ordinary list steps that yield synchronous or async
-iterables are fully materialized and emit a deprecation warning.
+For list fields, yield an array per list. <Grafast /> waits for any promises
+in the array before dependent steps run, even with `@stream`. Child fields
+can still execute in batches. Returning a synchronous or async iterable from
+an ordinary list step is deprecated. <Grafast /> warns and collects it into
+an array. GraphQL.js-style resolvers still support both kinds of iterable.
 
-An ordinary list step completes the whole list up front, with or without
-`@stream`. <Grafast /> settles every item promise before dependent steps run.
-With `@stream`, the list-item layer can then execute child fields and deliver
-the items in batches.
-
-Only a materializable collection can fetch further source items on demand.
-It can return a promise for a whole page. The
-producer must resolve every item before it supplies that page. Promises inside
-a page's item arrays are unsupported.
-
-GraphQL.js-style field resolvers can return arrays, synchronous iterables or
-async iterables at list positions, with or without `@stream`. A plan resolver can
-adapt an iterable explicitly with `iterable($source).items()`.
-
-The collection producer API (`MaterializableCollectionStep`,
-`MaterializableCollectionSpec` and related types) and the `iterable()` adapter
-are **experimental**. Expect breaking changes as we refine them.
+To fetch items on demand, use `iterable($source).items()` or implement a
+`MaterializableCollectionStep`. Its `execute()` yields a single
+`MaterializableCollectionSpec` for the batch. A page can be asynchronous,
+but all its items must be ready when the page arrives. Both the adapter and
+the collection API are **experimental**.
 
 #### details.batch
 

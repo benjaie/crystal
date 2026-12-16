@@ -14,10 +14,10 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 ```
 
 - The default suite exercises all 128 skip patterns. The seed determines which
-  defer and stream pattern accompanies each. CI and local runs use the first 8
-  hex digits of the tested commit SHA as the seed. To replay a CI sample on a
-  different checkout, prefix the test command with `TEST_SEED=<printed number>`
-  using the decimal value from the CI log.
+  defer/stream pattern it uses. CI and local runs use the first 8 hex digits of
+  the tested commit SHA as the seed. To replay a CI sample on a different
+  checkout, prefix the test command with `TEST_SEED=<printed number>` using the
+  decimal value from the CI log.
 - CI also runs the 100,001-row export with the default configuration. To run
   just that test locally, use the command in its name.
 
@@ -27,12 +27,6 @@ yarn workspace postgraphile test:jest --runInBand streaming/connection
 
 - Set `POSTGRAPHILE_STREAM_SWEEP=all` when running the suite to exercise all
   65,536 combinations at `first: 2`. Failures report the variables and mask.
-
-The [small-page export](../queries/v4/streamLoads.test.graphql) applies the
-user's offset on the first read. Its SQL snapshot shows the next three reads
-resuming from the previous page's final key. The connection tests use a pool
-with one client so that a paused stream holding the client would block other
-queries.
 
 ## Ordinary query benchmark
 
